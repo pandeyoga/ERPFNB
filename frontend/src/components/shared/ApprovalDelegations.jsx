@@ -48,6 +48,7 @@ export const QUEUE_ONLY_LABELS = {
   stock_opname: "Selisih Opname",
   stock_waste: "Bahan Terbuang",
   transfer_shortage: "Kiriman Kurang",
+  payment_cancellation: "Pembatalan Payment",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

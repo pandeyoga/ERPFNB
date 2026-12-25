@@ -30,7 +30,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
-from core.enums import GrPaymentStatus, GrStatus, PayKind, PayStatus, payment_only
+from core.enums import GrPaymentStatus, GrStatus, PayCancelStatus, PayKind, PayStatus, payment_only
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, require_cents,
@@ -150,6 +150,12 @@ async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
     if user and out["status"] in (PayStatus.SUBMITTED, PayStatus.AWAITING_APPROVAL, PayStatus.APPROVED):
         from services.cash_bank_service import funds_statuses      # M-019: saldo kurang terlihat sebelum disetujui/dibayar
         out["funds"] = (await funds_statuses([funds_source(out)], user=user))[0]
+    if out.get("cancellation_status"):         # M-467: siapa mengajukan & memutus, dan apakah pembaca ini boleh memutus
+        for f in ("cancellation_requested_by", "cancellation_decided_by"):
+            u = await db.users.find_one({"id": out.get(f)}, {"_id": 0, "full_name": 1}) if out.get(f) else None
+            out[f"{f}_name"] = (u or {}).get("full_name")
+        if user and out["cancellation_status"] == PayCancelStatus.SUBMITTED:
+            out["cancellation_viewer"] = await approval_service.decide("payment_cancellation", out, user, warn=False)
     return out
 
 
@@ -569,6 +575,9 @@ async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
     doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
+    if doc["status"] == PayStatus.PAID:      # M-467
+        raise ConflictError("Payment ini sudah dibayar. Buka halamannya lalu pilih Ajukan pembatalan; orang lain yang "
+                            "berwenang mengesahkannya")
     if doc["status"] not in CANCELLABLE:
         raise ConflictError(f"Tidak bisa cancel dari status '{doc['status']}'")
     after = await claim_transition(

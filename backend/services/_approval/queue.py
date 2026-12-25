@@ -18,7 +18,7 @@ from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, has_
 
 from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
-from services._approval.constants import ENTITY_FILTERS, entity_view
+from services._approval.constants import ENTITY_FILTERS, EXECUTIVE, FINANCE_MANAGER, OWNER, entity_view
 from services._approval.evaluator import compute_amount, evaluate, unknown_prices
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
@@ -40,6 +40,7 @@ _LEGACY_AMOUNT_FIELD = {
     "stock_opname": "variance_abs_value",
     "stock_waste": "total_value",
     "transfer_shortage": "shortage_value",
+    "payment_cancellation": "amount",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -296,6 +297,19 @@ ENTITY_QUERY_PROFILES = {
         "secondary": "customer_name",
         "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
         "approve_label": "Kirim invoice",
+        "can_reject": False,
+    },
+    # M-467: Payment yang sudah dibayar diajukan batal; orang kedua yang berhak menyetujui Payment mengesahkan
+    "payment_cancellation": {
+        "collection": "payment_requests",
+        "statuses": ["submitted"],
+        "status_field": "cancellation_status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · {d.get('description') or ''}".rstrip(" ·"),
+        "summary": lambda d: f"Dibayar {date_label(d.get('payment_date'))}. Alasan dibatalkan: {d.get('cancellation_reason')}",
+        "link": lambda d: f"/finance/payments/{d.get('id')}",
+        "secondary": "outlet_id",
+        "approve_label": "Sahkan pembatalan",
     },
 }
 
@@ -320,6 +334,7 @@ QUEUE_ENTITY_LABELS = {
     "transfer_shortage": "Kiriman Kurang",
     "ar_invoice":        "AR Invoice",
     "ar_invoice_send":   "Kirim AR Invoice",
+    "payment_cancellation": "Pembatalan Payment",
 }
 
 
@@ -346,6 +361,7 @@ def default_required_perms(entity_type: str) -> list[str]:
         "transfer_shortage": ["inventory.transfer.approve_loss"],
         "ar_invoice":       ["finance.payment.approve"],
         "ar_invoice_send":  ["finance.ar.send"],
+        "payment_cancellation": [*FINANCE_MANAGER, *EXECUTIVE, *OWNER],    # penyetuju di matriks Payment bawaan
     }.get(entity_type, [])
 
 
@@ -572,7 +588,7 @@ async def build_queue(
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
-                "can_reject": not profile.get("approve_label"),
+                "can_reject": profile.get("can_reject", True),
                 "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))
     await _parties(rows)

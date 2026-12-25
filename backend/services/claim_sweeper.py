@@ -140,6 +140,14 @@ async def _resolve_payment(doc: dict) -> Decision:
     return Decision("alert", f"efek sebagian: jurnal={len(jes)}, AP dilunasi={applied}, PPh final={wh_final}")
 
 
+async def _resolve_payment_cancel(doc: dict) -> Decision:
+    """Pengesahan pembatalan (M-467): klaim paid → cancelling; jurnal balik adalah tulisan pertama transaksinya."""
+    from services._finance.payment_cancellation import money_returned
+    if await money_returned(doc):
+        return Decision("alert", "jurnal pembayaran sudah dibalik tetapi pembatalannya belum selesai")
+    return Decision("release", "belum ada jurnal pembalik", target="paid")
+
+
 async def _resolve_payment_in_run(doc: dict) -> Decision:
     """PAY `paying` milik payment run: diputuskan bersama run-nya; run tidak lagi `posting` → alarm."""
     return Decision("alert", f"PAY diklaim payment run {doc.get('payment_run_id')} yang tidak lagi berstatus posting")
@@ -272,6 +280,7 @@ SPECS: tuple[Spec, ...] = (
          link="/finance/ap"),
     Spec("payment_requests", "paying", "Payment (run)", _resolve_payment_in_run,
          query=(("payment_run_id", {"$ne": None}),), link="/finance/ap"),
+    Spec("payment_requests", "cancelling", "Pembatalan Payment", _resolve_payment_cancel, link="/finance/ap"),
     Spec("payroll_cycles", "posting", "Payroll", _resolve_payroll, link="/hr/compensation?tab=payroll"),
     Spec("credit_notes", "posting", "Credit/debit note",
          _journal_or_release("credit_note", release_ok=lambda d: False), link="/finance/ap"),

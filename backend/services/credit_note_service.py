@@ -83,6 +83,16 @@ async def _sum_open(q: dict, field: str = "total") -> int:
     return tot
 
 
+async def assert_refunds_covered(ap: dict, *, less_sen: int) -> None:
+    """M-467: membatalkan pembayaran `less_sen` tidak boleh membuat uang yang sudah dikembalikan supplier (nota debit
+    refund) melebihi yang masih terbayar."""
+    refunded = await _sum_open({"kind": "ap_debit_note", "ref.id": ap["id"], "settlement": "refund"})
+    paid = read_cents(ap, "amount") - read_cents(ap, "balance") - read_cents(ap, "debit_note_amount")
+    if refunded and refunded > paid - less_sen:
+        raise ConflictError(f"Supplier sudah mengembalikan Rp {_rp(refunded)} untuk tagihan ini lewat nota debit. Batalkan "
+                            "nota refund itu dulu di Hutang (AP) › Debit Note", code="SUPPLIER_REFUND_EXISTS")
+
+
 async def _refund_account(payload: dict) -> dict:
     acc = await cb._account(payload.get("refund_account_id"), field="refund_account_id")
     return {"refund_account_id": acc["id"], "refund_account_name": acc.get("name"),

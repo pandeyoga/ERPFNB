@@ -50,9 +50,13 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
   return low ? promptDialog({ ...cfg, label: "Alasan tetap dilanjutkan", required: true }) : confirmDialog(cfg);
 }
 
+export const CANCEL_PAYMENT_EFFECT = "Jurnal pembayaran dibalik, tagihannya terbuka lagi sebesar yang dibayar, dan PPh yang dipotong ikut batal. "
+  + "Payment ini tidak bisa dibayar lagi. Bila perlu dibayar ulang, buat Payment baru.";
+
 /** Akibat tombol antrean yang bukan persetujuan biasa. */
 const QUEUE_EFFECTS = {
   ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
+  payment_cancellation: CANCEL_PAYMENT_EFFECT,
 };
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
@@ -76,7 +80,7 @@ export function confirmQueueItem(it, title) {
 }
 
 /** Tombol Tolak + Setujui halaman dokumen. Terhalang aturan dua orang → Setujui mati, alasannya di `ApprovalNote`. */
-export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId }) {
+export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId, approveLabel = "Setujui" }) {
   const { canApprove, canReject, blocked } = viewerDecision(viewer);
   return (
     <>
@@ -89,7 +93,7 @@ export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, pre
       {(canApprove || blocked) && (
         <Button onClick={onApprove} disabled={busy || !!blocked} title={blocked || undefined}
           aria-describedby={blocked ? noteId : undefined} data-testid={`${prefix}-approve`}>
-          <CheckCircle2 /> Setujui
+          <CheckCircle2 /> {approveLabel}
         </Button>
       )}
     </>

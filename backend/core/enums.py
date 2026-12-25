@@ -27,13 +27,24 @@ class PayStatus:
     APPROVED = "approved"
     PAYING = "paying"              # klaim mark-paid / payment run sedang berjalan
     PAID = "paid"
+    CANCELLING = "cancelling"      # klaim pengesahan pembatalan Payment yang sudah dibayar (M-467) sedang berjalan
     REJECTED = "rejected"
     CANCELLED = "cancelled"
-    ALL = frozenset({DRAFT, SUBMITTED, AWAITING_APPROVAL, APPROVED, PAYING, PAID, REJECTED, CANCELLED})
+    ALL = frozenset({DRAFT, SUBMITTED, AWAITING_APPROVAL, APPROVED, PAYING, PAID, CANCELLING, REJECTED, CANCELLED})
     AWAITING = (SUBMITTED, AWAITING_APPROVAL)
     UNPAID = (DRAFT, SUBMITTED, AWAITING_APPROVAL, APPROVED)
     OPEN = UNPAID + (PAYING,)      # belum paid/rejected/cancelled — menahan sisa hutang GR/AP
     CANCELLABLE = (DRAFT, SUBMITTED, AWAITING_APPROVAL, APPROVED, REJECTED)
+
+
+class PayCancelStatus:
+    """`payment_requests.cancellation_status` — pengajuan pembatalan Payment yang sudah dibayar (M-467,
+    `services/_finance/payment_cancellation.py`). Status Payment tetap `paid` sampai disahkan orang kedua."""
+    SUBMITTED = "submitted"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+    ALL = frozenset({SUBMITTED, APPROVED, REJECTED, WITHDRAWN})
 
 
 class PayKind:
@@ -181,6 +192,7 @@ class ShortageStatus:
 # (koleksi, field) → kosakata sah. Dipakai tes registri (literal status di query/update kode) & migrasi.
 STATUS_VOCAB: dict[tuple[str, str], frozenset] = {
     ("payment_requests", "status"): PayStatus.ALL,
+    ("payment_requests", "cancellation_status"): PayCancelStatus.ALL,
     ("payment_runs", "status"): PaymentRunStatus.ALL,
     ("ap_ledgers", "status"): ApStatus.ALL,
     ("ar_invoices", "status"): ArStatus.ALL,

@@ -39,7 +39,7 @@ export const inlineHelpRegistry = {
   },
   "payment-status": {
     title: "Status Payment Request",
-    content: "• **Draft** — belum disubmit\n• **Menunggu** — menunggu approval\n• **Disetujui** — siap bayar\n• **Dibayar** — sudah dibayar, JE ter-post\n• **Ditolak** — ditolak, perlu revisi",
+    content: "• **Draft** — belum disubmit\n• **Menunggu** — menunggu approval\n• **Disetujui** — siap bayar\n• **Dibayar** — sudah dibayar, JE ter-post. Bila transfer gagal atau salah vendor: **Ajukan pembatalan** di halaman Payment, lalu orang lain yang berhak menyetujui Payment mengesahkannya\n• **Ditolak** — ditolak, perlu revisi\n• **Dibatalkan** — tidak jadi dibayar, atau pembayarannya sudah dibalik",
   },
   "payment-request-workflow": {
     title: "Workflow Payment Request",

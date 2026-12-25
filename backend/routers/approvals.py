@@ -210,6 +210,10 @@ async def quick_action(body: QuickActionIn,
         from services._inventory import transfer_shortage
         res = await (transfer_shortage.approve_shortage(eid, user=user, note=note) if action == "approve"
                      else transfer_shortage.reject_shortage(eid, user=user, reason=reason))
+    elif et == "payment_cancellation":
+        from services._finance import payment_cancellation as pc
+        res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
+                     else pc.reject_cancellation(eid, user=user, reason=body.reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)
