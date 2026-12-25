@@ -245,7 +245,7 @@ export const inlineHelpRegistry = {
   },
   "hr-service-charge-list": {
     title: "Service charge per bulan",
-    content: "Service charge yang diterima toko dari penjualan tervalidasi, dikurangi potongan L&B dan L&D, lalu dibagi ke karyawan toko itu.\n\n1. **Manajer toko** mengisi hari kerja tiap orang di Outlet › Hari Kerja, lalu mengirimnya ke HR\n2. **HR** memeriksa lewat tombol Hari Kerja (pembetulan tercatat), lalu menghitung\n3. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan\n\nBagian tiap orang = hari kerjanya dibagi jumlah hari kerja semua orang di toko itu. Hari kerja yang belum lengkap menahan hitungan. Toko yang belum punya karyawan bisa dihitung, tetapi ditahan sampai karyawannya diisi.",
+    content: "Service charge yang diterima toko dari penjualan tervalidasi, dikurangi potongan L&B dan L&D, lalu dibagi ke karyawan toko itu.\n\n1. **Manajer toko** mengisi hari kerja tiap orang di Outlet › Hari Kerja, lalu mengirimnya ke HR\n2. **HR** memeriksa lewat tombol Hari Kerja (pembetulan tercatat, atau dikembalikan ke toko beserta alasannya), lalu menghitung\n3. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan\n\nBagian tiap orang = hari kerjanya dibagi jumlah hari kerja semua orang di toko itu. Hari kerja yang belum lengkap menahan hitungan. Toko yang belum punya karyawan bisa dihitung, tetapi ditahan sampai karyawannya diisi.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, service charge-nya juga ditahan sampai HR menghitung ulang.",
   },
   "hr-payroll-list": {
     title: "Daftar Siklus Payroll",
@@ -279,11 +279,11 @@ export const inlineHelpRegistry = {
   },
   "hr-incentive-schemes": {
     title: "Incentive Schemes",
-    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan (mis: 1%)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang\n\nSetiap skema wajib punya **penerima** dan bisa dibatasi ke satu outlet. Persen di atas batas insentif ditolak saat disimpan.",
+    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan, diisi sebagai persen (mis. 2,5)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang\n\nSetiap skema wajib punya **penerima** dan bisa dibatasi ke satu outlet. Persen di atas batas insentif ditolak saat disimpan. Skema bisa diubah atau dimatikan; hitungan yang sudah ada baru berubah sesudah dihitung ulang.",
   },
   "hr-incentive-runs": {
     title: "Hitungan insentif",
-    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, insentifnya ditahan sampai HR menghitung ulang. Yang sudah diposting bisa dibatalkan selama payroll-nya belum disetujui.",
+    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits, dan yang dipakai adalah batas pada tanggal insentifnya dihitung.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, insentifnya ditahan sampai HR menghitung ulang. Yang sudah diposting bisa dibatalkan selama payroll-nya belum disetujui.",
   },
 
   // ===================== EXECUTIVE =====================

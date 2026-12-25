@@ -105,28 +105,38 @@ GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", 
 
 
 # Jenis akun yang wajar per tipe kategori: belanja barang/jasa → beban, HPP, atau persediaan/aset
-_CATEGORY_ACCOUNT_TYPES = {"item": ("expense", "cogs", "asset"), "expense": ("expense", "cogs", "asset"), "revenue": ("revenue",)}
+SPEND_ACCOUNT_TYPES = ("expense", "cogs", "asset")
+_CATEGORY_ACCOUNT_TYPES = {"item": SPEND_ACCOUNT_TYPES, "expense": SPEND_ACCOUNT_TYPES, "revenue": ("revenue",)}
+_RECEIVABLE_KEYS = {"cards_receivable": "piutang kartu", "marketplace_receivable": "piutang marketplace",
+                    "ar_receivable": "piutang usaha", "employee_advance_receivable": "piutang kasbon karyawan"}
 
 
-async def _money_account_label(coa_id: str) -> Optional[str]:
-    """Akun yang menampung uang atau tagihan (kas, kas kecil, bank, piutang) menurut rekening & pemetaan akun; None = bukan."""
+async def money_accounts() -> dict[str, str]:
+    """{id akun: sebutan} akun penampung uang atau tagihan (kas, bank, piutang) menurut rekening, metode bayar, kode, dan
+    pemetaan akun. Tidak boleh menjadi akun belanja: jurnalnya mendebit dan mengkredit akun yang sama."""
     from core.exceptions import AuroraException
     from services import gl_mapping
-    if await get_db().bank_accounts.find_one({"gl_account_id": coa_id, "deleted_at": None}, {"_id": 1}):
-        return "kas/bank"
+    from services.cashflow_service import _cash_coa_ids
+    out = {m["gl_account_id"]: "metode bayar" async for m in get_db().payment_methods.find(
+        {"gl_account_id": {"$nin": [None, ""]}, "deleted_at": None}, {"_id": 0, "gl_account_id": 1})}
+    out.update(dict.fromkeys(await _cash_coa_ids(), "kas/bank"))
     try:
         mapping = await gl_mapping.get_mapping()
     except AuroraException:     # pemetaan akun belum diatur
-        return None
-    for key, label in _MONEY_KEYS.items():
-        for k, v in mapping.items():
-            if str(k).split(".", 1)[0] == key and coa_id in (v.values() if isinstance(v, dict) else [v]):
-                return label
-    return None
+        return out
+    for k, v in mapping.items():
+        if label := _RECEIVABLE_KEYS.get(str(k).split(".", 1)[0]):
+            out.update(dict.fromkeys(filter(None, v.values() if isinstance(v, dict) else [v]), label))
+    return out
 
 
-_MONEY_KEYS = {"cash_on_hand": "kas", "petty_cash": "kas kecil", "bank_default": "bank", "cards_receivable": "piutang kartu",
-               "ar_receivable": "piutang usaha"}
+def spend_account_problem(coa: dict, money: dict[str, str]) -> Optional[str]:
+    """Sebab akun ini tidak boleh menjadi akun belanja barang/jasa (kategori & Urgent Purchase); None = boleh.
+    `money` = hasil `money_accounts()`."""
+    from services.coa_classification import GROUP_LABEL, GROUP_OF
+    if coa.get("type") not in SPEND_ACCOUNT_TYPES:
+        return f"berjenis {GROUP_LABEL.get(GROUP_OF.get(coa.get('type')), 'tidak dikenal')}"
+    return f"dipakai sebagai akun {money[coa['id']]}" if coa["type"] == "asset" and coa["id"] in money else None
 
 
 async def _check_category_account(patch: dict, before: Optional[dict]) -> None:
@@ -137,16 +147,15 @@ async def _check_category_account(patch: dict, before: Optional[dict]) -> None:
     if not (changed and allowed and merged.get("gl_account_id")):
         return
     from services.coa_classification import GROUP_LABEL, GROUP_OF
-    coa = await get_db().chart_of_accounts.find_one({"id": merged["gl_account_id"]}, {"_id": 0, "code": 1, "name": 1, "type": 1})
+    coa = await get_db().chart_of_accounts.find_one({"id": merged["gl_account_id"]}, {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1})
     if coa and coa.get("type") not in allowed:
         kind = GROUP_LABEL.get(GROUP_OF.get(coa.get("type")), "tidak dikenal")
         need = "akun pendapatan" if allowed == ("revenue",) else "akun beban, HPP, atau aset (persediaan)"
         raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} berjenis {kind}. Kategori ini butuh {need}.",
                               field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
-    if coa and coa.get("type") == "asset" and (used_as := await _money_account_label(merged["gl_account_id"])):
-        # belanja ke akun kas = jurnal debit dan kredit akun yang sama: bebannya tidak pernah tercatat
-        raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} dipakai sebagai akun {used_as}. Pilih akun beban, HPP, "
-                              "atau persediaan.", field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
+    if coa and allowed == SPEND_ACCOUNT_TYPES and (problem := spend_account_problem(coa, await money_accounts())):
+        raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} {problem}. Pilih akun beban, HPP, atau persediaan.",
+                              field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
 
 
 async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) -> None:

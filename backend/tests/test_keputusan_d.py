@@ -221,6 +221,35 @@ def test_m126_po_rp_0_lama_ditahan_dan_naik_ke_jenjang_tertinggi(app, db):
     run(go())
 
 
+def test_r15_po_diskon_100_persen_naik_ke_jenjang_tertinggi(app, db):
+    async def go():
+        from services import approval_service
+        from services.wa_bot import limits
+        u = await siap(db)
+        batas = [t.get("min_amount") or 0 for t in (await approval_service.get_workflow("purchase_order"))["rule_data"]["tiers"]]
+
+        async def jenjang(po):
+            state = await ok(app, "GET", f"{PO}/{po['id']}/approval-state", user=u["pm"])
+            assert state["unknown_prices"] == []            # harganya diketahui, jadi tidak disebut "belum diketahui"
+            return state["tier"]["min_amount"] or 0
+        gratis, r = await buat_po(app, u, [baris(10, unit_cost=90_000, discount=900_000)])
+        assert r.status_code == 200 and r.json()["data"]["grand_total"] == 0, r.text
+        assert await jenjang(gratis) == max(batas) > min(batas)
+        # baris gratis di pesanan yang tetap dibayar = bonus biasa: jenjang menurut totalnya
+        bonus, _ = await buat_po(app, u, [baris(10, unit_cost=9_000), baris(1, unit_cost=9_000, discount=9_000)])
+        assert await jenjang(bonus) == min(batas)
+        # WhatsApp tidak boleh memutuskan atau membuat PO yang nilainya Rp 0
+        for aksi in ({"path_template": f"{PO}/{{id_}}/approve", "path_params": {"id_": gratis["id"]}, "body": {}},
+                     {"path_template": PO, "body": {"outlet_id": "o-1", "lines": [baris(10, unit_cost=90_000, discount=900_000)]}}):
+            v = await limits.assess({"method": "POST", **aksi}, u["pm"])
+            assert (v.money, v.amount) == (True, None), aksi
+        # sesudah semua tahap setuju, jenjangnya tidak dihitung ulang
+        for orang in ("pm", "fm", "exec", "gm", "owner"):
+            await call(app, "POST", f"{PO}/{gratis['id']}/approve", {}, user=u[orang])
+        assert (await db.purchase_orders.find_one({"id": gratis["id"]}))["status"] == "approved"
+    run(go())
+
+
 def test_m126_antrean_notifikasi_dan_wa_menyebut_harga_belum_diketahui(app, db):
     async def go():
         from services.wa_bot import limits
@@ -746,4 +775,57 @@ def test_m160_izin_baru_sampai_ke_instalasi_lama_sekali_saja(app, db):
         await db.roles.update_one({"code": "OUTLET_MANAGER"}, {"$pull": {"permissions": izin}})              # dicabut admin
         await ensure_rbac_grants()
         assert izin not in (await db.roles.find_one({"code": "OUTLET_MANAGER"}))["permissions"]
+    run(go())
+
+
+# ───────────────────────────── S6: akun barang di Urgent Purchase ─────────────────────────────
+
+async def _akun(db, *codes) -> list[str]:
+    return [(await db.chart_of_accounts.find_one({"code": c, "deleted_at": None}))["id"] for c in codes]
+
+
+def test_s6_akun_barang_tidak_boleh_akun_kas_bank_atau_piutang(app, db):
+    """Dulu penyetuju memilih 1110 → jurnal debit 1110 dan kredit 1110: belanjanya hilang dari beban."""
+    async def go():
+        u = await siap(db)
+        bayar = (await db.payment_methods.find_one({"type": "card"}))["id"]
+        up = await ok(app, "POST", UP, belanja(500_000, payment_method_id=bayar), user=u["mgr"])
+        url = f"{UP}/{up['id']}"
+        pilihan = {a["code"]: a["id"] for a in (await ok(app, "GET", url, user=u["fm"]))["account_options"]}
+        assert {"1301", "1513", "5101", "5304"} <= set(pilihan)
+        terlarang = ("1101", "1102", "1110", "1111", "1120", "1201", "1210", "2101", "4001", "1300")
+        assert not set(terlarang) & set(pilihan)
+        for kode, akun in zip(terlarang, await _akun(db, *terlarang)):
+            r = await call(app, "POST", f"{url}/approve", {"item_accounts": [{"index": 0, "gl_account_id": akun}]}, user=u["fm"])
+            assert r.status_code == 400 and kode in pesan(r), (kode, r.text)
+        assert "Gas" in pesan(await call(app, "POST", f"{url}/approve", {}, user=u["fm"]))
+        assert (await ok(app, "GET", url, user=u["fm"]))["status"] == "submitted"
+        assert await db.journal_entries.count_documents({"source_id": up["id"]}) == 0
+        await ok(app, "POST", f"{url}/approve", {"item_accounts": [{"index": 0, "gl_account_id": pilihan["5304"]}]}, user=u["fm"])
+        je = await db.journal_entries.find_one({"source_id": up["id"]})
+        assert [(ln["coa_code"], ln["dr"], ln["cr"]) for ln in je["lines"]] == [("5304", 500_000, 0), ("1110", 0, 500_000)]
+        # pembuatnya tidak memutuskan, jadi tidak diberi daftar akun
+        assert "account_options" not in await ok(app, "GET", url, user=u["mgr"])
+    run(go())
+
+
+def test_s6_akun_bank_dari_pembuat_atau_kategori_lama_tidak_dipakai(app, db):
+    """Jalan lain: baris/saran dari API, Asisten AI, dan WhatsApp, serta kategori lama yang sudah berakun kas."""
+    async def go():
+        u = await siap(db)
+        bank, kas, bahan = await _akun(db, "1110", "1101", "5101")
+        await db.categories.insert_one({"id": "k-lama", "code": "LAMA", "name": "Lama", "type": "item", "gl_account_id": kas,
+                                        "active": True, "deleted_at": None})
+        await db.items.update_one({"id": "it-2"}, {"$set": {"category_id": "k-lama"}})
+        barang = [{"name": "Gas", "qty": 1, "total": 100_000, "gl_account_id": bank},
+                  {"item_id": "it-2", "name": "Susu", "qty": 1, "total": 50_000}]
+        up = await ok(app, "POST", UP, belanja(0, items=barang, suggested_gl_id=bank), user=u["mgr"])
+        assert [i["account"] for i in (await ok(app, "GET", f"{UP}/{up['id']}", user=u["fm"]))["items"]] == [None, None]
+        cepat = {"entity_type": "urgent_purchase", "entity_id": up["id"], "action": "approve"}
+        r = await call(app, "POST", "/api/approvals/quick-action", cepat, user=u["fm"])     # Pusat Persetujuan, WhatsApp
+        assert r.status_code == 400 and "Gas, Susu" in pesan(r)
+        up = await ok(app, "POST", UP, belanja(0, items=barang, suggested_gl_id=bahan), user=u["mgr"])
+        await ok(app, "POST", "/api/approvals/quick-action", {**cepat, "entity_id": up["id"]}, user=u["fm"])
+        je = await db.journal_entries.find_one({"source_id": up["id"]})
+        assert [ln["coa_code"] for ln in je["lines"] if ln["dr"]] == ["5101", "5101"]
     run(go())

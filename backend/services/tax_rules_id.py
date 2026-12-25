@@ -17,6 +17,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import Iterable, Optional
 
+from utils.rupiah import persen
+
 RISET_TANGGAL = "2026-12-12"
 
 # ── Sumber ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -602,7 +604,7 @@ def withholding_date_issue(wh_type: str, code: Optional[str], on_date: str) -> O
         return None
     new = [b if a == o["code"] else a for (t, a), b in WH_PADANAN.items() if t == wh_type and o["code"] in (a, b)]
     use = [r for r in (withholding_object(wh_type, c, d) for c in new) if r]
-    hint = " / ".join(f"'{r['code']}' ({r['label']}, {r['tarif_pct']}%)" for r in use)
+    hint = " / ".join(f"'{r['code']}' ({r['label']}, {persen(r['tarif_pct'], 2)})" for r in use)
     return (f"Jenis {wh_type} '{o['code']}' ({o['dasar']}) hanya berlaku untuk pembayaran {o['berlaku_mulai']} s.d. "
             f"{o['berlaku_sampai'] or 'sekarang'}, bukan {d} — "
             + (f"gunakan {hint}" if hint else "pilih jenis yang berlaku"))

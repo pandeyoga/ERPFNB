@@ -51,7 +51,7 @@ def test_recipe_costing_and_versions(db):
             {"item_id": "milk", "qty": 30, "unit": "ml"}]}, user=USER)          # 0,03 l × 20.000 (penawaran)
         c = r["costing"]
         assert c["hpp_per_porsi"] == round(0.12 * 150000 * 1.1 + 0.2 * 14000 + 0.03 * 20000, 2) == 23200
-        assert c["food_cost_pct"] == 42.2 and c["lengkap"] and "42.2%" in c["peringatan"]
+        assert c["food_cost_pct"] == 42.2 and c["lengkap"] and "42,2%" in c["peringatan"]
         sim = await svc.cost_recipe([{"item_id": "egg", "qty": 2, "unit": "pcs"}, {"item_id": "beef", "qty": 1, "unit": "butir"}], 1, 10000)
         assert not sim["lengkap"] and len(sim["masalah"]) == 2                 # tanpa harga & satuan tak terkonversi
         r2 = await svc.save_recipe("m1", {"yield_qty": 2, "lines": [{"item_id": "beef", "qty": 0.5, "unit": "kg"}]}, user=USER)

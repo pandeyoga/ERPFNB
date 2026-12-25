@@ -2,13 +2,14 @@
  *  Persetujuan (GM/Owner tidak bisa membuka portal Outlet).
  *
  *  Penyetuju melihat barang, foto struk, dan akun GL tiap barang. Akun terisi dari kategori barang; yang kosong dipilih di
- *  sini (dulu ditolak "Item tanpa akun GL" tanpa tempat mengisinya).
+ *  sini (dulu ditolak "Item tanpa akun GL" tanpa tempat mengisinya). Pilihannya dari server (`account_options`): tanpa akun
+ *  kas, bank, dan piutang.
  *
  *    <UrgentPurchaseReview id={openId} onClose={…} onApproved={(doc) => …} onReject={(doc) => …} />
  */
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
-import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
 import { fmtDate, fmtRp } from "@/lib/format";
 import { viewerDecision } from "@/components/shared/approvalDecision";
 import AsyncButton from "@/components/shared/AsyncButton";
@@ -24,7 +25,6 @@ import { toast } from "sonner";
 export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject }) {
   const [up, setUp] = useState(null);
   const [error, setError] = useState("");
-  const [coas, setCoas] = useState([]);
   const [picked, setPicked] = useState({});   // index barang → akun yang dipilih penyetuju
   const { canApprove: canDecide, canReject, blocked } = viewerDecision(up?.viewer);   // dihitung server (pembuat ≠ penyetuju)
 
@@ -37,14 +37,6 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
       .catch((e) => { if (alive) setError(unwrapError(e)); });
     return () => { alive = false; };
   }, [id]);
-
-  useEffect(() => {
-    if (!canDecide || coas.length) return;
-    fetchAll("/master/chart-of-accounts")
-      .then((r) => setCoas((unwrap(r) || []).filter((c) => c.is_postable && c.active)
-        .sort((a, b) => String(a.code).localeCompare(String(b.code), "id", { numeric: true }))))
-      .catch((e) => toast.error(`Daftar akun GL gagal dimuat: ${unwrapError(e)}`));
-  }, [canDecide, coas.length]);
 
   const items = up?.items || [];
   const accountOf = (i) => picked[i] ?? items[i]?.account?.id ?? "";
@@ -101,7 +93,7 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
                     <SimpleSelect
                       value={accountOf(i)}
                       onValueChange={(v) => setPicked((p) => ({ ...p, [i]: v }))}
-                      options={[{ value: "", label: "-- pilih akun GL --" }, ...coas.map((c) => ({ value: c.id, label: `${c.code} — ${c.name_id || c.name}` }))]}
+                      options={[{ value: "", label: "-- pilih akun GL --" }, ...(up.account_options || []).map((c) => ({ value: c.id, label: `${c.code} — ${c.name}` }))]}
                       placeholder="-- pilih akun GL --"
                       className="glass-input w-full"
                       ariaLabel={`Akun GL ${it.name}`}

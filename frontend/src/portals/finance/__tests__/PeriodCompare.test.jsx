@@ -63,9 +63,9 @@ test("Profit & Loss: total = seluruh bulan, persentase = rentang hari yang sama"
   render(<ProfitLoss />);
   const exp = await screen.findByTestId("pl-kpi-expense");
   expect(exp).toHaveTextContent("Rp 10.000.000");
-  expect(exp).toHaveTextContent("+50,0%");                        // 3 jt vs 2 jt, bukan 10 jt vs 2 jt
+  expect(exp).toHaveTextContent("+50%");                        // 3 jt vs 2 jt, bukan 10 jt vs 2 jt
   expect(exp).toHaveTextContent("1–23 Des vs 1–23 Nov");
-  expect(screen.getByTestId("pl-kpi-revenue")).toHaveTextContent("+10,0%");
+  expect(screen.getByTestId("pl-kpi-revenue")).toHaveTextContent("+10%");
   expect(screen.getByTestId("pl-compare-note")).toHaveTextContent("masih berjalan");
 });
 

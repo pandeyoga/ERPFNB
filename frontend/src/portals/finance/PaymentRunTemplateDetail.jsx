@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtRelative, todayJakartaISO, fmtPct } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
@@ -187,7 +187,7 @@ export default function PaymentRunTemplateDetail() {
                 sortAccessor: (it) => it.wh_type ? round2(parseFloat(it.amount) * parseFloat(it.wh_rate || 0) / 100) : 0,
                 render: (it) => {
                   const whtAmt = it.wh_type ? round2(parseFloat(it.amount) * parseFloat(it.wh_rate || 0) / 100) : 0;
-                  return <span className="text-amber-700 dark:text-amber-400 text-xs">{whtAmt > 0 ? `${it.wh_type} ${it.wh_rate}% = ${fmtRp(whtAmt)}` : "—"}</span>;
+                  return <span className="text-amber-700 dark:text-amber-400 text-xs">{whtAmt > 0 ? `${it.wh_type} ${fmtPct(it.wh_rate, 2)} = ${fmtRp(whtAmt)}` : "—"}</span>;
                 } },
             ]}
             rowAction={(it) => (
@@ -422,7 +422,7 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
                   id="item-form-wh-subtype"
                   value={whSelected?.code || ""}
                   onValueChange={v => setForm(f => ({ ...f, wh_subtype: v, wh_rate: whOptions.find(o => o.code === v)?.rate_pct || 0 }))}
-                  options={[{ value: "", label: "— Pilih jenis —" }, ...whOptions.map(o => ({ value: o.code, label: `${o.label} — ${o.rate_pct}%` }))]}
+                  options={[{ value: "", label: "— Pilih jenis —" }, ...whOptions.map(o => ({ value: o.code, label: `${o.label} — ${fmtPct(o.rate_pct, 2)}` }))]}
                   placeholder="— Pilih jenis —"
                   className="glass-input w-full"
                   disabled={whStatus !== "ready"}

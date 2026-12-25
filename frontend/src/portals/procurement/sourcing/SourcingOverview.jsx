@@ -6,7 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Boxes, PiggyBank, ShieldAlert, TrendingUp, Tag, Wallet } from "lucide-react";
 import api, { unwrap, fetchAll } from "@/lib/api";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPctChange, fmtPct } from "@/lib/format";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import DataTable from "@/components/shared/DataTable";
@@ -76,7 +76,7 @@ export default function SourcingOverview() {
       render: (r) => r.benchmark ? (
         <div className="text-right">
           <div className="font-medium tabular-nums">{fmtRp(r.benchmark)}</div>
-          <div className="text-xs text-muted-foreground">{r.benchmark_label}{r.benchmark_change_pct != null && ` · ${r.benchmark_change_pct > 0 ? "+" : ""}${r.benchmark_change_pct}%`}</div>
+          <div className="text-xs text-muted-foreground">{r.benchmark_label}{r.benchmark_change_pct != null && ` · ${fmtPctChange(r.benchmark_change_pct, 2)}`}</div>
         </div>
       ) : <span className="text-muted-foreground">—</span> },
     { key: "best_offer", label: "Penawaran terbaik", sortable: true, className: "max-w-[190px]",
@@ -117,7 +117,7 @@ export default function SourcingOverview() {
         <CompactStatCard label="Potensi hemat" value={fmtRp(kpi.potential_saving || 0)} sub="vs penawaran termurah" icon={PiggyBank}
           tone={kpi.potential_saving > 0 ? "success" : "default"} color="aurora-4" loading={isLoading}
           onClick={() => setFlag("saving")} testId="sourcing-kpi-saving" />
-        <CompactStatCard label="Di atas acuan" value={kpi.above_benchmark ?? 0} sub={`> ${alert}%`} icon={TrendingUp}
+        <CompactStatCard label="Di atas acuan" value={kpi.above_benchmark ?? 0} sub={`> ${fmtPct(alert)}`} icon={TrendingUp}
           tone={kpi.above_benchmark ? "danger" : "default"} color="aurora-6" loading={isLoading}
           onClick={() => setFlag("above_benchmark")} testId="sourcing-kpi-above" />
         <CompactStatCard label="1 supplier" value={kpi.single_source ?? 0} sub="tanpa cadangan" icon={ShieldAlert}

@@ -20,6 +20,7 @@ from core.exceptions import ConflictError, ForbiddenError, NotFoundError, Valida
 from core.money import HALF_UP, dual, to_cents
 from services._money.spec import mark as money_mark
 from core.security import ensure_doc_scope, users_with_any_perm
+from core.status_labels import moved_on
 from utils.number_series import next_doc_no
 from core.clock import date_label, now_iso as _now
 from services._hr.request_notices import tell_employee
@@ -168,7 +169,7 @@ async def _load_for_decision(coll: str, doc_id: str, user: dict, *, label: str, 
         raise ForbiddenError(self_msg, code="SELF_APPROVAL")
     d = ensure_doc_scope(user, d, label=label)
     if d["status"] != "submitted":
-        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
+        raise ValidationError(moved_on("Pengajuan ini", d["status"], "tidak bisa diputuskan lagi"))
     return d
 
 

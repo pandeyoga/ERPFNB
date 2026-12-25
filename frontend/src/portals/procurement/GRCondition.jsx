@@ -5,10 +5,12 @@ import { CheckCircle2, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QtyInput } from "@/components/shared/NumberInput";
+import { hasOpenQuestion } from "@/hooks/useAnswerFirst";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import FileDropZone from "@/components/shared/FileDropZone";
+import { fmtQty } from "@/lib/format";
 
 /** Sama dengan GR_REJECT_REASONS di backend/services/procurement_service.py. */
 export const REJECT_REASONS = [
@@ -28,13 +30,13 @@ export default function GRConditionCell({ line, index, onChange }) {
   const rejected = Number(line.qty_rejected || 0);
   const set = (key, val) => onChange(index, key, val);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(o) => setOpen(o || hasOpenQuestion())}>
       <PopoverTrigger asChild>
         <Button size="sm" variant="outline" aria-label={`Kondisi barang baris ${index + 1}`}
           className={rejected > 0 ? "border-amber-500/60 text-amber-800 dark:text-amber-400" : undefined}
           data-testid={`gr-line-condition-${index}`}>
           {rejected > 0 ? <AlertTriangle /> : <CheckCircle2 className="text-emerald-700 dark:text-emerald-400" />}
-          {rejected > 0 ? `${rejected} ditolak` : line.condition_note ? "Ada catatan" : "Sesuai"}
+          {rejected > 0 ? `${fmtQty(rejected)} ditolak` : line.condition_note ? "Ada catatan" : "Sesuai"}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={8}
@@ -61,7 +63,7 @@ export default function GRConditionCell({ line, index, onChange }) {
         </div>
         {rejected > 0 && (
           <p className="text-xs text-muted-foreground tabular-nums" data-testid={`gr-line-delivered-${index}`}>
-            Total datang {Number(line.qty_received || 0) + rejected} {line.unit} = diterima {Number(line.qty_received || 0)} + ditolak {rejected}
+            Total datang {fmtQty(Number(line.qty_received || 0) + rejected)} {line.unit} = diterima {fmtQty(line.qty_received || 0)} + ditolak {fmtQty(rejected)}
           </p>
         )}
         <div className="space-y-1">

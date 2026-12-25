@@ -20,9 +20,9 @@ const mockDetail = { ...ROWS[0], doc_no: "UP-1", items: [
   { name: "Telur", qty: 2, unit: "kg", total: 62000, account: { id: "a1", code: "5101", name: "Beban Bahan", source: "category" } },
   { name: "Tali Rafia", qty: 1, unit: "pcs", total: 58000, account: null },
 ] };
-const mockCoa = [{ id: "a1", code: "5101", name: "Beban Bahan", is_postable: true, active: true }, { id: "a2", code: "6109", name: "Beban Lain", is_postable: true, active: true }];
-jest.mock("@/components/shared/SimpleSelect", () => ({ __esModule: true, default: ({ value, onValueChange, testId }) => (
-  <input data-testid={testId} value={value || ""} onChange={(e) => onValueChange(e.target.value)} />
+const mockAkun = [{ id: "a1", code: "5101", name: "Beban Bahan" }, { id: "a2", code: "6109", name: "Beban Lain" }];
+jest.mock("@/components/shared/SimpleSelect", () => ({ __esModule: true, default: ({ value, onValueChange, options, testId }) => (
+  <input data-testid={testId} data-options={(options || []).map((o) => o.label).join("|")} value={value || ""} onChange={(e) => onValueChange(e.target.value)} />
 ) }));
 jest.mock("@/components/shared/ItemAutocomplete", () => ({ __esModule: true, default: ({ onSelect, onChange, dataTestId }) => (
   <>
@@ -37,13 +37,13 @@ jest.mock("@/lib/api", () => ({
   __esModule: true,
   API_BASE: "/api",
   default: {
-    get: (url) => Promise.resolve({ data: url.endsWith("/u1") ? { data: { ...mockDetail, viewer: mockViewer } }
+    get: (url) => Promise.resolve({ data: url.endsWith("/u1") ? { data: { ...mockDetail, viewer: mockViewer, ...(mockViewer?.can_approve ? { account_options: mockAkun } : {}) } }
       : { data: ROWS.map((r) => (r.id === "u1" ? { ...r, viewer: mockViewer } : r)), meta: { total: 2, per_page: 20 } } }),
     post: (...a) => mockPost(...a),
   },
   unwrap: (r) => r.data.data,
   unwrapError: (e) => String(e),
-  fetchAll: (url) => Promise.resolve({ data: { data: url.endsWith("chart-of-accounts") ? mockCoa : [] } }),
+  fetchAll: (url) => Promise.resolve({ data: { data: url.endsWith("chart-of-accounts") ? [{ id: "bank", code: "1110", name: "Bank BCA", is_postable: true, active: true }] : [] } }),
 }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: (p) => mockPerms.includes(p) }) }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
@@ -89,6 +89,8 @@ test("setujui: akun dari kategori terisi, yang kosong wajib dipilih → dikirim 
   expect(await screen.findByTestId("up-review-missing")).toHaveTextContent("1 barang");
   expect(screen.getByTestId("up-review-approve")).toBeDisabled();
   await waitFor(() => expect(screen.getByTestId("up-review-gl-0")).toHaveValue("a1"));
+  // S6: pilihannya dari server, tanpa akun kas/bank/piutang
+  expect(screen.getByTestId("up-review-gl-1").dataset.options).toBe("-- pilih akun GL --|5101 — Beban Bahan|6109 — Beban Lain");
   fireEvent.change(screen.getByTestId("up-review-gl-1"), { target: { value: "a2" } });
   await act(async () => { fireEvent.click(screen.getByTestId("up-review-approve")); });
   expect(mockPost).toHaveBeenCalledWith("/outlet/urgent-purchases/u1/approve", { item_accounts: [{ index: 1, gl_account_id: "a2" }] });

@@ -10,7 +10,7 @@ import { Inbox, Receipt, Clock, Check, X } from "lucide-react";
 import api, { unwrap, errMsg } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp, fmtDate, periodJakarta } from "@/lib/format";
+import { fmtRp, fmtDate, periodJakarta, fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { CardTitle } from "@/components/ui/card";
@@ -38,7 +38,7 @@ function useDecide(kind, reload) {
     const isOvertime = kind === "overtime";
     const what = isOvertime ? "lembur" : "reimburse";
     const detail = isOvertime
-      ? `${fmtDate(row.date)}, pukul ${row.start_time} sampai ${row.end_time} (${row.hours} jam)`
+      ? `${fmtDate(row.date)}, pukul ${row.start_time} sampai ${row.end_time} (${fmtNumber(row.hours, 2)} jam)`
       : `${fmtRp(row.amount)}, ${fmtDate(row.date)}`;
     const description = `${row.doc_no}, ${row.employee_name}: ${detail}.`;
     let note = null;
@@ -141,14 +141,14 @@ function OvertimeList({ canDecide }) {
     { key: "employee_name", label: "Karyawan", primary: true },
     { key: "date", label: "Tanggal", render: (r) => fmtDate(r.date) },
     { key: "jam", label: "Jam", render: (r) => `${r.start_time}–${r.end_time}`, nowrap: true },
-    { key: "hours", label: "Durasi", numeric: true, sortable: true, render: (r) => `${r.hours} jam` },
+    { key: "hours", label: "Durasi", numeric: true, sortable: true, render: (r) => `${fmtNumber(r.hours, 2)} jam` },
     { key: "reason", label: "Pekerjaan", hideOnMobile: true, className: "max-w-[240px] truncate" },
     { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
   ], []);
   const sumColumns = useMemo(() => [
     { key: "employee_name", label: "Karyawan", primary: true },
     { key: "jumlah", label: "Jumlah Pengajuan", numeric: true },
-    { key: "jam", label: "Total Jam", numeric: true, sortable: true, render: (r) => `${r.jam} jam` },
+    { key: "jam", label: "Total Jam", numeric: true, sortable: true, render: (r) => `${fmtNumber(r.jam, 2)} jam` },
   ], []);
 
   return (

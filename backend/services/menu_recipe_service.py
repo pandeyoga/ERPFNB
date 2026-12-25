@@ -19,6 +19,7 @@ from core.exceptions import NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents
 from services.ai_purchasing.units import dim_of
 from core.clock import now_iso as _now
+from utils.rupiah import persen
 
 FOOD_COST_ALERT = 0.35
 
@@ -109,7 +110,7 @@ async def cost_recipe(lines: list[dict], yield_qty: float, price: Optional[float
             # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
             "food_cost_pct": round(fc * 100, 1) if fc is not None else None, "margin_per_porsi": round(float(price) - hpp, 2) if price else None,
             "lengkap": not issues, "masalah": issues,
-            "peringatan": (f"Food cost {fc * 100:.1f}% di atas {FOOD_COST_ALERT * 100:.0f}%" if fc and fc > FOOD_COST_ALERT else None)}
+            "peringatan": (f"Food cost {persen(fc * 100)} di atas {persen(FOOD_COST_ALERT * 100)}" if fc and fc > FOOD_COST_ALERT else None)}
 
 
 async def get_recipe(menu_item_id: str) -> dict:

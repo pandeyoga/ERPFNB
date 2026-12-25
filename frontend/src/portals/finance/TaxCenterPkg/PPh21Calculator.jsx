@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Calculator, RefreshCw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,7 @@ function PPh21Calculator() {
         <div className="pt-3 border-t border-border/50 space-y-2">
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
             {[
-              ["Tarif TER",                  `Kategori ${result.ter_category} · ${result.ter_rate_pct}%`],
+              ["Tarif TER",                  `Kategori ${result.ter_category} · ${fmtPct(result.ter_rate_pct, 2)}`],
               ["PPh 21 / bulan (Jan–Nov)",   fmtRp(result.monthly_tax)],
               ["PPh 21 Desember",            fmtRp(result.december_tax)],
               ["Bruto setahun",              fmtRp(result.annual_gross)],

@@ -1,7 +1,3 @@
-import { fmtNumber } from "@/lib/format";
-
-/** 6.8 → "+6,8%". */
-export const signedPct = (v) => `${v > 0 ? "+" : ""}${fmtNumber(v, 1)}%`;
 
 /** Catatan pembanding Profit Walk & Period Compare: rentang yang dipakai menghitung naik/turun, atau alasan tidak dihitung.
  *  `info` = blok `compare` dari server ({ range_label, comparable, note, cogs_note }). */

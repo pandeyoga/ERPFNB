@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
+from utils.rupiah import angka, persen
 
 from .units import dim_of, parse_pack, per_unit
 
@@ -184,14 +185,14 @@ async def analyze(user: dict, *, vendor_id: str, attachment_id: Optional[str] = 
         ref = old or lp_price
         flags = []
         if ref and pu > ref * 1.02:
-            flags.append(f"naik {((pu / ref) - 1) * 100:.1f}% dari {'harga lama vendor ini' if old else 'harga beli terakhir'} {_rp(ref)}")
+            flags.append(f"naik {persen(((pu / ref) - 1) * 100)} dari {'harga lama vendor ini' if old else 'harga beli terakhir'} {_rp(ref)}")
         if bm_price and pu > bm_price * 1.05:
-            flags.append(f"{((pu / bm_price) - 1) * 100:.1f}% di atas acuan pasar {_rp(bm_price)}")
+            flags.append(f"{persen(((pu / bm_price) - 1) * 100)} di atas acuan pasar {_rp(bm_price)}")
         if best and best["price"] < pu * 0.95:
             flags.append(f"lebih murah di {vnames.get(best['vendor_id'], 'vendor lain')} {_rp(best['price'])}")
         pp = prev_pack.get(it["id"])
         if pp and pp.get("isi") and pack_qty and pack_qty < pp["isi"] * 0.98 and r["price"] >= pp.get("harga", 0) * 0.98:
-            flags.append(f"isi kemasan mengecil {pp['isi']:g} → {pack_qty:g} {pack_dim} dengan harga tidak turun")
+            flags.append(f"isi kemasan mengecil {angka(pp['isi'], 3)} → {angka(pack_qty, 3)} {pack_dim} dengan harga tidak turun")
         m_qty = monthly.get(it["id"], 0.0)
         impact = round((pu - ref) * m_qty, 0) if ref and m_qty else 0.0
         impact_total += impact

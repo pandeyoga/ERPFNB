@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Sparkles, AlertTriangle, TrendingUp, RefreshCw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
@@ -66,7 +66,7 @@ export default function AIInsightsCard({ params }) {
                 <li className="flex justify-between text-xs text-muted-foreground pt-2 border-t border-border/50">
                   <span>7 hari{data.trend.end ? ` s.d. ${fmtDate(data.trend.end, "DD MMM")}` : " terakhir"}: {fmtRp(data.trend.last_7_total || 0)}</span>
                   <span className={cn(data.trend.delta_pct >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400")}>
-                    {data.trend.delta_pct >= 0 ? "+" : ""}{data.trend.delta_pct.toFixed(1)}%
+                    {fmtPctChange(data.trend.delta_pct)}
                   </span>
                 </li>
               )}
@@ -90,7 +90,7 @@ export default function AIInsightsCard({ params }) {
                 <div className="text-right">
                   <div className="font-semibold tabular-nums">{fmtRp(a.total)}</div>
                   <div className={cn("text-xs", a.deviation_pct >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400")}>
-                    {a.deviation_pct >= 0 ? "+" : ""}{a.deviation_pct.toFixed(1)}% vs rata2
+                    {fmtPctChange(a.deviation_pct)} vs rata2
                   </div>
                 </div>
               </div>

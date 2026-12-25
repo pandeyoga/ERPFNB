@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import api from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
-import { formatCurrency, formatDateID, todayJakartaISO } from "@/lib/format";
+import { formatCurrency, formatDateID, todayJakartaISO, fmtPct } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
 import useOutletScope from "@/hooks/useOutletScope";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -89,7 +89,7 @@ function estimatePpn(lines, terms) {
 function ppnLabel(terms) {
   if (!terms) return "PPN";
   const pct = Math.round((terms.rate || 0) * 100);
-  return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${pct}% × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${pct}%`;
+  return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${fmtPct(pct, 2)} × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${fmtPct(pct, 2)}`;
 }
 
 function useNonPkpGuard(terms, setForm) {

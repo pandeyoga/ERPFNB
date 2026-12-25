@@ -42,7 +42,7 @@ from services import approval_service, journal_service
 from services.master_refs import bank_gl_account, vendor_bank_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 logger = logging.getLogger("aurora.payment")
 
@@ -316,7 +316,7 @@ async def _withholding_fields(payload: dict, amount_sen: int, *, on_date: str) -
         raise ValidationError(issue[1], field=issue[0])
     by_rate = apply_rate(amount_sen, repr(frac))
     if wh_in > by_rate + 100:   # + Rp 1 pembulatan
-        raise ValidationError(f"Nominal PPh {rp(cents_to_float(wh_in))} melebihi tarif {frac * 100:g}% × "
+        raise ValidationError(f"Nominal PPh {rp(cents_to_float(wh_in))} melebihi tarif {persen(frac * 100, 4)} × "
                               f"{rp(cents_to_float(amount_sen))} — tarif dikirim dalam persen (2 = 2%)",
                               field="wh_amount")
     wh_sen = wh_in or by_rate

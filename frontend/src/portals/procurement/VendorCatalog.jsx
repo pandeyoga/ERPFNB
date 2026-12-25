@@ -22,7 +22,7 @@ import {
   CheckCircle, XCircle
 } from "lucide-react";
 
-import { fmtNumber } from "@/lib/format";
+import { fmtNumber, fmtPctChange } from "@/lib/format";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
 const DeviationBadge = ({ pct }) => {
@@ -31,7 +31,7 @@ const DeviationBadge = ({ pct }) => {
   const icon = pct > 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />;
   return (
     <span className={`inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-0.5 rounded-full ${cls}`}>
-      {icon}{pct > 0 ? "+" : ""}{pct.toFixed(1)}%
+      {icon}{fmtPctChange(pct)}
     </span>
   );
 };
@@ -358,7 +358,7 @@ export default function VendorCatalog() {
                   { key: "change_pct", label: "Perubahan", align: "center",
                     render: (h) => h.change_pct != null ? (
                       <span className={`text-xs font-semibold ${h.change_pct > 0 ? "text-red-700 dark:text-red-400" : h.change_pct < 0 ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}`}>
-                        {h.change_pct > 0 ? "+" : ""}{h.change_pct?.toFixed(1)}%
+                        {fmtPctChange(h.change_pct)}
                       </span>
                     ) : "-" },
                   { key: "source", label: "Sumber",

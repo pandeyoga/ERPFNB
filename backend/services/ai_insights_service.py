@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from services import executive_service
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 logger = logging.getLogger("aurora.ai_insights")
 
@@ -105,11 +105,11 @@ async def trend_summary(*, outlet_ids: Optional[list[str]] = None) -> dict:
     bullets = []
     if delta is not None:
         if delta > 5:
-            bullets.append(f"Penjualan 7 hari {upto} naik {delta:.1f}% vs 7 hari sebelumnya.")
+            bullets.append(f"Penjualan 7 hari {upto} naik {persen(delta)} vs 7 hari sebelumnya.")
         elif delta < -5:
-            bullets.append(f"Penjualan 7 hari {upto} turun {abs(delta):.1f}% vs 7 hari sebelumnya.")
+            bullets.append(f"Penjualan 7 hari {upto} turun {persen(abs(delta))} vs 7 hari sebelumnya.")
         else:
-            bullets.append(f"Penjualan 7 hari {upto} relatif stabil ({delta:+.1f}%).")
+            bullets.append(f"Penjualan 7 hari {upto} relatif stabil ({persen(delta, sign=True)}).")
     bullets.append(f"Hari terbaik: {_tgl(best['date'])} — {rp(best['total'])}.")
     if worst and worst["date"] != best["date"]:
         bullets.append(f"Hari terlemah: {_tgl(worst['date'])} — {rp(worst['total'])}.")

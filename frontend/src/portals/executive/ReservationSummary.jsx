@@ -16,7 +16,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
+import { fmtNumber, todayJakartaISO, isoDateJakarta, fmtPct } from "@/lib/format";
 import api from "@/lib/api";
 import { toast } from "sonner";
 
@@ -118,7 +118,7 @@ export default function ReservationSummary() {
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <span className="text-sm text-muted-foreground w-16 text-right tabular-nums">{count} ({pct}%)</span>
+                          <span className="text-sm text-muted-foreground w-16 text-right tabular-nums">{count} ({fmtPct(pct, 2)})</span>
                         </div>
                       </div>
                     );

@@ -25,6 +25,7 @@ from services._procurement import line_prices, pr_progress
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
+from utils.rupiah import angka
 
 logger = logging.getLogger("aurora.procurement")
 
@@ -1141,8 +1142,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             remaining = ordered - received_before.get(idx, 0.0)
             if qty > remaining + 1e-6:
                 raise ValidationError(
-                    f"{pl.get('item_name') or 'Barang ini'}: sisa pesanan {remaining:g} {pl.get('unit') or ''}, tetapi diterima "
-                    f"{qty:g}. Terima paling banyak sisanya; kelebihannya butuh PO baru.",
+                    f"{pl.get('item_name') or 'Barang ini'}: sisa pesanan {angka(remaining, 3)} {pl.get('unit') or ''}, tetapi diterima "
+                    f"{angka(qty, 3)}. Terima paling banyak sisanya; kelebihannya butuh PO baru.",
                     field="qty_received")
             received_before[idx] = received_before.get(idx, 0.0) + qty
             # money-ok: harga satuan (ADR-0004), bukan nominal

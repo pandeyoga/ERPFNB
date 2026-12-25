@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.security import enforce_outlet_scope, scoped_outlet_ids
+from utils.rupiah import angka
 
 from .units import dim_of
 
@@ -41,7 +42,7 @@ async def suggest(user: dict, *, outlet_id: Optional[str] = None, lead_days: int
                                   "notes": "Restock otomatis (Asisten AI): stok di bawah par level", "lines": []})
         pr["lines"].append({"item_id": r["item_id"], "item_name": r["item_name"], "qty": r["suggested_reorder"], "unit": r.get("unit"),
                             "estimated_price": price or 0,
-                            "notes": f"stok {r['qty']:g} / par {r['par_level']:g} ({r.get('severity')}); {why}"[:200]})
+                            "notes": f"stok {angka(r['qty'], 3)} / par {angka(r['par_level'], 3)} ({r.get('severity')}); {why}"[:200]})
         if vendor_id:
             po = pos.setdefault((oid, vendor_id), {"outlet_id": oid, "outlet": r.get("outlet_name"), "vendor_id": vendor_id,
                                                    "vendor": vnames.get(vendor_id), "lines": [], "estimasi_total": 0.0})

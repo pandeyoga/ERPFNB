@@ -8,6 +8,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import AsyncButton from "@/components/shared/AsyncButton";
 import { Input } from "@/components/ui/input";
 import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
@@ -24,7 +25,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { STAFF_PAY_EFFECT, confirmApprove } from "@/components/shared/approvalDecision";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
-import { fmtQty, fmtRp, periodJakarta, periodLabel } from "@/lib/format";
+import { fmtQty, fmtRp, periodJakarta, periodLabel, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -39,8 +40,9 @@ async function toldHeld(base, id, title) {
   return !!held;
 }
 
-/** Posting selalu ditanya dulu (jurnal + ikut payroll). M-363: bulan belum selesai / penjualan berubah → server menolak
- *  409 berisi alasannya; hanya diulang bila pengguna memilih "Tetap posting" (dicatat server). false = tidak jadi. */
+/** Posting selalu ditanya dulu (jurnal + ikut payroll). M-363: bulan belum selesai → server menolak 409 berisi alasannya;
+ *  hanya diulang bila pengguna memilih "Tetap posting" (dicatat server). Penjualan yang berubah atau sedang dibuka kembali tidak
+ *  punya pilihan itu: disebut `toldHeld`, menunggu dihitung ulang. false = tidak jadi. */
 export async function postWithConfirm(base, id) {
   const sc = base.endsWith("service-charges");
   if (await toldHeld(base, id, "Belum bisa diposting")) return false;
@@ -90,7 +92,7 @@ async function approveStaffPay(base, item, name, outletName) {
 /** Kembalikan ke HR beserta alasannya. → true bila jadi. */
 async function rejectStaffPay(base, item, name) {
   const reason = await promptDialog({
-    title: `Tolak ${name}?`, label: "Alasan penolakan", multiline: true, destructive: true, testId: "staff-pay-reject-dialog",
+    title: `Tolak ${name}?`, label: "Alasan penolakan", multiline: true, minLength: 5, destructive: true, testId: "staff-pay-reject-dialog",
     description: "HR menerima alasannya, membetulkan, lalu menghitung ulang.", confirmText: "Tolak", cancelText: "Kembali",
   });
   if (!reason) return false;
@@ -134,7 +136,7 @@ export function StaffPayCancel({ base, item, name, effect, placeholder, onDone, 
     setBusy(true);
     try {
       const reason = await promptDialog({
-        title: `Batalkan ${name}?`, label: "Alasan pembatalan", multiline: true, destructive: true,
+        title: `Batalkan ${name}?`, label: "Alasan pembatalan", multiline: true, minLength: 5, destructive: true,
         description: `${effect} Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.`,
         placeholder, confirmText: `Batalkan ${name}`, cancelText: "Kembali", testId: `${testPrefix}-cancel-dialog`,
       });
@@ -274,7 +276,7 @@ export default function ServiceChargeList() {
 }
 
 const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group", default: "bawaan sistem" };
-const pctText = (v) => `${Number((Number(v || 0) * 100).toFixed(2))}%`;
+const pctText = (v) => fmtPct(Number(v || 0) * 100, 2);
 
 /** Potongan yang berlaku + asalnya; keduanya bisa berasal dari aturan yang berbeda (toko → brand → Group → bawaan). */
 function policyText({ lb_pct: lb, ld_pct: ld, source, sources }) {
@@ -451,8 +453,8 @@ function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }
             )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <CompactStatCard size="sm" label="Service charge" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
-              <CompactStatCard size="sm" label={`L&B (${(data.lb_pct*100).toFixed(1)}%)`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
-              <CompactStatCard size="sm" label={`L&D (${(data.ld_pct*100).toFixed(1)}%)`} value={fmtRp(data.ld_amount)} testId="hr-sc-detail-ld" />
+              <CompactStatCard size="sm" label={`L&B (${fmtPct(data.lb_pct*100)})`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
+              <CompactStatCard size="sm" label={`L&D (${fmtPct(data.ld_pct*100)})`} value={fmtRp(data.ld_amount)} testId="hr-sc-detail-ld" />
               <CompactStatCard size="sm" label="Untuk karyawan" value={fmtRp(data.distributable)} tone="success" testId="hr-sc-detail-distributable" />
             </div>
             <div>
@@ -474,7 +476,7 @@ function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }
                       <tr key={idx} className="border-b border-white/5">
                         <td className="px-3 py-2">{a.employee_name || a.employee_id?.slice(0,8)}</td>
                         <td className="px-3 py-2 text-center">{fmtQty(a.days_worked)}</td>
-                        <td className="px-3 py-2 text-right text-xs">{Number(a.share_pct || 0).toFixed(2)}%</td>
+                        <td className="px-3 py-2 text-right text-xs">{fmtPct(a.share_pct || 0, 2)}</td>
                         <td className="px-3 py-2 text-right tabular-nums font-medium">{fmtRp(a.amount)}</td>
                       </tr>
                     ))}
@@ -516,11 +518,11 @@ export function WorkflowButton({ base, item, name, outletName, testPrefix, onDon
     } catch (err) { toast.error(unwrapError(err)); }
   };
   return (
-    <Button size="sm" variant="outline" /* aksi baris = outline; tombol penuh hanya aksi layar (§10.1) */
+    <AsyncButton size="sm" variant="outline" /* aksi baris = outline; tombol penuh hanya aksi layar (§10.1) */
             onClick={run} data-testid={`${testPrefix}-${action}-${item.id}`}>
       {action === "post"
         ? <><ArrowUpCircle /> Posting</>
         : <><CheckCircle2 /> Setujui</>}
-    </Button>
+    </AsyncButton>
   );
 }

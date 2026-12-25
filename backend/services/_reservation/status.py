@@ -13,6 +13,7 @@ from models.reservation import DEPOSIT_STATUSES
 from services._reservation import guest_message as guest
 from services._reservation._common import _now, logger, require_upcoming
 from services._reservation.crud import get_reservation
+from utils.rupiah import angka
 
 
 _ON_THE_DAY = {"no_show": "Tidak Hadir", "completed": "Selesai"}     # tidak bisa dikembalikan → bukan sebelum harinya
@@ -81,7 +82,7 @@ async def update_status(
                 else:
                     raise ValidationError(
                         f"Deadline pembatalan terlewat: Harus membatalkan minimal {cancellation_hours} jam sebelum reservasi. "
-                        f"Tersisa {hours_left:.1f} jam. Silakan hubungi outlet langsung untuk pembatalan darurat."
+                        f"Tersisa {angka(hours_left)} jam. Silakan hubungi outlet langsung untuk pembatalan darurat."
                     )
 
     now = _now()

@@ -197,7 +197,7 @@ export default function CashPosition({ embedded = false }) {
         <div data-testid="cash-kpi-runway">
           <CompactStatCard
             label="Runway tanpa penjualan"
-            value={position?.days_runway ? `${position.days_runway} hari` : "—"}
+            value={position?.days_runway ? `${fmtNumber(position.days_runway, 1)} hari` : "—"}
             icon={HealthIcon}
             color={runwayTone === "danger" ? "aurora-6" : runwayTone === "warning" ? "aurora-5" : "aurora-4"}
             tone={position?.days_runway ? runwayTone : "default"}
@@ -219,7 +219,7 @@ export default function CashPosition({ embedded = false }) {
               {position.health === "amber" && "Watch — cash runway antara 14–45 hari. "}
               {position.health === "green" && "Sehat — cash runway > 45 hari. "}
             </span>
-            Saldo pembukuan {fmtRp(position.net_liquid_cash)} cukup untuk {position.days_runway} hari beban bila tidak ada penjualan.
+            Saldo pembukuan {fmtRp(position.net_liquid_cash)} cukup untuk {fmtNumber(position.days_runway, 1)} hari beban bila tidak ada penjualan.
           </div>
         </div>
       )}
@@ -353,7 +353,7 @@ export default function CashPosition({ embedded = false }) {
                 <XAxis dataKey="date" tick={{ fontSize: 12 }}
                        tickFormatter={(d) => d.slice(5)}
                        interval={Math.max(1, Math.floor((projection.series.length - 1) / 8))} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${(v / 1_000_000).toFixed(0)}M`} />
+                <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${fmtNumber(v / 1_000_000)}M`} />
                 <Tooltip content={<GlassTooltip valueFormatter={fmtRp} labelFormatter={(d) => `Tanggal: ${d}`} />} />
                 <ReferenceLine y={0} stroke="hsl(var(--destructive))" strokeDasharray="3 3" />
                 <Legend wrapperStyle={{ fontSize: 12 }} />

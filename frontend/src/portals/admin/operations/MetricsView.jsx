@@ -10,7 +10,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import ErrorState from "@/components/shared/ErrorState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtNumber, fmtDateTime } from "@/lib/format";
+import { fmtNumber, fmtDateTime, fmtPct } from "@/lib/format";
 import StatusPill from "@/components/shared/StatusPill";
 import AsyncButton from "@/components/shared/AsyncButton";
 import { useAuth } from "@/lib/auth";
@@ -97,7 +97,7 @@ export default function MetricsView() {
         <CompactStatCard label="Uptime" value={fmtUptime(data.uptime_sec)} sub="sejak start" icon={Clock} color="aurora-1" />
         <CompactStatCard label="Total Requests" value={fmtNumber(data.requests?.total || 0)}
                  sub={`${data.requests?.rps_last_min || 0} req/s (60s)`} icon={Server} color="aurora-2" />
-        <CompactStatCard label="Error Rate (60s)" value={`${errRate.toFixed(2)}%`} tone={errTone}
+        <CompactStatCard label="Error Rate (60s)" value={fmtPct(errRate, 2)} tone={errTone}
                  sub={`${data.requests?.["5xx"] || 0} 5xx total`} icon={AlertTriangle} color={errColor} />
         <CompactStatCard label="Sesi Aktif" value={fmtNumber(data.collection_counts?.refresh_tokens || 0)}
                  sub="refresh tokens" icon={TrendingUp} color="aurora-4" />
@@ -134,9 +134,9 @@ export default function MetricsView() {
                 { key: "count", label: "Jumlah", numeric: true, sortable: true,
                   render: (r) => fmtNumber(r.count) },
                 { key: "avg_ms", label: "Avg ms", numeric: true, sortable: true,
-                  render: (r) => r.avg_ms?.toFixed(1) },
+                  render: (r) => fmtNumber(r.avg_ms, 1) },
                 { key: "p95_ms", label: "p95 ms", numeric: true, sortable: true,
-                  render: (r) => <span className="font-medium">{r.p95_ms?.toFixed(1)}</span> },
+                  render: (r) => <span className="font-medium">{fmtNumber(r.p95_ms, 1)}</span> },
               ]}
             />
           )}

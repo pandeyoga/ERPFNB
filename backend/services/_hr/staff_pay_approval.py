@@ -29,6 +29,11 @@ _REJECTED = ("rejected_at", "rejected_by", "reject_reason")
 CLEAR = dict.fromkeys(_REJECTED, "")          # dihapus saat dihitung ulang
 
 
+def on_screen(status: str) -> str:
+    """Status menurut layar (StaffPayStatus): "calculated" ditulis "Menunggu persetujuan"."""
+    return "menunggu persetujuan" if status == "calculated" else status
+
+
 def sales_basis_lock(period: str):
     """Memposting atau membatalkan uang karyawan, membuka kembali penjualannya (M-462), dan menyetujui payroll bulan itu tidak
     boleh berselang-seling: salah satu menang, supaya yang diposting cocok dengan penjualannya dan yang dibayar tidak batal."""

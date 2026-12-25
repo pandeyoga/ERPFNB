@@ -29,6 +29,7 @@ import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { fmtNumber } from "@/lib/format";
 
 export default function FileDropZone({
   category = "general",
@@ -66,7 +67,7 @@ export default function FileDropZone({
     if (!file) return "Tidak ada file";
     const sizeMB = file.size / 1024 / 1024;
     if (sizeMB > maxSizeMB) {
-      return `Ukuran ${sizeMB.toFixed(1)}MB melebihi batas ${maxSizeMB}MB`;
+      return `Ukuran ${fmtNumber(sizeMB, 1)}MB melebihi batas ${maxSizeMB}MB`;
     }
     // Loose accept check: if accept set, validate that the file type starts with one of accepts
     if (accept) {
@@ -159,7 +160,7 @@ export default function FileDropZone({
           </div>
           <div className="text-xs text-muted-foreground flex items-center gap-2">
             {att.size_bytes != null && (
-              <span>{(att.size_bytes / 1024).toFixed(1)} KB</span>
+              <span>{fmtNumber(att.size_bytes / 1024, 1)} KB</span>
             )}
             {att.content_type && (
               <span className="px-1.5 py-0 rounded-full bg-foreground/5 text-xs">

@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { formatCurrency, periodJakarta } from "@/lib/format";
+import { formatCurrency, periodJakarta, fmtPct } from "@/lib/format";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 const WH_OPTIONS = [
@@ -216,7 +216,7 @@ export default function EBupotExport({ embedded = false }) {
                 { key: "dpp", label: "DPP", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm">{formatCurrency(row.dpp)}</span> },
                 { key: "tarif", label: "Tarif", numeric: true,
-                  render: (row) => <span className="text-sm">{row.tarif}%</span> },
+                  render: (row) => <span className="text-sm">{fmtPct(row.tarif, 2)}</span> },
                 { key: "tanggal", label: "Tanggal", render: (row) => <span className="text-xs">{row.tanggal}</span> },
                 { key: "pph_dipotong", label: "PPh Dipotong", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm font-medium">{formatCurrency(row.pph_dipotong)}</span> },
