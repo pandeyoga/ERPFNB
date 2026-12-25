@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from core.clock import today_local
 from core.db import get_db
+from core.enums import OpnameStatus
 from core.money import HALF_UP, cents_to_float, to_cents
 from services._period._common import assert_period, first_unclosed_before, next_period
 from services._period.crud import get_period
@@ -96,8 +97,10 @@ async def closing_checks(period: str) -> dict:
     checks.append(_check("negative_stock", "Stok tidak ada yang minus", "warn" if negative else "ok", count=negative,
                          detail=f"{negative} pasangan item dan toko bersaldo minus", fix_link="/inventory/balance"))
     opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
-    checks.append(_check("open_opname", "Opname selesai", "warn" if opname else "ok", count=opname,
-                         detail=f"{opname} sesi opname belum disubmit", fix_link="/inventory/opname"))
+    waiting = await inventory_reads.count_opname(status=["submitting", *OpnameStatus.WAITING])
+    checks.append(_check("open_opname", "Opname selesai", "warn" if opname + waiting else "ok", count=opname + waiting,
+                         detail=f"{opname} sesi opname belum diajukan, {waiting} menunggu disahkan (stok & HPP-nya belum "
+                                "disesuaikan)", fix_link="/inventory/opname"))
     manual = await get_db().journal_entries.count_documents(
         {"deleted_at": None, "period": period, "source_type": "manual", "status": "posted"})
     checks.append(_check("manual_je", "Jurnal manual bulan ini", "info" if manual else "ok", count=manual,

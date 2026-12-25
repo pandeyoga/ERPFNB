@@ -124,12 +124,16 @@ def gr_line_fields(ln: dict) -> dict:
     return out
 
 
-def carry_spec(allocs: Optional[list[dict]], qty: float) -> dict:
+def carry_spec(allocs: Optional[list[dict]], qty: float, *, skip: float = 0) -> dict:
     """Alokasi mutasi keluar (transfer kirim) → spesifikasi masuk `{"batches": [...]}` untuk `qty` (≤ qty kirim, satuan
-    dasar). Batch diisi berurutan sesuai urutan FEFO kirim; kekurangan (susut di jalan) dibebankan ke batch terakhir."""
-    out, left = [], float(qty or 0)
+    dasar). Batch diisi berurutan sesuai urutan FEFO kirim; kekurangan (susut di jalan) dibebankan ke batch terakhir. `skip` = qty di depan yang sudah
+    diterima lebih dulu (barang kurang yang belakangan ketemu, M-197)."""
+    out, left, past = [], float(qty or 0), float(skip or 0)
     for a in allocs or []:
-        q = round(min(abs(_f(a.get("qty"))), left), 6)
+        have = abs(_f(a.get("qty")))
+        used = min(have, past)
+        past -= used
+        q = round(min(have - used, left), 6)
         if q > EPS:
             out.append({"batch_no": a.get("batch_no"), "expiry_date": a.get("expiry_date"), "qty": q})
             left -= q

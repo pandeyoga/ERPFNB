@@ -304,6 +304,10 @@ SPECS: tuple[Spec, ...] = (
     Spec("vouchers", "redeeming", "Voucher", audience="ops"),
     Spec("transfers", "sending", "Transfer stok (kirim)", link="/outlet/inventory/transfers", audience="ops"),
     Spec("transfers", "receiving", "Transfer stok (terima)", link="/outlet/inventory/transfers", audience="ops"),
+    Spec("transfers", "posting", "Transfer stok (barang kurang)", link="/outlet/inventory/transfers", audience="ops",
+         field="shortage_status"),
+    Spec("opname_sessions", "submitting", "Stock opname (pengajuan)", link="/inventory/opname", audience="ops"),
+    Spec("opname_sessions", "posting", "Stock opname (pengesahan)", link="/inventory/opname", audience="ops"),
     Spec("import_batches", "committing", "Impor Cerdas", link="/ai/import", audience="ops"),
     # P1-17 / L-10 (A4): klaim antara pembatalan GR & rollback impor — hanya alarm (efek stok/AP/jurnal diputuskan manual)
     Spec("goods_receipts", "reversing", "GR (pembatalan)", link="/procurement/gr", audience="ops"),

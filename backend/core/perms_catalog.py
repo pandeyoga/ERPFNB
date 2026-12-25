@@ -25,6 +25,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "outlet.bdo.create", "category": "Outlet", "label": "BDO request"},
     {"code": "outlet.daily_close.execute", "category": "Outlet", "label": "Daily close"},
     {"code": "outlet.opname.execute", "category": "Outlet", "label": "Stock opname"},
+    # M-194 (keputusan pemilik 2026-12-25): bahan terbuang dicatat semua staf toko, disahkan orang lain
+    {"code": "outlet.waste.create", "category": "Outlet", "label": "Report store waste"},
+    {"code": "outlet.waste.approve", "category": "Outlet", "label": "Approve store waste"},
 
     # Procurement
     {"code": "procurement.pr.read", "category": "Procurement", "label": "Read PR"},
@@ -50,6 +53,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "inventory.transfer.create", "category": "Inventory", "label": "Create transfer"},
     {"code": "inventory.transfer.send", "category": "Inventory", "label": "Send transfer"},
     {"code": "inventory.transfer.receive", "category": "Inventory", "label": "Receive transfer"},
+    # M-197 (keputusan pemilik 2026-12-25): barang kurang di jalan di atas batas
+    {"code": "inventory.transfer.approve_loss", "category": "Inventory", "label": "Approve transfer shortage"},
     {"code": "inventory.adjustment.create", "category": "Inventory", "label": "Create adjustment"},
     {"code": "inventory.adjustment.approve", "category": "Inventory", "label": "Approve adjustment"},
     {"code": "inventory.opname.start", "category": "Inventory", "label": "Start opname"},

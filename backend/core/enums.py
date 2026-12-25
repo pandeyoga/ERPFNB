@@ -150,6 +150,34 @@ class PeriodStatus:
     ALL = frozenset({OPEN, CLOSED, LOCKED})
 
 
+class OpnameStatus:
+    """`opname_sessions.status` (`services/inventory_service.py`, `services/_inventory/opname_approval.py`; M-187).
+    `submitted` = data lama: selisihnya sudah dibukukan saat diajukan (tampil sebagai `posted`), tidak ditulis lagi."""
+    IN_PROGRESS = "in_progress"
+    SUBMITTING = "submitting"              # klaim pengajuan sedang berjalan
+    AWAITING_APPROVAL = "awaiting_approval"  # selisih di atas batas: stok & jurnal belum berubah
+    POSTING = "posting"                    # klaim pengesahan sedang berjalan
+    POSTED = "posted"
+    SUBMITTED = "submitted"
+    CANCELLED = "cancelled"
+    ALL = frozenset({IN_PROGRESS, SUBMITTING, AWAITING_APPROVAL, POSTING, POSTED, SUBMITTED, CANCELLED})
+    WAITING = (AWAITING_APPROVAL, POSTING)
+    BOOKED = (POSTED, SUBMITTED)           # selisihnya sudah masuk stok & jurnal
+
+
+class ShortageStatus:
+    """`transfers.shortage_status` — barang kurang pada kiriman antar toko (`services/_inventory/transfer_shortage.py`; M-197).
+    Kosong = diterima lengkap atau data lama (kurangnya langsung dibukukan)."""
+    BOOKED = "booked"                      # sampai batas: langsung dibukukan rugi
+    AWAITING_APPROVAL = "awaiting_approval"
+    POSTING = "posting"                    # klaim keputusan/perbaikan sedang berjalan
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    RESOLVED = "resolved"                  # ditolak lalu semua barangnya ketemu
+    ALL = frozenset({BOOKED, AWAITING_APPROVAL, POSTING, APPROVED, REJECTED, RESOLVED})
+    IN_TRANSIT = (AWAITING_APPROVAL, POSTING, REJECTED)   # nilainya masih di akun persediaan dalam perjalanan
+
+
 # (koleksi, field) → kosakata sah. Dipakai tes registri (literal status di query/update kode) & migrasi.
 STATUS_VOCAB: dict[tuple[str, str], frozenset] = {
     ("payment_requests", "status"): PayStatus.ALL,
@@ -161,6 +189,8 @@ STATUS_VOCAB: dict[tuple[str, str], frozenset] = {
     ("purchase_orders", "status"): PoStatus.ALL,
     ("journal_entries", "status"): JournalStatus.ALL,
     ("accounting_periods", "status"): PeriodStatus.ALL,
+    ("opname_sessions", "status"): OpnameStatus.ALL,
+    ("transfers", "shortage_status"): ShortageStatus.ALL,
 }
 
 

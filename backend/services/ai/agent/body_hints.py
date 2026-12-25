@@ -108,15 +108,22 @@ BODY_HINTS: dict[str, str] = {
         ' "lines": [{"item_id": "", "qty_delta": 0, "unit": "<opsional, default satuan dasar item>"}]} — qty_delta minus ='
         ' mengurangi stok; waste/damage/expired WAJIB minus (barang dibuang 2 → -2). Nilai dihitung'
         ' server dari biaya rata-rata tertimbang toko (harga dari body diabaikan).'),
+    "POST /api/inventory/waste": (
+        '{"outlet_id": "", "cause": "rusak|tumpah|kedaluwarsa|salah_masak|lainnya", "notes": "<wajib bila lainnya>",'
+        ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional, default satuan dasar item>"}]} — bahan terbuang di toko;'
+        ' qty positif, stok berkurang setelah manajer toko (bukan pencatatnya) mengesahkan.'),
     "POST /api/inventory/opname/{id_}/submit": (
-        '{"confirmed_item_ids": []} — bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
+        '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
         ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan.'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),
     "POST /api/inventory/transfers/{id_}/receive": (
-        '{"lines": [{"line_index": 0, "qty_received": 0}], "notes": ""} — kosong = diterima penuh; kurang dari qty'
-        ' kirim = selisih (susut di jalan) dicatat & dijurnal.'),
+        '{"lines": [{"line_index": 0, "qty_received": 0}], "notes": "", "shortage_reason": "<wajib bila kurang>"} — kosong ='
+        ' diterima penuh; penerima bukan pembuat/pengirimnya; kurang di atas batas menunggu manajer gudang.'),
+    "POST /api/inventory/transfers/{id_}/shortage/fix": (
+        '{"side": "destination|origin", "lines": [{"line_index": 0, "qty": 0}], "reason": "<wajib bila masih ada yang kurang>"}'
+        ' — setelah kekurangan ditolak manajer gudang: qty yang ketemu di toko tujuan, atau masih ada di toko asal.'),
     "POST /api/inventory/transfers/{id_}/cancel": (
         '{"reason": "<wajib>"} — draft: batal tanpa efek; in_transit: barang kembali ke toko asal pada nilai kirim.'),
     # ---- Kas & Bank ----

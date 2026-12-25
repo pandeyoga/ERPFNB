@@ -25,6 +25,7 @@ from statistics import mean, pstdev
 from typing import Optional
 
 from core.db import get_db
+from core.enums import OpnameStatus
 from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 
 logger = logging.getLogger("aurora.ai_audit")
@@ -348,7 +349,7 @@ async def _opname_recurring(since: str) -> list[dict]:
     start = (datetime.now(WIB).date() - timedelta(days=120)).isoformat()
     losses = defaultdict(list)
     async for sess in db.opname_sessions.find({"deleted_at": None, "opname_date": {"$gte": start},
-                                               "status": {"$in": ["submitted", "approved", "posted", "completed"]}}, {"_id": 0}):
+                                               "status": {"$in": list(OpnameStatus.BOOKED)}}, {"_id": 0}):
         for ln in sess.get("lines") or []:
             vv = read_cents(ln, "variance_value")   # ADR-0012: selisih opname dalam sen
             if vv < 0:

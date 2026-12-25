@@ -20,13 +20,17 @@ ENTITY_COLLECTIONS: dict[str, str] = {
 
 # Filter tambahan per entity: dokumen yang BUKAN entity itu walau satu koleksi. L-40 (E-40 / A1-24): `payment_requests`
 # juga menyimpan PR mingguan lama (hanya-baca) — tidak masuk antrean & tidak bisa di-approve/reject sebagai Payment.
+# M-194: `adjustments` juga menyimpan catatan bahan terbuang dari toko (`waste_report`), diputus manajer toko, bukan matriks.
 ENTITY_FILTERS: dict[str, dict] = {
     "payment_request": payment_only(),
+    "stock_adjustment": {"waste_report": {"$ne": True}},
+    "stock_waste": {"waste_report": True},
 }
 
 # Entities that use a non-standard field name for approval status
 ENTITY_STATUS_FIELD: dict[str, str] = {
     "budget": "approval_status",   # budgets use approval_status, not status
+    "transfer_shortage": "shortage_status",   # M-197: kirimannya sendiri sudah `received`
 }
 
 # Human-readable labels for all entity types
