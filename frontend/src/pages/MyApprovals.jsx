@@ -148,7 +148,7 @@ export default function MyApprovals() {
       else body.note = reason || "";
       if (!(await postMoneyOut("/approvals/quick-action", action === "approve" ? approveBody(item, ok, body) : body))) return;
       const next = action === "approve" && item.next_step_label;
-      const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
+      const done = action === "reject" ? (item.reject_label ? "Dikembalikan" : "Ditolak") : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
       removeDecided(item);
     } catch (e) {
@@ -263,7 +263,7 @@ export default function MyApprovals() {
         <Dialog open={!!rejectModal} onOpenChange={(v) => !v && setRejectModal(null)}>
           <DialogContent className="max-w-md">
             <DialogHeader>
-              <DialogTitle>Tolak {rejectModal?.item?.label}</DialogTitle>
+              <DialogTitle>{rejectModal?.item?.reject_label ? "Kembalikan ke pembuatnya" : `Tolak ${rejectModal?.item?.label}`}</DialogTitle>
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
@@ -272,7 +272,7 @@ export default function MyApprovals() {
               <div>
                 <label className="text-xs font-semibold">Alasan</label>
                 <Textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)}
-                          placeholder="Mis. budget belum cukup, vendor belum diverifikasi, …"
+                          placeholder={rejectModal?.item?.reject_label ? "Mis. nominal atau pelanggannya salah" : "Mis. budget belum cukup, vendor belum diverifikasi, …"}
                           rows={3} data-testid="reject-reason-input" />
               </div>
             </div>
@@ -286,7 +286,7 @@ export default function MyApprovals() {
                         await quickAction(it, "reject", rejectReason.trim());
                       }}
                       data-testid="reject-confirm-btn">
-                Konfirmasi Tolak
+                {rejectModal?.item?.reject_label || "Konfirmasi Tolak"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -307,7 +307,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
   const title = itemTitle(item);
-  const canReject = item.can_reject !== false;                        // draf invoice hanya dikirim, tidak ditolak (M-473)
+  const refuse = item.reject_label || "Tolak";                        // draf invoice: "Kembalikan" ke pembuatnya (M-473)
   const verb = item.approve_label || (item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui");
   const party = item.party && !title.includes(item.party) ? item.party : null;
 
@@ -323,7 +323,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       dragSnapToOrigin
       onDragEnd={(_, info) => {
         if (info.offset.x > 90) onApprove();
-        else if (info.offset.x < -90 && canReject) onReject();
+        else if (info.offset.x < -90) onReject();
       }}
       transition={{ delay: Math.min(index * 0.025, 0.4), duration: 0.18 }}
       className={cn(
@@ -406,20 +406,18 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
             <Check className="h-3 w-3" />
             <span className="hidden sm:inline">{verb}</span>
           </Button>
-          {canReject && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={e => { e.stopPropagation(); onReject(); }}
-              className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
-              aria-label={`Tolak ${title}`}
-              data-testid={`quick-reject-${item.entity_id}`}
-            >
-              <X className="h-3 w-3" />
-              <span className="hidden sm:inline">Tolak</span>
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={e => { e.stopPropagation(); onReject(); }}
+            className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+            aria-label={`${refuse} ${title}`}
+            data-testid={`quick-reject-${item.entity_id}`}
+          >
+            <X className="h-3 w-3" />
+            <span className="hidden sm:inline">{refuse}</span>
+          </Button>
           {docPath && (
             <Link to={docPath} onClick={e => e.stopPropagation()}>
               <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
@@ -433,7 +431,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       {/* Mobile swipe hint — satu kali di baris pertama saja */}
       {index === 0 && (
         <p className="md:hidden text-xs text-muted-foreground mt-1.5 text-center italic">
-          Geser kanan = {(item.approve_label || "setujui").toLowerCase()} (ditanya dulu){canReject && " · kiri = tolak"}
+          Geser kanan = {(item.approve_label || "setujui").toLowerCase()} (ditanya dulu) · kiri = {refuse.toLowerCase()}
         </p>
       )}
     </motion.div>

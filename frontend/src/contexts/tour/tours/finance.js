@@ -338,7 +338,7 @@ const financeARInvoicesTour = {
     {
       target: "[data-testid='create-invoice-btn']",
       title: "Buat Invoice",
-      content: "Klik **Buat Invoice** untuk membuat **draf** tagihan: isi customer, baris, dan jatuh tempo. Draf itu dikirim oleh **manajer keuangan lain** (tombol Kirim invoice di daftar ini atau di Pusat Persetujuan). Jurnal piutang baru dibuat saat dikirim.",
+      content: "Klik **Buat Invoice** untuk membuat **draf** tagihan: isi customer, baris, dan jatuh tempo. Draf itu dikirim oleh **manajer keuangan lain** (tombol Kirim invoice di daftar ini atau di Pusat Persetujuan). Draf yang salah bisa ia kembalikan ke pembuatnya dengan alasan. Jurnal piutang baru dibuat saat dikirim.",
       placement: "bottom",
       variant: "tip",
     },

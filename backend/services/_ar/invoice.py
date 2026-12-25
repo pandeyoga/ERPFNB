@@ -124,6 +124,16 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, i
     return lines, subtotal, to_cents(calc["ppn"], rounding=HALF_UP), ppn_terms
 
 
+def _assert_billable(lines: list, total_sen: int) -> None:
+    """M-473 S3: tagihan ke pelanggan harus bernilai dan jelas isinya, sejak draf (dulu Rp 0 tanpa deskripsi bisa terkirim)."""
+    from core.exceptions import ValidationError
+    for i, ln in enumerate(lines):
+        if not str(ln.get("description") or "").strip():
+            raise ValidationError(f"Baris {i + 1}: deskripsi wajib diisi", field=f"lines.{i}.description")
+    if total_sen <= 0:
+        raise ValidationError("Total invoice masih Rp 0. Isi harga barisnya dulu", field="lines")
+
+
 def _totals(subtotal: int, tax_amount: int, paid: int) -> dict:
     """Subtotal/PPN/total/sisa dalam sen + cermin rupiah (F2) — satu tempat untuk buat, ubah & hitung ulang draft."""
     total = subtotal + tax_amount
@@ -250,6 +260,7 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
     await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")   # M-475: toko dari Master Data
 
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
+    _assert_billable(lines, subtotal + tax_amount)
     if auto_post:   # prasyarat posting dicek sebelum nomor diambil (sama dengan GR: periode → 400 PERIOD_LOCKED)
         from services._ar.journal import resolve_ar_accounts
         from services._period import assert_period_unlocked
@@ -258,7 +269,7 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
     if not auto_post:
         draft = await _insert_invoice(payload, invoice_date, period, lines, subtotal, tax_amount, ppn_terms,
                                       user_id=user_id, user=user)
-        await _notify_senders(draft, maker_id=user_id)
+        await _notify_senders(draft)
         return draft
 
     from core.tx import run_in_transaction
@@ -333,20 +344,22 @@ async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: 
     return serialize(doc)
 
 
-async def _notify_senders(draft: dict, *, maker_id: str) -> None:
+async def _notify_senders(draft: dict) -> None:
     """M-473: staf membuat, orang lain mengirim. Pengirim diberi tahu begitu drafnya tersimpan supaya tagihan tidak mengendap
     (drafnya juga tampil di Pusat Persetujuan: jenis `ar_invoice_send`)."""
     from core.security import has_group_scope, users_with_any_perm
     from services._approval.notifications import _push_approval_notif
+    from services._approval.permissions import involved_in
+    from services._ar.draft import DRAFT_LINK
     from utils.rupiah import rp
     senders = await users_with_any_perm(["finance.ar.send"],
                                         projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
     for u in senders:
-        if u["id"] != maker_id and has_group_scope(u):       # Piutang = modul tingkat Group (routers/ar.py)
+        if u["id"] not in involved_in(draft) and has_group_scope(u):       # Piutang = modul tingkat Group (routers/ar.py)
             await _push_approval_notif(
                 user_id=u["id"], type_="warn", title=f"Invoice {draft['invoice_no']} menunggu Anda kirim",
                 body=f"{draft.get('customer_name') or 'Pelanggan'} · {rp(draft.get('total_amount'))}",
-                entity_type="ar_invoice", entity_id=draft["id"], link="/finance/ar?tab=ar-invoices")
+                entity_type="ar_invoice", entity_id=draft["id"], link=DRAFT_LINK.format(draft["id"]))
 
 
 async def _sod_issue(doc: dict, *, user_id: str, user: Optional[dict]) -> Optional[dict]:
@@ -427,11 +440,16 @@ async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = Non
         raise NotFoundError("Invoice")
     if doc.get("status") != ArStatus.DRAFT:
         raise ValueError(f"Invoice {doc.get('invoice_no')} bukan draf lagi, jadi tidak bisa dikirim. Muat ulang halaman")
+    if doc.get("returned_at"):
+        from core.exceptions import ConflictError
+        raise ConflictError(f"Draf {doc['invoice_no']} sudah dikembalikan ke pembuatnya. Kirim sesudah diperbaiki dan diajukan lagi")
     _assert_seen(doc, seen)
+    _assert_billable(doc.get("lines") or [], read_cents(doc, "total_amount"))
     sod_actor = await _sod_issue(doc, user_id=user_id, user=user)
     now = datetime.now(timezone.utc).isoformat()
     async with claimed("ar_invoices", invoice_id, ArStatus.DRAFT, ArStatus.SENDING, ArStatus.SENT,
-                       done_fields={"sent_at": now}, extra_filter={"draft_version": doc.get("draft_version")},
+                       done_fields={"sent_at": now}, extra_filter={"draft_version": doc.get("draft_version"),
+                                                                      "returned_at": None},
                        message="Draf ini baru saja diubah atau dikirim orang lain. Muat ulang halaman") as doc:
         faktur = None
         if read_cents(doc, "tax_amount") > 0:
@@ -498,6 +516,7 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
             raise ValidationError("Minimal 1 line item diperlukan")
         inv_date = str(upd.get("invoice_date") or invoice.get("invoice_date") or _biz_today())
         lines, subtotal, tax_amount, ppn_terms = await _price_lines(raw_lines, inv_date)
+        _assert_billable(lines, subtotal + tax_amount)
         upd["lines"] = lines
         upd.update(_totals(subtotal, tax_amount, read_cents(invoice, "paid_amount")))
         upd["ppn_terms"] = ppn_terms

@@ -111,5 +111,6 @@ export function canApproveAmount(user, amount, threshold) {
  *  EKSPLISIT `finance.sod.override` — `*` tidak termasuk (sama dengan server, `services/_approval/permissions.py`). */
 export const SOD_OVERRIDE = "finance.sod.override";
 export const hasSodOverride = (user) => ((user && user.permissions) || []).includes(SOD_OVERRIDE);
-/** Bukan pembuatnya dan tidak ikut menyusunnya (`sod_user_ids`: pengubah draf invoice, M-473), atau berizin pengecualian. */
-export const canDecideOwn = (user, doc) => !doc || !user || ![doc.created_by, ...(doc.sod_user_ids || [])].includes(user.id) || hasSodOverride(user);
+/** Pembuat, atau yang ikut menyusunnya (`sod_user_ids`: pengubah draf invoice, M-473). */
+export const isComposer = (user, doc) => [doc.created_by, ...(doc.sod_user_ids || [])].includes(user?.id);
+export const canDecideOwn = (user, doc) => !doc || !user || !isComposer(user, doc) || hasSodOverride(user);

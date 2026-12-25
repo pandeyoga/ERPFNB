@@ -136,8 +136,8 @@ def test_m473_staff_drafts_and_manager_sends(app, db):
         assert not await notes_for(db, u["staff"], inv["invoice_no"])
 
         [row] = await _queue(app, u["fm"], "ar_invoice_send")
-        assert (row["entity_id"], row["amount"], row["can_reject"]) == (inv["id"], 2_500_000, False)
-        assert row["approve_label"] == "Kirim invoice" and row["requested_by_name"] == "Orang staff"
+        assert (row["entity_id"], row["amount"], row["reject_label"]) == (inv["id"], 2_500_000, "Kembalikan")
+        assert row["link"].endswith(f"invoice={inv['id']}") and row["approve_label"] == "Kirim invoice" and row["requested_by_name"] == "Orang staff"
         r = await call(app, "POST", "/api/approvals/quick-action",
                        {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve",
                         "version": row["version"], "total_amount": row["amount"]}, user=u["fm"])
@@ -161,8 +161,8 @@ def test_m473_manager_cannot_send_own_draft(app, db):
                   await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
             assert r.status_code == 403 and _code(r) == SOD, r.text
         assert [x["entity_id"] for x in await _queue(app, u["fm2"], "ar_invoice_send")] == [inv["id"]]
-        r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "action": "reject", "reason": "x"}, user=u["fm2"])
-        assert r.status_code == 400 and "memperbaiki" in msg(r)
+        r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "action": "reject", "reason": "x"}, user=u["fm"])
+        assert r.status_code == 403 and "Ubah atau batalkan" in msg(r)        # draf sendiri tidak "dikembalikan"
         assert (await db.ar_invoices.find_one({"id": inv["id"]}))["status"] == "draft"
         assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", shown, user=u["fm2"])).status_code == 200
     run(go())
@@ -271,6 +271,72 @@ def test_m473_whoever_changed_the_draft_cannot_send_it(app, db):
                        user={**u["fm"], "permissions": [*u["fm"]["permissions"], "finance.sod.override"]})
         assert r.status_code == 200, r.text
         assert await db.audit_log.count_documents({"entity_id": own["id"], "action": "sod_override"}) == 1
+    run(go())
+
+
+def test_m473_draft_must_be_billable(app, db):
+    """S3: Rp 0 atau baris tanpa deskripsi ditolak saat dibuat, diubah, dan (draf lama) dikirim."""
+    async def go():
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        for bad, text in ((_lines(0), "Rp 0"), (_lines(100_000, "  "), "Baris 1: deskripsi")):
+            for r in (await call(app, "POST", "/api/ar/invoices", {**INVOICE, **bad}, user=u["staff"]),
+                      await call(app, "PUT", f"/api/ar/invoices/{inv['id']}", bad, user=u["staff"])):
+                assert r.status_code == 400 and text in msg(r), r.text
+        assert await db.ar_invoices.count_documents({}) == 1
+        await db.ar_invoices.update_one({"id": inv["id"]}, {"$set": {"lines.0.description": ""}, "$unset": {"draft_version": ""}})
+        r = await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", await seen(db, inv["id"]), user=u["fm"])
+        assert r.status_code == 400 and "deskripsi" in msg(r), r.text
+    run(go())
+
+
+def test_m473_return_fix_resubmit_and_cancel(app, db, monkeypatch):
+    """S3: manajer mengembalikan dengan alasan → keluar dari antrean, tidak bisa dikirim, pembuat diberi tahu; pembuat
+    memperbaiki & mengajukan lagi → antre lagi. Pembuat membatalkan draf yang salah; orang lain tanpa izin kirim tidak."""
+    async def go():
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        url = f"/api/ar/invoices/{inv['id']}"
+        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "reject"}
+        assert (await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])).status_code == 400    # tanpa alasan
+        r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "reason": "Harga salah"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        saved = await db.ar_invoices.find_one({"id": inv["id"]})
+        assert (saved["status"], saved["return_reason"], saved["returned_by"]) == ("draft", "Harga salah", "u-fm")
+        assert await notes_for(db, u["staff"], "dikembalikan")
+        assert await _queue(app, u["fm2"], "ar_invoice_send") == []
+        for r in (await call(app, "POST", f"{url}/send", await seen(db, inv["id"]), user=u["fm2"]),
+                  await call(app, "POST", f"{url}/return", {"reason": "Lagi"}, user=u["fm2"])):
+            assert r.status_code == 409 and "sudah dikembalikan" in msg(r), r.text
+
+        assert (await call(app, "PUT", url, _lines(3_000_000), user=u["staff"])).status_code == 200
+        assert (await call(app, "POST", f"{url}/resubmit", user=u["staff"])).status_code == 200
+        assert (await call(app, "POST", f"{url}/resubmit", user=u["staff"])).status_code == 409
+        assert len(await notes_for(db, u["fm"], "menunggu Anda kirim")) == 2
+        [row] = await _queue(app, u["fm"], "ar_invoice_send")
+        assert row["amount"] == 3_000_000
+
+        r = await call(app, "POST", f"{url}/cancel", {"reason": "x"}, user=u["staff2"])
+        assert r.status_code == 403 and "pembuat" in msg(r)
+        shown = await seen(db, inv["id"])
+        yield_db_ops(monkeypatch)                                   # batal dan kirim bersamaan: satu yang menang
+        await race(call(app, "POST", f"{url}/cancel", {"reason": "Pelanggan batal"}, user=u["staff"]),
+                   call(app, "POST", f"{url}/send", shown, user=u["fm"]))
+        saved = await db.ar_invoices.find_one({"id": inv["id"]})
+        jes = await db.journal_entries.count_documents({"source_type": "ar_invoice", "source_id": inv["id"]})
+        assert (saved["status"], jes) in (("cancelled", 0), ("sent", 1))
+
+        twin = await _draft(app, u["staff"])
+        r = await call(app, "POST", f"/api/ar/invoices/{twin['id']}/cancel", {"reason": "Ganda"}, user=u["staff"])
+        assert r.status_code == 200 and (r.json()["data"]["status"], r.json()["data"]["outstanding"]) == ("cancelled", 0)
+        r = await call(app, "POST", f"/api/ar/invoices/{twin['id']}/send", await seen(db, twin["id"]), user=u["fm"])
+        assert r.status_code == 400 and "bukan draf lagi" in msg(r)
+        assert twin["id"] not in [x["entity_id"] for x in await _queue(app, u["fm"], "ar_invoice_send")]
+        log = await db.audit_log.find_one({"entity_type": "ar_invoice", "entity_id": twin["id"], "action": "cancel"})
+        assert (log["user_id"], log["reason"], log["before"]["status"]) == ("u-staff", "Ganda", "draft")
+        left = await _draft(app, u["staff"])                        # pembuatnya sudah keluar → manajer yang membatalkan
+        r = await call(app, "POST", f"/api/ar/invoices/{left['id']}/cancel", {"reason": "Tidak jadi"}, user=u["fm"])
+        assert r.status_code == 200 and await notes_for(db, u["staff"], "dibatalkan")
     run(go())
 
 
