@@ -196,54 +196,89 @@ def test_m194_barang_yang_sudah_dihitung_opname_tidak_dikurangi_dua_kali(app, db
 ADJ = "/api/inventory/adjustments"
 
 
-async def broken(app, qty=5, *, reason="damage", item="beras", **kw) -> dict:
-    """Barang rusak dari gudang: penyesuaian yang disetujui orang gudang lain."""
-    return await ok(app, "POST", ADJ, {"outlet_id": "o1", "reason": reason, "lines": [{"item_id": item, "qty_delta": -qty}], **kw}, by="gudang")
+async def adjust(app, qty=-5, *, reason="damage", item="beras", **kw) -> dict:
+    """Penyesuaian dari gudang (minus = stok berkurang), disetujui orang gudang lain."""
+    return await ok(app, "POST", ADJ, {"outlet_id": "o1", "reason": reason, "lines": [{"item_id": item, "qty_delta": qty}], **kw}, by="gudang")
 
 
-@pytest.mark.parametrize("reason", ["waste", "damage", "expired"])
+@pytest.mark.parametrize("reason, qty", [
+    ("waste", -5), ("damage", -5), ("expired", -5), ("correction", -5), ("correction", 5), ("other", -5), ("other", 5),
+    ("production", 5), ("Sampel untuk tamu", -5)])
 @pytest.mark.parametrize("menunggu", [False, True])
-def test_barang_rusak_gudang_yang_sudah_dihitung_opname_tidak_dikurangi_dua_kali(app, db, reason, menunggu):
+def test_penyesuaian_yang_sudah_terhitung_opname_tidak_dihitung_dua_kali(app, db, reason, qty, menunggu):
+    """Apa pun alasannya: barang yang keluar atau masuk sebelum dihitung sudah tercermin di jumlah fisiknya."""
     async def go():
         await limits(db, opname_approval_idr=0 if menunggu else 500_000)
         await buy("o1", "beras", 100)
         await buy("o1", "gula", 10)
-        a, other = await broken(app, reason=reason), await broken(app, 1, item="gula")
-        done = await submit(app, await count(app, {"beras": 95}))                # 5 kg itu sudah tidak terhitung
+        a, other = await adjust(app, qty, reason=reason), await adjust(app, -1, item="gula", reason=reason if qty < 0 else "correction")
+        sid = await count(app, {"beras": 100 + qty})
+        done = await submit(app, sid)
         assert done["status"] == ("awaiting_approval" if menunggu else "posted")
         for path, body in ((f"{ADJ}/{a['id']}/approve", {}), ("/api/approvals/quick-action", {
                 "entity_type": "stock_adjustment", "entity_id": a["id"], "action": "approve"})):
             msg = await no(app, "POST", path, body, by="gudang2", status=409, code="WASTE_ALREADY_COUNTED")
             assert f"Beras sudah dihitung di opname {done['doc_no']}" in msg and "Tolak catatan ini" in msg
+            assert ("menambah" if qty > 0 else "mengurangi") in msg and "rusak" not in msg
+            assert ("hitungan opnamenya yang salah" in msg) is (reason not in ("waste", "damage", "expired"))
         assert await movements(db, a["id"]) == 0 and await transit(db) == (0, 0)
         assert (await ok(app, "POST", f"{ADJ}/{a['id']}/reject", {"reason": "sudah masuk opname"}, by="gudang2"))["status"] == "rejected"
         await ok(app, "POST", f"{ADJ}/{other['id']}/approve", by="gudang2")       # gula tidak dihitung di opname itu
-        assert await stock("o1", "gula") == 9 and await stock("o1") == (100 if menunggu else 95)
+        if menunggu:                                                              # selisih opname itu sendiri tidak ikut tertahan
+            await ok(app, "POST", f"/api/inventory/opname/{sid}/approve", by="gudang2")
+        assert await stock("o1", "gula") == 9 and await stock("o1") == 100 + qty and await transit(db) == (0, 0)
     run(go())
 
 
+@pytest.mark.parametrize("reason, qty", [("damage", -5), ("correction", -5), ("correction", 5)])
 @pytest.mark.parametrize("dicatat, tanggal, ditahan", [
     ("2026-12-09", None, True),              # dicatat sebelum dihitung
-    ("2026-12-11", "2026-12-08", True),      # baru dicatat sesudahnya, tetapi rusaknya sebelum dihitung
-    ("2026-12-09", "2026-12-12", False),     # dicatat lebih dulu untuk pembuangan sesudah dihitung
-    ("2026-12-11", None, False)])            # rusak sesudah dihitung
-def test_barang_rusak_ditahan_menurut_tanggal_kejadiannya(app, db, jam, dicatat, tanggal, ditahan):
+    ("2026-12-11", "2026-12-08", True),      # baru dicatat sesudahnya, tetapi kejadiannya sebelum dihitung
+    ("2026-12-09", "2026-12-12", False),     # dicatat lebih dulu untuk kejadian sesudah dihitung
+    ("2026-12-11", None, False)])            # kejadiannya sesudah dihitung
+def test_penyesuaian_ditahan_menurut_tanggal_kejadiannya(app, db, jam, reason, qty, dicatat, tanggal, ditahan):
     async def go():
         async def note():
             jam(dicatat)
-            return await broken(app, **({"adjustment_date": tanggal} if tanggal else {}))
+            return await adjust(app, qty, reason=reason, **({"adjustment_date": tanggal} if tanggal else {}))
         jam("2026-12-01")
         await buy("o1", "beras", 100)
         a = await note() if dicatat < "2026-12-10" else None
         jam("2026-12-10")
-        await submit(app, await count(app, {"beras": 95}))
+        await submit(app, await count(app, {"beras": 100 + qty}))
         a = a or await note()
         jam("2026-12-12")
         if ditahan:
-            await no(app, "POST", f"{ADJ}/{a['id']}/approve", by="gudang2", status=409, code="WASTE_ALREADY_COUNTED")
+            msg = await no(app, "POST", f"{ADJ}/{a['id']}/approve", by="gudang2", status=409, code="WASTE_ALREADY_COUNTED")
+            assert "pada 10 Des 2026" in msg and f"bertanggal {(tanggal or dicatat)[-2:].lstrip('0')} Des 2026" in msg
         else:
             await ok(app, "POST", f"{ADJ}/{a['id']}/approve", by="gudang2")
-        assert await stock("o1") == (95 if ditahan else 90) and await transit(db) == (0, 0)
+        assert await stock("o1") == 100 + qty * (1 if ditahan else 2) and await transit(db) == (0, 0)
+    run(go())
+
+
+def test_penyesuaian_batch_yang_tidak_dihitung_tidak_ditahan(app, db):
+    """Hanya batch A yang dihitung: koreksi batch B belum tercermin di opname itu. Penyesuaian berisi barang yang sudah dan
+    belum dihitung ditahan, dan jalan keluarnya disebut."""
+    async def go():
+        for no_, exp in (("A", "2027-02-01"), ("B", "2027-03-01")):
+            await buy("o1", "susu", 10, batch_no=no_, expiry_date=exp)
+        await buy("o1", "beras", 10)
+        ids = {b["batch_no"]: b["id"] async for b in db.inventory_batches.find({"item_id": "susu"})}
+
+        async def fix(*lines):
+            return await ok(app, "POST", ADJ, {"outlet_id": "o1", "reason": "correction", "lines": list(lines)}, by="gudang")
+        a, b = [await fix({"item_id": "susu", "qty_delta": -2, "batch_id": ids[k]}) for k in "AB"]
+        mix = await fix({"item_id": "susu", "qty_delta": -2, "batch_id": ids["A"]}, {"item_id": "beras", "qty_delta": -1})
+        s = await ok(app, "POST", "/api/inventory/opname/start", {"outlet_id": "o1"}, by="staff")
+        await ok(app, "PATCH", f"/api/inventory/opname/{s['id']}/lines", {"lines": [{"item_id": "susu", "batch_id": ids["A"], "counted_qty": 8}]}, by="staff")
+        await ok(app, "POST", f"/api/inventory/opname/{s['id']}/submit", {"confirmed_item_ids": ["susu"]}, by="staff")
+        await no(app, "POST", f"{ADJ}/{a['id']}/approve", by="gudang2", status=409, code="WASTE_ALREADY_COUNTED")
+        msg = await no(app, "POST", f"{ADJ}/{mix['id']}/approve", by="gudang2", status=409, code="WASTE_ALREADY_COUNTED")
+        assert msg.startswith("Susu UHT sudah dihitung") and "buat lagi tanpa barang itu" in msg
+        await ok(app, "POST", f"{ADJ}/{b['id']}/approve", by="gudang2")
+        assert {x["batch_no"]: x["qty_remaining"] async for x in db.inventory_batches.find({"item_id": "susu"})} == {"A": 8, "B": 8}
+        assert await stock("o1", "susu") == 16 and await stock("o1") == 10 and await transit(db) == (0, 0)
     run(go())
 
 
@@ -255,7 +290,7 @@ def test_barang_rusak_dua_jenjang_ditahan_di_jenjang_kedua(app, db):
         await approval_service.seed_defaults()                                   # ≥ Rp 500.000: orang gudang, lalu keuangan
         await limits(db, opname_approval_idr=5_000_000)
         await buy("o1", "beras", 100)
-        a = await broken(app, 60)
+        a = await adjust(app, -60)
         assert (await ok(app, "POST", f"{ADJ}/{a['id']}/approve", by="gudang2"))["status"] == "awaiting_approval"
         await submit(app, await count(app, {"beras": 40}))
         await no(app, "POST", f"{ADJ}/{a['id']}/approve", by="bos", status=409, code="WASTE_ALREADY_COUNTED")
@@ -265,21 +300,22 @@ def test_barang_rusak_dua_jenjang_ditahan_di_jenjang_kedua(app, db):
     run(go())
 
 
-@pytest.mark.parametrize("sumber", ["toko", "gudang"])
-def test_barang_rusak_disahkan_bersamaan_dengan_opname(app, db, monkeypatch, sumber):
-    """Siapa pun yang lebih dulu, 5 kg itu hanya dikurangi sekali."""
+@pytest.mark.parametrize("sumber, reason, qty", [("toko", "rusak", -5), ("gudang", "damage", -5), ("gudang", "correction", -5),
+                                                ("gudang", "correction", 5)])
+def test_penyesuaian_disahkan_bersamaan_dengan_opname(app, db, monkeypatch, sumber, reason, qty):
+    """Siapa pun yang lebih dulu, 5 kg itu hanya dihitung sekali."""
     async def go():
         await buy("o1", "beras", 100)
-        w = await (report(app, cause="rusak") if sumber == "toko" else broken(app))
+        w = await (report(app, cause=reason) if sumber == "toko" else adjust(app, qty, reason=reason))
         path, by = (f"{W}/{w['id']}/approve", ("manager", "gudang")) if sumber == "toko" else (f"{ADJ}/{w['id']}/approve", ("gudang2", "bos"))
-        sid = await count(app, {"beras": 95})
+        sid = await count(app, {"beras": 100 + qty})
         yield_db_ops(monkeypatch)
         rs = await asyncio.gather(call(app, "POST", f"/api/inventory/opname/{sid}/submit", {}, user=who("staff")),
                                   *(call(app, "POST", path, {}, user=who(x)) for x in by))
         assert rs[0].status_code == 200, rs[0].text[:300]
         won = [r for r in rs[1:] if r.status_code == 200]
         assert len(won) <= 1 and {r.status_code for r in rs[1:]} <= {200, 409}, [r.text[:200] for r in rs]
-        assert await stock("o1") == 95 and await transit(db) == (0, 0)
+        assert await stock("o1") == 100 + qty and await transit(db) == (0, 0)
         assert await movements(db, w["id"]) + await movements(db, sid) == 1
         assert (await db.adjustments.find_one({"id": w["id"]}))["status"] == ("approved" if won else "submitted")
     run(go())
@@ -291,11 +327,8 @@ def test_opname_menyebut_barang_rusak_dari_gudang_yang_belum_disahkan(app, db):
         for item in ("beras", "gula"):
             await buy("o1", item, 100)
 
-        async def adjust(item, qty, reason, outlet="o1"):
-            return await ok(app, "POST", "/api/inventory/adjustments", {"outlet_id": outlet, "reason": reason, "lines": [
-                {"item_id": item, "qty_delta": qty}]}, by="gudang")
-        a = await adjust("beras", -5, "damage")
-        await adjust("gula", 5, "correction")                                    # menambah stok: bukan barang rusak
+        a = await adjust(app)
+        await adjust(app, 5, item="gula", reason="correction")                   # menambah stok: bukan barang rusak
         sid = await count(app, {"beras": 95, "gula": 100})
 
         async def warned():
