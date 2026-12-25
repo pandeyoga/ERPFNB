@@ -183,6 +183,24 @@ def test_m357_cancel_while_being_paid_one_wins(app, db, monkeypatch):  # noqa: F
     run(go())
 
 
+@pytest.mark.real_funds
+def test_m357_low_account_balance_needs_a_written_reason(app, db):  # noqa: F811
+    """M-019: rekening kosong di pembukuan → pencairan ditolak sampai alasannya ditulis; alasannya tersimpan."""
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u["fs"])
+        assert r.status_code == 409 and "INSUFFICIENT_FUNDS" in r.text and rp(1_000_000) in r.text, r.text
+        assert (await db.employee_advances.find_one({"id": a["id"]}))["status"] == "approved"
+        assert await db.journal_entries.count_documents({"source_type": "employee_advance"}) == 0
+        done = await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse",
+                        pay_body(u, low_funds_reason="Setoran toko masuk sore ini"), user=u["fs"])
+        assert done["status"] == "repaying" and done["low_funds_notes"][0]["reason"] == "Setoran toko masuk sore ini"
+        assert await db.audit_log.count_documents({"entity_id": a["id"], "action": "low_funds_override"}) == 1
+    run(go())
+
+
 def test_m357_payment_date_account_and_closed_period(app, db):  # noqa: F811
     async def go():
         u = await base(db)

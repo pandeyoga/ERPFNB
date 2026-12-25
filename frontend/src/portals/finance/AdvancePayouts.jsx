@@ -11,7 +11,6 @@ import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import AsyncButton from "@/components/shared/AsyncButton";
 import DataTable from "@/components/shared/DataTable";
@@ -21,14 +20,14 @@ import PageHeader from "@/components/shared/PageHeader";
 import RowActions from "@/components/shared/RowActions";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { promptDialog } from "@/components/shared/confirmDialog";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 import { activeOnly, errMsg } from "./cashBankShared";
 
 const TABS = [{ key: "waiting", label: "Menunggu dicairkan" }, { key: "paid", label: "Sudah dicairkan" }];
 
 function PayDialog({ row, accounts, onClose, onPaid }) {
-  const [form, setForm] = useState({ bank_account_id: "", payment_date: todayJakartaISO(), payment_ref: "", reason: "" });
-  const [askReason, setAskReason] = useState(false);     // server meminta alasan (mis. saldo rekening kurang)
+  const [form, setForm] = useState({ bank_account_id: "", payment_date: todayJakartaISO(), payment_ref: "" });
   const [key] = useState(newIdempotencyKey);
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -36,15 +35,14 @@ function PayDialog({ row, accounts, onClose, onPaid }) {
     if (!form.bank_account_id) return toast.error("Pilih rekening yang dipakai membayar");
     if (!form.payment_date) return toast.error("Isi tanggal bayar");
     try {
-      await api.post(`/hr/advances/${row.id}/disburse`, {
+      const saved = await postMoneyOut(`/hr/advances/${row.id}/disburse`, {
         bank_account_id: form.bank_account_id, payment_date: form.payment_date,
         ...(form.payment_ref.trim() && { payment_ref: form.payment_ref.trim() }),
-        ...(form.reason.trim() && { reason: form.reason.trim() }),
       }, idempotencyConfig(key));
+      if (!saved) return undefined;          // saldo rekening kurang dan pengguna batal menulis alasan
       toast.success(`Kasbon ${row.doc_no} ditandai dibayar`);
       return onPaid();
     } catch (e) {
-      if (e?.response?.data?.errors?.[0]?.field === "reason") setAskReason(true);
       return toast.error(errMsg(e, "Gagal menandai kasbon dibayar"));
     }
   };
@@ -83,13 +81,6 @@ function PayDialog({ row, accounts, onClose, onPaid }) {
                 placeholder="No. bukti transfer" data-testid="advance-pay-ref" />
             </div>
           </div>
-          {askReason && (
-            <div className="space-y-1.5">
-              <Label htmlFor="adv-pay-reason">Alasan</Label>
-              <Textarea id="adv-pay-reason" rows={2} value={form.reason} onChange={(e) => set("reason")(e.target.value)}
-                data-testid="advance-pay-reason" />
-            </div>
-          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Batal</Button>

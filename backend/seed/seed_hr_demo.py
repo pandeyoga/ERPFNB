@@ -87,7 +87,8 @@ async def seed_advances(db) -> int:
         if status in ("repaying", "settled"):
             await adv.approve_advance(a["id"], user=users["checker"])
             await advance_payout.disburse_advance(
-                a["id"], {"bank_account_id": bank["id"], "payment_date": _months_ago_date(months_back)}, user=users["payer"])
+                a["id"], {"bank_account_id": bank["id"], "payment_date": _months_ago_date(months_back),
+                          "low_funds_reason": "Data demo"}, user=users["payer"])
             # repaying: 1..(terms-1) cicilan lunas → sisa outstanding realistis; settled: semua lunas
             paid_n = terms if status == "settled" else random.randint(1, max(1, terms - 1))
             for line in (await adv.get_advance(a["id"]))["schedule"][:paid_n]:

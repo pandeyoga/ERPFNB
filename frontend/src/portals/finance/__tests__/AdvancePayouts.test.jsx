@@ -49,18 +49,18 @@ test("rekening dipilih dulu, lalu kasbon ditandai dibayar", async () => {
   await waitFor(() => expect(screen.queryByTestId("advance-pay-dialog")).toBeNull());
 });
 
-test("server meminta alasan → isian alasan muncul dan ikut terkirim", async () => {
-  mockPost.mockImplementationOnce(() => refused({ field: "reason", message: "Saldo rekening kurang" })).mockResolvedValue({ data: { data: {} } });
-  render(<AdvancePayouts />);
+test("saldo rekening kurang → alasan ditanyakan dan ikut terkirim", async () => {
+  mockPost.mockImplementationOnce(() => refused({ code: "INSUFFICIENT_FUNDS", field: "low_funds_reason", message: "Saldo kurang" }))
+    .mockResolvedValue({ data: { data: {} } });
+  render(<><AdvancePayouts /><ConfirmDialogHost /></>);
   fireEvent.click((await screen.findAllByTestId("advance-pay-a1"))[0]);
   await waitFor(() => expect(screen.getByTestId("advance-pay-account")).toHaveTextContent("BCA Operasional"));
   fireEvent.change(screen.getByTestId("advance-pay-account"), { target: { value: "b1" } });
-  expect(screen.queryByTestId("advance-pay-reason")).toBeNull();
   fireEvent.click(screen.getByTestId("advance-pay-submit"));
-  fireEvent.change(await screen.findByTestId("advance-pay-reason"), { target: { value: "Dana masuk sore ini" } });
-  fireEvent.click(screen.getByTestId("advance-pay-submit"));
+  fireEvent.change(await screen.findByTestId("low-funds-dialog-input"), { target: { value: "Dana masuk sore ini" } });
+  fireEvent.click(screen.getByTestId("low-funds-dialog-confirm"));
   await waitFor(() => expect(mockPost).toHaveBeenLastCalledWith("/hr/advances/a1/disburse",
-    expect.objectContaining({ reason: "Dana masuk sore ini" }), expect.anything()));
+    expect.objectContaining({ low_funds_reason: "Dana masuk sore ini" }), expect.anything()));
 });
 
 test("membatalkan kasbon yang belum dicairkan wajib beralasan", async () => {
