@@ -36,12 +36,19 @@ def cut_advances(pending: list[dict], net_sen: int) -> tuple[list[dict], int, in
     return lines, done, sum(x["amount_sen"] for x in pending) - done
 
 
+COLLECT = ". Tagih langsung ke karyawan, lalu HR mencatat pelunasannya di SDM › Kasbon, bagian Jadwal Cicilan"
+
+
 def advance_note(due: int, cut: int, *, leaving: bool) -> str:
-    """Kalimat slip untuk cicilan yang tidak terpotong penuh."""
+    """Kalimat slip untuk cicilan yang tidak terpotong penuh, atau sisa kasbon yang dipotong di gaji terakhir (`leaving`)."""
     due_, cut_, rest = (rp(cents_to_float(c)) for c in (due, cut, due - cut))
-    later = "perlu dilunasi langsung, karena ini gaji terakhir" if leaving else "dipotong bulan berikutnya"
+    if leaving and cut == due:
+        return f"Gaji terakhir, jadi seluruh sisa kasbon {due_} dipotong."
+    if leaving:
+        return (f"Gaji terakhir, sisa kasbon {due_} dipotong {cut_} karena gajinya tidak cukup. Sisanya {rest} perlu dilunasi "
+                "langsung ke HR.")
     return (f"Cicilan kasbon jatuh tempo {due_}, dipotong {cut_} karena gajinya tidak cukup. Sisanya {rest} tetap terutang dan "
-            f"{later}.")
+            "dipotong bulan berikutnya.")
 
 
 def negative_pay(cycle: dict) -> list[dict]:

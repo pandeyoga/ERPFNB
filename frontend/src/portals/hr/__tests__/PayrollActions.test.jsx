@@ -1,14 +1,17 @@
 /** Payroll: setujui & posting selalu ditanya dulu; service charge yang tertinggal ditanya lagi (uji lapangan IJ 1 & 3). */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import PayrollDetailDialog from "../PayrollListPkg/PayrollDetailDialog";
+import PayrollFormDialog from "../PayrollListPkg/PayrollFormDialog";
+import { SalaryMasterDialog } from "../PayrollListPkg/SalaryDialogs";
 import { runPayrollAction } from "../PayrollListPkg/payrollActions";
 
+Element.prototype.scrollIntoView = () => {};      // Radix Select, tidak ada di jsdom
 const mockPost = jest.fn();
 const mockConfirm = jest.fn();
 const mockGet = jest.fn();
 const mockPut = jest.fn(() => Promise.resolve({ data: { data: {} } }));
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a), put: (...a) => mockPut(...a) },
-  unwrap: (r) => r.data.data, unwrapError: () => "galat" }));
+  unwrap: (r) => r.data.data, unwrapError: (e) => e?.message || "galat" }));
 jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) => mockConfirm(...a) }));
 jest.mock("@/components/ui/dialog", () => {
   const P = ({ children }) => <div>{children}</div>;
@@ -95,4 +98,37 @@ test("yang hanya boleh membuat payroll: bisa membatalkan, tombol Setujui tidak t
   await act(async () => { render(<PayrollDetailDialog pid="p1" open onOpenChange={() => {}} outlets={[]} canApprove={false} canManage />); });
   expect(screen.queryByTestId("hr-payroll-detail-approve")).toBeNull();
   expect(screen.getByTestId("hr-payroll-detail-cancel")).toBeInTheDocument();
+});
+
+test("penolakan membuat payroll menetap di dialog dan mengantar ke Salary Master; hilang saat periodenya diganti", async () => {
+  mockPost.mockRejectedValueOnce(new Error("Buka Salary Master-nya, lalu isi Penghasilan sebelumnya"));
+  const toSalary = jest.fn();
+  await act(async () => { render(<PayrollFormDialog open onOpenChange={() => {}} outlets={[]} onCreated={() => {}} onOpenSalary={toSalary} />); });
+  await act(async () => { fireEvent.click(screen.getByTestId("hr-payroll-submit")); });
+  expect(screen.getByTestId("hr-payroll-form-error")).toHaveTextContent("Penghasilan sebelumnya");
+  fireEvent.click(screen.getByTestId("hr-payroll-form-salary"));
+  expect(toSalary).toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("hr-payroll-period"), { target: { value: "2027-03" } });
+  expect(screen.queryByTestId("hr-payroll-form-error")).toBeNull();
+});
+
+test("penghasilan sebelumnya hanya ditanyakan ke yang masuk sesudah Januari; pilihan bukti potong membuka angkanya", async () => {
+  const year = new Date().getFullYear();
+  const open = async (join_date) => {
+    mockGet.mockResolvedValue({ data: { data: { basic_salary: 5000000, bpjs_enrolled: false, join_date } } });
+    let view;
+    await act(async () => { view = render(<SalaryMasterDialog smData={{ employee_id: "e1", employee_name: "Uji" }} outlets={[]} onClose={() => {}} onSaved={() => {}} />); });
+    return view;
+  };
+  (await open(`${year}-01-05`)).unmount();
+  expect(screen.queryByTestId("sm-prior-income")).toBeNull();
+  await open(`${year}-02-10`);
+  fireEvent.keyDown(screen.getByTestId("sm-prior-income-select"), { key: "Enter" });
+  await act(async () => { fireEvent.keyDown(screen.getByRole("option", { name: "Ada, isi dari bukti potongnya" }), { key: "Enter" }); });
+  fireEvent.change(screen.getByTestId("sm-prior-income-slip"), { target: { value: "2600A1" } });
+  expect(screen.getByTestId("sm-prior-income-net")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByTestId("save-salary-master")); });
+  const body = mockPut.mock.calls.at(-1)[1];
+  expect(body).toEqual(expect.objectContaining({ prior_income: "slip", prior_income_slip_no: "2600A1" }));
+  expect(body).not.toHaveProperty("join_date");
 });

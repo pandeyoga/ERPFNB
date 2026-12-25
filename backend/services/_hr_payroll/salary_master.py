@@ -5,11 +5,13 @@ import csv
 import uuid
 
 from core.audit import log as audit_log
+from core.clock import period_now, shift_period
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
 from core.money import MoneyError, cents_to_float, dual, from_cents, legacy_to_cents, read_cents
 from services._hr_payroll import own_pay
+from services._hr_payroll.proration import last_day
 from services._money.spec import mark as money_mark
 from services._pph21 import engine as pph_engine
 from services.hr_constants import _now, PTKP_BY_STATUS, bpjs_cents, bpjs_detail
@@ -73,12 +75,32 @@ async def get_salary_master(employee_id: str) -> dict:
     if not emp:
         raise NotFoundError("Karyawan tidak ditemukan")
     sm = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None})
-    base = {"employee_name": emp.get("full_name"), "outlet_id": emp.get("outlet_id"), "employee_status": emp.get("status")}
+    base = {"employee_name": emp.get("full_name"), "outlet_id": emp.get("outlet_id"), "employee_status": emp.get("status"),
+            "join_date": emp.get("join_date")}
     if not sm:
         return {"employee_id": employee_id, **base, "basic_salary": 0.0, "components": standard_components(),
                 "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": emp.get("npwp", ""), "notes": "",
                 "is_default": True, "has_master": False}
     return serialize({**sm, **base, "is_default": False, "has_master": True})
+
+
+def _prior_income(payload: dict, prev: dict, emp: dict) -> dict:
+    """Penghasilan sebelum bekerja di sini pada tahun ia masuk (M-369), dari bukti potong tempat kerja lama."""
+    raw = {k: payload.get(k, prev.get(k)) for k in ("prior_income", "prior_income_net", "prior_income_tax", "prior_income_slip_no")}
+    choice = raw["prior_income"] or None
+    if choice != "slip":
+        return {"prior_income": choice, "prior_income_year": str(emp.get("join_date") or "")[:4] if choice else None,
+                **dual("prior_income_net", 0), **dual("prior_income_tax", 0), "prior_income_slip_no": None}
+    net, tax = (legacy_to_cents(raw[k]) or 0 for k in ("prior_income_net", "prior_income_tax"))
+    slip = (raw["prior_income_slip_no"] or "").strip()
+    if net <= 0 or not slip:
+        raise ValidationError("Isi penghasilan neto dan nomor bukti potong dari tempat kerja lama. Bila bukti potongnya tidak "
+                              "diserahkan, pilih itu.", field="prior_income_net" if net <= 0 else "prior_income_slip_no")
+    if tax > net:
+        raise ValidationError("PPh 21 dari tempat kerja lama tidak mungkin lebih besar daripada penghasilan netonya",
+                              field="prior_income_tax")
+    return {"prior_income": choice, "prior_income_year": str(emp.get("join_date") or "")[:4], **dual("prior_income_net", net),
+            **dual("prior_income_tax", tax), "prior_income_slip_no": slip}
 
 
 def _clean_payload(payload: dict, prev: dict) -> dict:
@@ -121,7 +143,8 @@ async def _store(emp: dict, prev: dict, doc: dict, user: dict) -> dict:
                                        "created_by": user["id"]}},
         upsert=True)
     updated = await db.salary_masters.find_one({"employee_id": emp["id"], "deleted_at": None})
-    seen = ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)
+    seen = ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS, "prior_income", "prior_income_net",
+            "prior_income_tax")
     await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=updated["id"],
                     action="update" if prev else "create",
                     before=serialize({"employee_id": emp["id"], **{k: prev.get(k) for k in seen}}) if prev else None,
@@ -136,7 +159,7 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
         raise NotFoundError("Karyawan tidak ditemukan")
     await own_pay.assert_not_own(emp, user)
     prev = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None}) or {}
-    doc = {**_clean_payload(payload, prev),
+    doc = {**_clean_payload(payload, prev), **_prior_income(payload, prev, emp),
            "npwp": (payload.get("npwp") or prev.get("npwp") or emp.get("npwp") or "").strip()}
     return serialize(await _store(emp, prev, doc, user))
 
@@ -144,11 +167,25 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
 async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
                               outlet_ids: list[str] | None = None, user: dict | None = None) -> list:
     db = get_db()
-    emp_filter: dict = and_outlet_scope({"deleted_at": None, "status": {"$in": PAYROLL_EMPLOYEE_STATUSES}},
+    # Yang sudah keluar tetap tampil selama payroll bulan keluarnya belum diposting: gajinya masih harus dibayar
+    since = f"{shift_period(period_now(), -12)}-01"
+    emp_filter: dict = and_outlet_scope({"deleted_at": None, "$or": [
+        {"status": {"$in": PAYROLL_EMPLOYEE_STATUSES}},
+        {"status": "terminated", "$or": [{k: {"$gte": since}} for k in ("end_date", "termination_date")]}]},
                                         outlet_ids)  # lingkup pembaca (S-09)
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
         emp_filter["outlet_id"] = outlet_condition(outlet_id)
     emps = await db.employees.find(emp_filter).sort("full_name", 1).to_list(per_page)
+    gone = {e["id"]: str(last_day(e)) for e in emps if e.get("status") == "terminated" and last_day(e)}
+    if gone:
+        async for c in db.payroll_cycles.find({"deleted_at": None, "status": {"$in": ["posting", "posted", "paid"]},
+                                               "period": {"$in": sorted({d[:7] for d in gone.values()})},
+                                               "employees.employee_id": {"$in": list(gone)}},
+                                              {"_id": 0, "period": 1, "employees.employee_id": 1}):
+            for ln in c["employees"]:
+                if gone.get(ln["employee_id"], "")[:7] == c["period"]:
+                    del gone[ln["employee_id"]]
+    emps = [e for e in emps if e.get("status") != "terminated" or e["id"] in gone]
     sms = await db.salary_masters.find({"employee_id": {"$in": [e["id"] for e in emps]}, "deleted_at": None}).to_list(None) if emps else []
     sm_map = {s["employee_id"]: s for s in sms}
     mine = await own_pay.own_employee_id(user) if user else None
@@ -162,7 +199,7 @@ async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
         result.append({
             "employee_id": emp["id"], "employee_name": emp.get("full_name"),
             "employee_code": emp.get("code"), "outlet_id": emp.get("outlet_id"),
-            "position": emp.get("position"), "employee_status": emp.get("status"),
+            "position": emp.get("position"), "employee_status": emp.get("status"), "left_on": gone.get(emp["id"]),
             **s, "bpjs_employee": cents_to_float(bpjs["employee_sen"]), "bpjs_employer": cents_to_float(bpjs["employer_sen"]),
             "pph21_monthly": pph21_monthly,
             "npwp": (sm or {}).get("npwp") or emp.get("npwp", ""), "is_mine": emp["id"] == mine,

@@ -185,6 +185,10 @@ class SalaryMasterIn(BodyIn):
     bpjs_end_period: Optional[MonthOrBlank] = None
     ptkp_status: Optional[Short] = None       # dicek terhadap PTKP_BY_STATUS di service
     npwp: Optional[Short] = None
+    prior_income: Optional[Literal["", "none", "slip", "no_slip"]] = None     # penghasilan di tempat lama tahun ia masuk
+    prior_income_net: Optional[Money] = None
+    prior_income_tax: Optional[Money] = None
+    prior_income_slip_no: Optional[Short] = None
     notes: Optional[Text] = None
 
 

@@ -270,6 +270,7 @@ def test_m357_advance_is_repaid_through_payroll_until_settled(app, db):  # noqa:
     async def go():
         u = await base(db)
         await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-01"}})
+        await no_prior(app, u, "e-1")
         a = await ask(app, u, 1_000_001)                                  # ganjil: cicilan terakhir menyerap sisanya
         await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
         await approved_on(db, a["id"], "2026-10-02")
@@ -366,6 +367,12 @@ def test_advance_cap_also_guards_own_request(app, db):  # noqa: F811
 
 # ───────────────────────────── M-367: gaji per hari kalender ─────────────────────────────
 
+async def no_prior(app, u, *eids: str) -> None:  # noqa: F811
+    """HR mencatat: tidak ada penghasilan di tempat lain sebelum masuk (M-369)."""
+    for eid in eids:
+        await ok(app, "PUT", f"/api/hr/salary-master/{eid}", {"prior_income": "none"}, user=u["hrm"])
+
+
 async def payroll(app, u, period: str, *, post: bool = False, **kw) -> dict:  # noqa: F811
     c = await ok(app, "POST", "/api/hr/payroll", {"period": period, **kw}, user=u["hrm"])
     if post:
@@ -392,6 +399,7 @@ def test_m367_joined_or_left_mid_month_is_paid_by_calendar_day(app, db):  # noqa
         await db.employees.update_one({"id": "e-3"}, {"$set": {"status": "terminated"}})
         for eid in ("e-1", "e-2", "e-3", "e-4"):
             await hr_service.set_salary_master(eid, pay, user=u["hrm"])
+        await no_prior(app, u, "e-3")
         c = await payroll(app, u, "2026-11", outlet_id="o-1")
         one, full, day, first = (line(c, e) for e in ("e-1", "e-2", "e-3", "e-4"))
         assert (one["active_days"], one["month_days"], one["basic"], one["allowances_total"]) == (21, 30, 2_800_000, 210_000)
@@ -471,6 +479,7 @@ def test_m369_complete_year_and_new_joiner_pass(app, db):  # noqa: F811
         from services import hr_service
         await add_employee(db, "e-2", join_date="2026-12-10")            # tidak punya bulan sebelumnya
         await hr_service.set_salary_master("e-2", {"basic_salary": 3_100_000, "bpjs_enrolled": False}, user=u["hrm"])
+        await no_prior(app, u, "e-1", "e-2")
         c = await payroll(app, u, "2026-12")
         assert line(c)["is_final_period"] and line(c)["pph21_detail"]["bulan"] == ["2026-10", "2026-11", "2026-12"]
         assert line(c, "e-2")["basic"] == 2_200_000 and line(c, "e-2")["active_days"] == 22
@@ -488,9 +497,66 @@ def test_m369_leaving_month_is_also_a_final_month(app, db):  # noqa: F811
         r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-11"}, user=u["hrm"])
         assert r.status_code == 400 and "Okt 2026" in r.text and "PPH21_YEAR_INCOMPLETE" in r.text, r.text
         await payroll(app, u, "2026-10", post=True)
+        await no_prior(app, u, "e-1")
         x = line(await payroll(app, u, "2026-11"))
         assert x["is_final_period"] and x["basic"] == 2_000_000
     run(go())
+
+
+def test_m369_income_before_joining_must_be_answered_before_the_final_month(app, db):  # noqa: F811
+    """Jalan penguji: masuk 10 Feb, keluar 20 Mar → masa terakhir ditahan sampai HR menjawab soal penghasilan di tempat lama.
+    Angkanya = contoh resmi PMK 168/2023 Lampiran I.2.2.2 bila dari bukti potong; tanpa bukti potong dihitung sendiri."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-02-10", "nik": "3171011201900001"}})
+        await salary(app, u, "e-1", basic_salary=20_000_000, bpjs_enrolled=False)
+        await payroll(app, u, "2026-02", post=True)                                      # bulan biasa tidak menanyakan
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"end_date": "2026-03-20", "status": "terminated"}})
+        r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-03"}, user=u["hrm"])
+        assert r.status_code == 400 and r.json()["errors"][0]["code"] == "PRIOR_INCOME_UNKNOWN", r.text
+        for part in ("Karyawan 1", "10 Feb 2026", "Salary Master", "tidak ada", "bukti potong"):
+            assert part in _pesan(r), (part, _pesan(r))
+        # angka tanpa nomor bukti potong, atau pajak melebihi penghasilannya, ditolak
+        sm = "/api/hr/salary-master/e-1"
+        for body, field in (({"prior_income": "slip", "prior_income_net": 0}, "prior_income_net"),
+                            ({"prior_income": "slip", "prior_income_net": 90_000_000}, "prior_income_slip_no"),
+                            ({"prior_income": "slip", "prior_income_net": 1_000, "prior_income_tax": 2_000,
+                              "prior_income_slip_no": "2600A1"}, "prior_income_tax")):
+            r = await call(app, "PUT", sm, body, user=u["hrm"])
+            assert r.status_code == 400 and r.json()["errors"][0]["field"] == field, r.text
+        assert (await ok(app, "GET", sm, user=u["hrm"]))["join_date"] == "2026-02-10"
+        got = {}
+        for choice, extra in (("none", {}), ("no_slip", {}),
+                              ("slip", {"prior_income_net": 135_200_000, "prior_income_tax": 6_180_000,
+                                        "prior_income_slip_no": "2600A1"})):
+            saved = await ok(app, "PUT", sm, {"prior_income": choice, **extra}, user=u["hrm"])
+            assert saved["prior_income"] == choice and saved["basic_salary"] == 20_000_000
+            c = await payroll(app, u, "2026-03")
+            got[choice] = (line(c)["pph21"], c["warnings"], line(c)["pph21_detail"])
+            await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "bandingkan"}, user=u["hrm"])
+        assert got["none"][0] == got["no_slip"][0] < got["slip"][0]
+        assert not any("tempat kerja lama" in w for w in got["none"][1])
+        assert any("Karyawan 1" in w and "tidak diserahkan" in w and "SPT Tahunan" in w for w in got["no_slip"][1])
+        assert any("Rp 135.200.000" in w and "Rp 6.180.000" in w for w in got["slip"][1])
+        d = got["slip"][2]
+        from services._pph21 import engine
+        assert d["neto"] == d["bruto_setahun"] - d["biaya_jabatan"] + 135_200_000 and d["bukti_potong_lama"] == "2600A1"
+        assert d["pph21_terutang"] == float(engine.pasal17_tax(d["pkp"])) - 6_180_000
+        # tahun berikutnya jawabannya tidak ditanyakan lagi, dan yang masuk Januari tidak pernah ditanya
+        from services._hr_payroll import pph21 as calc
+        emp = {"id": "x", "join_date": "2026-02-10"}
+        assert calc.prior_income("2027-12", emp, {}) is None and calc.prior_income("2026-12", emp, {}) == ""
+        assert calc.prior_income("2026-12", {"join_date": "2026-01-15"}, {}) is None
+    run(go())
+
+
+def test_m369_previous_withholding_slip_is_in_the_annual_slip_file(app, db):  # noqa: F811
+    """Nomor bukti potong tempat kerja lama ikut di berkas BPA1 (`PrevWhTaxSlip`)."""
+    from services._hr_payroll import ebupot21
+    ln = {"employee_id": "e-1", "ptkp_status": "TK/0", "pph21_detail": {"bulan": ["2026-11", "2026-12"], "bukti_potong_lama": "2600A1"}}
+    xml = ebupot21._bpa1([{"line": ln, "cycle": {}}], "2026-12", {"npwp": "1" * 16, "nitku": "1" * 22},
+                         {"e-1": {"tin": "3171011201900001", "position": "Kasir"}})
+    assert "<PrevWhTaxSlip>2600A1</PrevWhTaxSlip>" in xml
 
 
 # ───────────────────────────── take home tidak pernah minus ─────────────────────────────
@@ -621,10 +687,86 @@ def test_advance_cut_shrinks_to_the_pay_left_and_the_rest_moves_on(app, db):  # 
         assert "Rp 1.000.000" in adv["schedule"][0]["note"] and adv["status"] == "repaying"
         assert await account_sen(db, "employee_advance_receivable") == -100_000_000
         await db.employees.update_one({"id": "e-1"}, {"$set": {"nik": "3171011201900001"}})
+        await no_prior(app, u, "e-1")
         c = await payroll(app, u, "2026-12", post=True)
         assert line(c)["advance_repayment"] == 1_000_000
         adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
         assert adv["status"] == "settled" and await account_sen(db, "employee_advance_receivable") == 0
+    run(go())
+
+
+def test_last_pay_takes_everything_still_owed(app, db):  # noqa: F811
+    """Jalan penguji: keluar 20 Jan, sisa kasbon 2,5 juta dan baru 1 juta yang jatuh tempo. Gaji terakhir memotong semuanya
+    bila cukup, lalu kasbonnya lunas."""
+    async def go():
+        u = await base(db, salary=6_000_000)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
+        aid = await paid_advance(app, db, u, 2_500_000, terms=3, day="2026-12-01")        # Jan, Feb, Mar
+        # status keluar: diperingatkan dengan sebab yang benar, bukan "tidak ikut payroll lagi"
+        url = "/api/master/employees/e-1"
+        r = await call(app, "PATCH", url, {"status": "terminated", "end_date": "2027-01-20"}, user=u["hrm"])
+        assert r.status_code == 409 and "EMPLOYEE_HAS_ADVANCE" in r.text and "Rp2.500.000" in _pesan(r)
+        assert "tidak ikut payroll lagi" not in _pesan(r) and "seluruh sisa kasbon" in _pesan(r) and "Jadwal Cicilan" in _pesan(r)
+        await ok(app, "PATCH", url, {"status": "terminated", "end_date": "2027-01-20", "confirm_open_advance": True}, user=u["hrm"])
+        c = await payroll(app, u, "2027-01", post=True)
+        x = line(c)
+        assert x["advance_repayment"] == 2_500_000 and x["take_home"] == x["gross"] - x["deductions"] - 2_500_000 > 0
+        assert "seluruh sisa kasbon Rp 2.500.000" in x["advance_note"]
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert adv["status"] == "settled" and [s["period"] for s in adv["schedule"]] == ["2027-01", "2027-02", "2027-03"]
+        assert await account_sen(db, "employee_advance_receivable") == 0
+    run(go())
+
+
+def test_last_pay_too_small_says_what_is_left_and_who_collects_it(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
+        aid = await paid_advance(app, db, u, 3_000_000, terms=3, day="2026-12-01")        # 1 juta Jan, Feb, Mar
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"end_date": "2027-01-12", "status": "terminated"}})
+        c = await payroll(app, u, "2027-01", post=True)
+        x = line(c)
+        cut = x["advance_repayment"]
+        assert cut == x["gross"] - x["deductions"] and x["take_home"] == 0 and 1_000_000 < cut < 2_000_000
+        left = "Rp " + rp(round(3_000_000 - cut))
+        warn = next(w for w in c["warnings"] if "kasbon" in w)
+        for part in ("Karyawan 1", "Rp 3.000.000", left, "Tagih langsung", "HR", "Jadwal Cicilan"):
+            assert part in warn, (part, warn)
+        assert left in x["advance_note"] and "langsung ke HR" in x["advance_note"] and "bulan berikutnya" not in x["advance_note"]
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert sum(s["amount"] for s in adv["schedule"]) == 3_000_000 and adv["status"] == "repaying"
+        assert "ditagih HR" in next(s["note"] for s in adv["schedule"] if s.get("note"))
+        # HR mencatat sisanya sesudah uangnya diterima → lunas, piutangnya nol; bukan untuk kasbonnya sendiri
+        await link(app, u, "hrm2", "e-1")
+        for s in [s for s in adv["schedule"] if not s["paid"]]:
+            r = await call(app, "POST", f"/api/hr/advances/{aid}/installments/{s['period']}/mark-paid", {}, user=u["hrm2"])
+            assert r.status_code == 403 and "kasbon Anda sendiri" in _pesan(r), r.text
+            adv = await ok(app, "POST", f"/api/hr/advances/{aid}/installments/{s['period']}/mark-paid", {}, user=u["hrm"])
+        assert adv["status"] == "settled" and await account_sen(db, "employee_advance_receivable") == 0
+    run(go())
+
+
+def test_leaver_stays_in_salary_master_until_the_last_pay_is_posted(app, db):  # noqa: F811
+    """Payroll menuntut gaji karyawan yang sudah keluar, jadi ia tetap tampil di Salary Master tanpa mengubah statusnya."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
+        await add_employee(db, "e-2", join_date="2027-01-04", end_date="2027-01-15", status="terminated")
+        await add_employee(db, "e-3", join_date="2020-01-01", end_date="2024-01-15", status="terminated")
+
+        async def shown() -> dict:
+            return {r["employee_id"]: r for r in await ok(app, "GET", "/api/hr/salary-master", user=u["hr"])}
+        rows = await shown()
+        assert set(rows) == {"e-1", "e-2"} and rows["e-2"]["left_on"] == "2027-01-15" and rows["e-1"]["left_on"] is None
+        r = await call(app, "POST", "/api/hr/payroll", {"period": "2027-01"}, user=u["hrm"])
+        assert r.status_code == 400 and "Karyawan 2" in _pesan(r)
+        await salary(app, u, "e-2", basic_salary=3_100_000, bpjs_enrolled=False)
+        c = await payroll(app, u, "2027-01")
+        assert line(c, "e-2")["basic"] == 1_200_000 and "e-2" in await shown()
+        for step in ("approve", "post"):
+            await ok(app, "POST", f"/api/hr/payroll/{c['id']}/{step}", {}, user=u["hrm2"])
+        assert set(await shown()) == {"e-1"}
+        assert (await db.employees.find_one({"id": "e-2"}))["status"] == "terminated"
     run(go())
 
 
@@ -668,7 +810,7 @@ def test_salary_payable_equals_what_is_transferred(app, db):  # noqa: F811
         await add_employee(db, "e-3", join_date="2026-11-01", end_date="2026-11-12", status="terminated")
         await add_employee(db, "e-4", join_date="2026-11-01")
         await salary(app, u, "e-2")
-        await salary(app, u, "e-3", basic_salary=3_333_333)
+        await salary(app, u, "e-3", basic_salary=3_333_333, prior_income="none")
         await salary(app, u, "e-4", basic_salary=100_000)
         await paid_advance(app, db, u, 3_000_000)
         await validated_sales(db, "2026-11-10", 10_000_000, maker=u["fm2"], validator=u["fm"])

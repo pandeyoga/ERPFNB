@@ -75,7 +75,8 @@ async def _base() -> None:
     await db.employees.insert_one({"id": "e-1", "code": "E1", "full_name": "Karyawan Satu", "outlet_id": "o-1",
                                    "status": "active", "user_id": STAFF["id"], "nik": NIK, "deleted_at": None,
                                    "join_date": "2026-11-01"})          # M-369: tidak ada payroll sebelum November
-    await set_salary_master("e-1", {"basic_salary": UPAH, "bpjs_enrolled": False, "ptkp_status": "TK/0"}, user=A)
+    await set_salary_master("e-1", {"basic_salary": UPAH, "bpjs_enrolled": False, "ptkp_status": "TK/0",
+                                    "prior_income": "none"}, user=A)
     await no_advance_cap()
 
 

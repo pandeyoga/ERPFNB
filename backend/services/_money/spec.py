@@ -101,7 +101,7 @@ MONEY_SPEC: dict[str, CollSpec] = {
         zero_default=("total_overtime", "total_advance_repayment", "employees.overtime_pay",
                       "employees.advance_repayment", "employees.service_share", "employees.incentive_share",
                       "employees.variable_pay")),
-    "salary_masters": CollSpec(version=1, scalars=("basic_salary",), arrays={"components": ("amount",)},
+    "salary_masters": CollSpec(version=1, scalars=("basic_salary", "prior_income_net", "prior_income_tax"), arrays={"components": ("amount",)},
                                zero_default=("basic_salary", "components.amount")),
     "employee_advances": CollSpec(version=1, scalars=("principal", "monthly_installment"),
                                   arrays={"schedule": ("amount",)}),
