@@ -308,6 +308,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
   const title = itemTitle(item);
+  const canReject = item.can_reject !== false;                        // selisih harga GR: diselesaikan lewat batal penerimaan (M-160)
   const refuse = item.reject_label || "Tolak";                        // draf invoice: "Kembalikan" ke pembuatnya (M-473)
   const verb = item.approve_label || (item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui");
   const party = item.party && !title.includes(item.party) ? item.party : null;
@@ -324,7 +325,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       dragSnapToOrigin
       onDragEnd={(_, info) => {
         if (info.offset.x > 90) onApprove();
-        else if (info.offset.x < -90) onReject();
+        else if (info.offset.x < -90 && canReject) onReject();
       }}
       transition={{ delay: Math.min(index * 0.025, 0.4), duration: 0.18 }}
       className={cn(
@@ -407,18 +408,20 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
             <Check className="h-3 w-3" />
             <span className="hidden sm:inline">{verb}</span>
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={e => { e.stopPropagation(); onReject(); }}
-            className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
-            aria-label={`${refuse} ${title}`}
-            data-testid={`quick-reject-${item.entity_id}`}
-          >
-            <X className="h-3 w-3" />
-            <span className="hidden sm:inline">{refuse}</span>
-          </Button>
+          {canReject && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={e => { e.stopPropagation(); onReject(); }}
+              className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+              aria-label={`${refuse} ${title}`}
+              data-testid={`quick-reject-${item.entity_id}`}
+            >
+              <X className="h-3 w-3" />
+              <span className="hidden sm:inline">{refuse}</span>
+            </Button>
+          )}
           {docPath && (
             <Link to={docPath} onClick={e => e.stopPropagation()}>
               <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
