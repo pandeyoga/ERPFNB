@@ -263,6 +263,144 @@ def test_m277_laporan_dibuka_kembali_memegang_vouchernya_sampai_kodenya_dihapus(
     run(go())
 
 
+# ── Masa berlaku dinilai pada tanggal penjualan; yang dipegang laporan tidak ditandai job harian ──
+
+@pytest.fixture()
+def maju(monkeypatch):
+    """`maju(n)` = hari bisnis berjalan n hari sesudah hari ini."""
+    from core import clock
+    asli = clock.now_local
+    return lambda hari: monkeypatch.setattr(clock, "now_local", lambda: asli() + timedelta(days=hari))
+
+
+async def _voucher(c, adm, jenis: str, *, hari: int = 1) -> str:
+    """Voucher Rp 50.000 yang hari terakhirnya `hari` hari lagi, lewat jalan terbitnya sendiri."""
+    if jenis == "perusahaan":
+        return (await _terbitkan(c, adm, expire_date=(today_local() + timedelta(days=hari)).isoformat()))["code"]
+    m = await _member(c, adm)
+    hadiah = await _reward(c, adm, discount_type="fixed", discount_value=50_000, validity_days=hari)
+    return (await _redeem(c, m, hadiah["id"]))["voucher_code"]
+
+
+async def _status(db, code: str) -> str:
+    return (await db.vouchers.find_one({"code": code}) or await db.redemptions.find_one({"voucher_code": code}))["status"]
+
+
+async def _job() -> None:
+    from services._scheduler.jobs import job_voucher_expiry_check
+    await job_voucher_expiry_check()
+
+
+async def _tiga(db) -> tuple:
+    return (await make_user(db, ["*"]), await make_user(db, TOKO + KASIR, outlet_ids=["o-1"]),
+            await make_user(db, ["finance.sales.validate", "finance.sales.reopen"]))
+
+
+JENIS = pytest.mark.parametrize("jenis, beredar, terpakai", [("member", "pending", "claimed"), ("perusahaan", "issued", "redeemed")])
+
+
+@JENIS
+def test_voucher_hari_terakhir_tetap_sah_walau_disahkan_besoknya(db, maju, jenis, beredar, terpakai):  # noqa: F811
+    async def go():
+        adm, toko, fin = await _tiga(db)
+        async with client() as c:
+            code = await _voucher(c, adm, jenis)
+            maju(1)                                                                    # hari terakhir berlakunya
+            jual = today_local().isoformat()
+            id_ = await _ajukan(c, toko, db, code, day=jual)
+            maju(2)
+            await _job()
+            assert await _status(db, code) == beredar                                  # dipegang laporan → tidak ditandai
+            # dilihat dari kasir besoknya tetap tidak bisa dipakai, dan melihatnya tidak ikut mematikannya
+            assert (await _periksa(c, toko, code))["valid"] is False and await _status(db, code) == beredar
+            ds = _ok(await c.post(f"/api/outlet/daily-sales/{id_}/validate", headers=fin))
+            assert ds["status"] == "validated" and await _status(db, code) == terpakai
+            je = await db.journal_entries.find_one({"source_type": "sales", "source_id": id_})
+            assert je["entry_date"] == jual
+            assert sorted((ln["dr_sen"], ln["cr_sen"]) for ln in je["lines"]) == [(0, 20_000_000), (5_000_000, 0), (15_000_000, 0)]
+            pakai = await db.journal_entries.find({"source_type": "voucher_redeem"}).to_list(None)
+            assert [x["entry_date"] for x in pakai] == ([jual] if jenis == "perusahaan" else []) and await _kewajiban(db) == 0
+    run(go())
+
+
+@JENIS
+def test_laporan_hari_terakhir_yang_baru_diisi_besoknya(db, maju, jenis, beredar, terpakai):  # noqa: F811
+    """Job harian sudah menandai voucher itu kedaluwarsa sebelum toko mengisi laporannya: tetap dinilai pada tanggal jualnya."""
+    async def go():
+        adm, toko, fin = await _tiga(db)
+        async with client() as c:
+            code = await _voucher(c, adm, jenis)
+            maju(2)
+            await _job()
+            assert await _status(db, code) == "expired"
+            lewat = await _jual(c, toko, db, code, day=today_local().isoformat())
+            assert lewat.status_code == 400 and "kedaluwarsa" in _pesan(lewat)
+            id_ = await _ajukan(c, toko, db, code, day=(today_local() - timedelta(days=1)).isoformat())
+            assert _ok(await c.post(f"/api/outlet/daily-sales/{id_}/validate", headers=fin))["status"] == "validated"
+            assert await _status(db, code) == terpakai
+    run(go())
+
+
+@JENIS
+@pytest.mark.parametrize("hari, akhir", [(1, None), (2, "expired")])
+def test_kode_yang_dihapus_dari_draf_kembali_ke_keadaan_yang_benar(db, maju, jenis, beredar, terpakai, hari, akhir):  # noqa: F811
+    async def go():
+        adm, toko, _ = await _tiga(db)
+        async with client() as c:
+            code = await _voucher(c, adm, jenis)
+            maju(1)
+            jual = today_local().isoformat()
+            _ok(await _jual(c, toko, db, code, day=jual))
+            maju(hari)
+            await _job()
+            assert await _status(db, code) == beredar                                  # draf pun memegangnya
+            _ok(await _jual(c, toko, db, "", potongan=0, day=jual))
+            assert await _status(db, code) == (akhir or beredar)
+            r = await c.post(KLAIM, headers=toko, json={"code": code})
+            assert (r.status_code == 200 and r.json()["data"]["success"]) is (akhir is None)
+    run(go())
+
+
+@JENIS
+@pytest.mark.parametrize("hari, akhir", [(1, None), (2, "expired")])
+def test_kode_yang_dihapus_dari_laporan_yang_dibuka_kembali(db, maju, jenis, beredar, terpakai, hari, akhir):  # noqa: F811
+    async def go():
+        adm, toko, fin = await _tiga(db)
+        async with client() as c:
+            code = await _voucher(c, adm, jenis)
+            maju(1)
+            jual = today_local().isoformat()
+            url = f"/api/outlet/daily-sales/{await _ajukan(c, toko, db, code, day=jual)}"
+            _ok(await c.post(f"{url}/validate", headers=fin))
+            _ok(await c.post(f"{url}/reopen", headers=fin, json={"reason": "Vouchernya salah ketik"}))
+            maju(hari)
+            await _job()
+            assert await _status(db, code) == terpakai                                 # masih milik laporan itu
+            await _ajukan(c, toko, db, "", potongan=0, day=jual)
+            _ok(await c.post(f"{url}/validate", headers=fin))
+            assert await _status(db, code) == (akhir or beredar)
+            await _job()
+            assert await _status(db, code) == (akhir or beredar)
+            assert await _kewajiban(db) == (5_000_000 if jenis == "perusahaan" else 0)       # pemakaiannya dibalik
+    run(go())
+
+
+def test_voucher_yang_dimatikan_admin_tidak_hidup_lagi_lewat_laporan(db):  # noqa: F811
+    async def go():
+        adm, toko, fin = await _tiga(db)
+        async with client() as c:
+            code = await _voucher(c, adm, "member")
+            id_ = await _ajukan(c, toko, db, code)
+            r = await db.redemptions.find_one({"voucher_code": code})
+            assert (await c.patch(f"/api/admin/loyalty/redemptions/{r['id']}/status", headers=adm,
+                                  json={"status": "expired"})).status_code == 200
+            tolak = await c.post(f"/api/outlet/daily-sales/{id_}/validate", headers=fin)
+            assert tolak.status_code == 400 and "dimatikan admin" in _pesan(tolak) and "Tolak laporan ini" in _pesan(tolak)
+            assert (await db.daily_sales.find_one({"id": id_}))["status"] == "submitted"
+            assert "dimatikan admin" in (await _periksa(c, toko, code))["message"]
+    run(go())
+
+
 # ───────────────────────────── M-309 ─────────────────────────────
 
 KIRIM, PESAN = "/api/public/contact", "/api/outlet/site-messages"

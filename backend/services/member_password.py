@@ -11,13 +11,14 @@ import logging
 import re
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 
 from pymongo import ReturnDocument
 
 from core import outbox
 from core.audit import log as audit_log
+from core.clock import now_utc
 from core.config import cors_origins
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
@@ -39,10 +40,6 @@ FORGOT_ANSWER = ("Bila nomor ini terdaftar sebagai member, tautan untuk membuat 
 NOT_ACTIVE = "WhatsApp belum aktif, jadi tautan sandi belum bisa dikirim."
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _hash(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
@@ -61,7 +58,7 @@ async def ready() -> bool:
 
 async def _take_quota(customer_id: str) -> bool:
     """Jatah kirim per jam, atomik (dua permintaan bersamaan tidak melampauinya)."""
-    col, now = get_db().customers, _now()
+    col, now = get_db().customers, now_utc()
     fresh = await col.update_one(
         {"id": customer_id, "$or": [{"password_link_quota.since": None}, {"password_link_quota.since": {"$lte": now - timedelta(hours=1)}}]},
         {"$set": {"password_link_quota": {"since": now, "count": 1}}})
@@ -111,7 +108,7 @@ async def send_link(customer_id: str, *, actor: str, purpose: Optional[str] = No
 
 async def deliver(payload: dict, *, dispatch_key: str = "") -> None:
     """Handler outbox: buat rahasia, simpan hash-nya, kirim. Tiap percobaan memakai rahasia baru."""
-    db, now = get_db(), _now()
+    db, now = get_db(), now_utc()
     mine = {"id": payload["customer_id"], "password_link.id": payload["link_id"], "password_link.status": "queued"}
     secret = secrets.token_urlsafe(32)
     doc = await db.customers.find_one({**mine, "deleted_at": None, "is_active": True}, {"_id": 0, "phone": 1, "password_link": 1})
@@ -154,7 +151,7 @@ async def set_password(link: str, new_password: str) -> CustomerInDB:
     invalid = ValidationError(LINK_INVALID, field="link", code="PASSWORD_LINK_INVALID")
     if not customer_id or len(secret) < 40:
         raise invalid
-    db, now = get_db(), _now()
+    db, now = get_db(), now_utc()
     flt = {"id": customer_id, "password_link.hash": _hash(secret), "password_link.expires_at": {"$gt": now},
            "deleted_at": None, "is_active": True}
     if not await db.customers.find_one(flt, {"_id": 1}):

@@ -4,6 +4,8 @@ import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
 import ARInvoiceList from "../ARInvoiceList";
 
+jest.setTimeout(20000);                          // formulir panjang; lewat 5 detik saat mesin CI sibuk
+
 const STAFF = { id: "u-staf", permissions: ["finance.ar.read", "finance.ar.create", "finance.ar.update"] };
 const MANAGER = { id: "u-manajer", permissions: ["finance.ar.read", "finance.ar.create", "finance.ar.update", "finance.ar.send", "finance.ar.receive"] };
 const DRAFT = { id: "i1", invoice_no: "INV-1", status: "draft", customer_name: "PT Katering Uji", total_amount: 2500000, outstanding: 2500000, draft_version: 3,

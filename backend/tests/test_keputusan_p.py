@@ -491,3 +491,194 @@ def test_m369_leaving_month_is_also_a_final_month(app, db):  # noqa: F811
         x = line(await payroll(app, u, "2026-11"))
         assert x["is_final_period"] and x["basic"] == 2_000_000
     run(go())
+
+
+# ───────────────────────────── take home tidak pernah minus ─────────────────────────────
+
+async def salary(app, u, eid: str, **kw) -> dict:  # noqa: F811
+    return await ok(app, "PUT", f"/api/hr/salary-master/{eid}",
+                    {"basic_salary": 5_000_000, "bpjs_enrolled": True, "ptkp_status": "TK/0", **kw}, user=u["hrm"])
+
+
+async def account_sen(db, key: str) -> int:  # noqa: F811
+    """Saldo akun (kredit − debit, sen) dari semua jurnal posted."""
+    from services import gl_mapping
+    acc = await gl_mapping.resolve(key)
+    return sum([ln["cr_sen"] - ln["dr_sen"] async for j in db.journal_entries.find({"status": "posted", "deleted_at": None})
+                for ln in j["lines"] if ln["coa_id"] == acc])
+
+
+def _pesan(r) -> str:
+    return r.json()["errors"][0]["message"]
+
+
+def test_m367_salary_too_small_for_bpjs_is_blocked_until_hr_sets_the_first_month(app, db):  # noqa: F811
+    """Jalan penguji: masuk 31 Jan 2027, gaji 5 juta → 1/31 = Rp 161.290, BPJS sebulan Rp 200.000. Tandanya ada di draf;
+    setujui & posting ditolak dengan nama, angka, dan caranya; HR mengisi bulan mulai iuran lalu membuat ulang."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2027-01-31"}})
+        await add_employee(db, "e-2", join_date="2026-01-01")
+        for eid in ("e-1", "e-2"):
+            await salary(app, u, eid)
+        c = await payroll(app, u, "2027-01")
+        x = line(c)
+        assert (x["basic"], x["bpjs_employee"], x["take_home"]) == (161_290, 200_000, -38_710)
+        why = c["negative_pay"][0]
+        assert len(c["negative_pay"]) == 1 and why["employee_id"] == "e-1"
+        for part in ("Karyawan 1", "Rp 161.290", "BPJS Rp 200.000", "minus Rp 38.710", "Salary Master", "Feb 2027", "buat ulang"):
+            assert part in why["message"], (part, why["message"])
+        r = await call(app, "POST", f"/api/hr/payroll/{c['id']}/approve", {}, user=u["hrm2"])
+        assert r.status_code == 400 and r.json()["errors"][0]["code"] == "PAYROLL_NEGATIVE_PAY" and why["message"] in _pesan(r)
+        # yang terlanjur disetujui (sebelum penjaga ini ada) juga tidak bisa diposting
+        await db.payroll_cycles.update_one({"id": c["id"]}, {"$set": {"status": "approved"}})
+        r = await call(app, "POST", f"/api/hr/payroll/{c['id']}/post", {}, user=u["hrm2"])
+        assert r.status_code == 400 and "Karyawan 1" in _pesan(r)
+        assert (await db.payroll_cycles.find_one({"id": c["id"]}))["status"] == "approved"
+        assert await db.journal_entries.count_documents({"source_type": "payroll"}) == 0
+        # jalan keluarnya di layar: bulan mulai iuran, batalkan, buat ulang
+        sm = await salary(app, u, "e-1", bpjs_start_period="2027-02")
+        assert sm["bpjs_start_period"] == "2027-02"
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "BPJS mulai Februari"}, user=u["hrm"])
+        c = await payroll(app, u, "2027-01", post=True)
+        x = line(c)
+        assert (x["bpjs_employee"], x["bpjs_employer"], x["take_home"]) == (0, 0, 161_290) and not c["negative_pay"]
+        assert any("Karyawan 1: iuran BPJS mulai Feb 2027" in w for w in c["warnings"]), c["warnings"]
+        assert line(c, "e-2")["bpjs_employee"] == 200_000
+        assert await account_sen(db, "salary_payable") == round(c["total_take_home"] * 100)
+        assert line(await payroll(app, u, "2027-02"))["bpjs_employee"] == 200_000      # bulan berikutnya kembali biasa
+    run(go())
+
+
+def test_m367_leaving_on_the_first_day_is_checked_the_same_way(app, db):  # noqa: F811
+    """Keluar 1 Mar (1/31 gaji), PPh 21 masa terakhir: iuran sebulan membuatnya minus → bulan terakhir iuran = Feb."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-01-01"}})
+        await salary(app, u, "e-1", basic_salary=5_000_000)
+        for month in ("2026-01", "2026-02"):
+            await payroll(app, u, month, post=True)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"end_date": "2026-03-01", "status": "terminated"}})
+        c = await payroll(app, u, "2026-03")
+        x = line(c)
+        assert x["is_final_period"] and x["pph21"] <= 0 and x["take_home"] < 0
+        assert "Iuran BPJS terakhir" in c["negative_pay"][0]["message"] and "Feb 2026" in c["negative_pay"][0]["message"]
+        r = await call(app, "PUT", "/api/hr/salary-master/e-1", {"bpjs_start_period": "2026-03", "bpjs_end_period": "2026-02"}, user=u["hrm"])
+        assert r.status_code == 400 and "sesudah" in _pesan(r)
+        await salary(app, u, "e-1", basic_salary=5_000_000, bpjs_end_period="2026-02")
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "Iuran berakhir Februari"}, user=u["hrm"])
+        c = await payroll(app, u, "2026-03", post=True)
+        assert line(c)["bpjs_employee"] == 0 and line(c)["take_home"] >= line(c)["basic"] == 161_290
+        total = 0
+        for p in await ok(app, "GET", "/api/hr/payroll", user=u["hrm"]):
+            total += round(p["total_take_home"] * 100) if p["status"] == "posted" else 0
+        assert await account_sen(db, "salary_payable") == total
+    run(go())
+
+
+def test_m367_tax_without_nik_larger_than_the_last_pay_names_the_nik(app, db):  # noqa: F811
+    """Keluar 1 Des tanpa NIK/NPWP: PPh 21 setahun 20% lebih tinggi melebihi sisa gajinya, bukan karena BPJS."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-01-01"}})
+        await salary(app, u, "e-1", basic_salary=10_000_000, ptkp_status="K/1", bpjs_enrolled=False)
+        for m in range(1, 12):
+            await payroll(app, u, f"2026-{m:02d}", post=True)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"end_date": "2026-12-01", "status": "terminated"}})
+        c = await payroll(app, u, "2026-12")
+        assert line(c)["take_home"] < 0 < line(c)["pph21"]
+        assert "NIK" in c["negative_pay"][0]["message"] and "PPh 21 Rp" in c["negative_pay"][0]["message"]
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "NIK dilengkapi"}, user=u["hrm"])
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"nik": "3171011201900001"}})
+        assert not (await payroll(app, u, "2026-12"))["negative_pay"]
+    run(go())
+
+
+async def paid_advance(app, db, u, amount: int, *, terms: int = 1, day: str = "2026-10-20", eid: str = "e-1") -> str:  # noqa: F811
+    a = await ask(app, u, amount, terms=terms, employee=eid)
+    await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+    await approved_on(db, a["id"], day)
+    await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date=day), user=u["fs"])
+    return a["id"]
+
+
+def test_advance_cut_shrinks_to_the_pay_left_and_the_rest_moves_on(app, db):  # noqa: F811
+    """Masuk 16 Nov (gaji 2 juta), cicilan 3 juta: dipotong 2 juta, sisa 1 juta pindah ke Des; piutangnya cocok terus."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-16"}})
+        aid = await paid_advance(app, db, u, 3_000_000)
+        c = await payroll(app, u, "2026-11", post=True)
+        x = line(c)
+        assert (x["basic"], x["advance_repayment"], x["take_home"]) == (2_000_000, 2_000_000, 0) and not c["negative_pay"]
+        note = (await ok(app, "GET", f"/api/hr/payroll/{c['id']}/payslip/e-1", user=u["hrm"]))["slip"]["note"]
+        for part in ("Rp 3.000.000", "Rp 2.000.000", "Rp 1.000.000", "tetap terutang", "bulan berikutnya"):
+            assert part in note, (part, note)
+        assert any("Karyawan 1" in w and "tetap terutang" in w for w in c["warnings"])
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert [(s["period"], s["amount"], s["paid"]) for s in adv["schedule"]] == \
+            [("2026-11", 2_000_000, True), ("2026-12", 1_000_000, False)]
+        assert "Rp 1.000.000" in adv["schedule"][0]["note"] and adv["status"] == "repaying"
+        assert await account_sen(db, "employee_advance_receivable") == -100_000_000
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"nik": "3171011201900001"}})
+        c = await payroll(app, u, "2026-12", post=True)
+        assert line(c)["advance_repayment"] == 1_000_000
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert adv["status"] == "settled" and await account_sen(db, "employee_advance_receivable") == 0
+    run(go())
+
+
+def test_advance_rest_joins_the_next_installment(app, db):  # noqa: F811
+    """Sisa cicilan digabung ke cicilan bulan berikutnya. Draf bulan berikutnya yang dibuat sebelum itu harus dibuat ulang."""
+    async def go():
+        u = await base(db)
+        await limit({"advance_max_salary_multiple": 2}, user=u["fm"])
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-16"}})
+        aid = await paid_advance(app, db, u, 6_000_000, terms=2, day="2026-09-20")          # 3 juta Okt, 3 juta Nov
+        first, early = await payroll(app, u, "2026-10"), await payroll(app, u, "2026-11")
+        for step in ("approve", "post"):
+            await ok(app, "POST", f"/api/hr/payroll/{first['id']}/{step}", {}, user=u["hrm2"])
+        got = round(line(first)["take_home"]), line(first)["advance_repayment"]
+        assert got == (0, line(first)["basic"])                                             # 16/31 gaji, semuanya untuk kasbon
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert [(s["period"], s["amount"], s["paid"]) for s in adv["schedule"]] == \
+            [("2026-10", got[1], True), ("2026-11", 6_000_000 - got[1], False)]
+        await ok(app, "POST", f"/api/hr/payroll/{early['id']}/approve", {}, user=u["hrm2"])
+        r = await call(app, "POST", f"/api/hr/payroll/{early['id']}/post", {}, user=u["hrm2"])
+        assert r.status_code == 400 and "generate ulang" in _pesan(r)
+        await ok(app, "POST", f"/api/hr/payroll/{early['id']}/cancel", {"reason": "Kasbon berubah"}, user=u["hrm"])
+        nov = await payroll(app, u, "2026-11", post=True)
+        assert [ln["period"] for ln in line(nov)["advance_lines"]] == ["2026-11"]
+        assert line(nov)["advance_repayment"] == min(4_000_000, 6_000_000 - got[1]) and line(nov)["take_home"] >= 0
+        adv = await ok(app, "GET", f"/api/hr/advances/{aid}", user=u["hrm"])
+        assert sum(s["amount"] for s in adv["schedule"]) == 6_000_000
+        assert await account_sen(db, "employee_advance_receivable") == -sum(
+            round(s["amount"] * 100) for s in adv["schedule"] if not s["paid"])
+    run(go())
+
+
+def test_salary_payable_equals_what_is_transferred(app, db):  # noqa: F811
+    """Invarian: Utang Gaji di buku besar = Σ take home yang ditransfer, dengan masuk/keluar tengah bulan, gaji kecil, kasbon yang
+    melebihi gaji, insentif, dan BPJS sekaligus. Tidak ada karyawan yang minus."""
+    async def go():
+        from tests.staff_days import validated_sales
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-16"}})
+        await add_employee(db, "e-2", join_date="2026-11-01")
+        await add_employee(db, "e-3", join_date="2026-11-01", end_date="2026-11-12", status="terminated")
+        await add_employee(db, "e-4", join_date="2026-11-01")
+        await salary(app, u, "e-2")
+        await salary(app, u, "e-3", basic_salary=3_333_333)
+        await salary(app, u, "e-4", basic_salary=100_000)
+        await paid_advance(app, db, u, 3_000_000)
+        await validated_sales(db, "2026-11-10", 10_000_000, maker=u["fm2"], validator=u["fm"])
+        s = await ok(app, "POST", "/api/hr/incentive-schemes", {"code": "S", "name": "S", "scope_type": "outlet", "scope_id": "o-1",
+                     "rule_type": "pct_of_sales", "rule_data": {"pct": 0.03}, "employee_ids": ["e-1", "e-2", "e-4"]}, user=u["hrm"])
+        r = await ok(app, "POST", "/api/hr/incentive-runs/calculate", {"scheme_id": s["id"], "period": "2026-11"}, user=u["hr"])
+        for step in ("approve", "post"):
+            await ok(app, "POST", f"/api/hr/incentive-runs/{r['id']}/{step}", user=u["fm"])
+        c = await payroll(app, u, "2026-11", post=True)
+        paid = [round(e["take_home"] * 100) for e in c["employees"]]
+        assert len(paid) == 4 and min(paid) >= 0 and line(c)["take_home"] == 0 and line(c)["advance_repayment"] == 2_100_000
+        assert await account_sen(db, "salary_payable") == sum(paid) == round(c["total_take_home"] * 100)
+    run(go())

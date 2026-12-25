@@ -259,11 +259,11 @@ export const inlineHelpRegistry = {
   // Phase 5A: Additional HR InlineHelp entries
   "hr-payroll-cycles": {
     title: "Siklus Payroll Bulanan",
-    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari Salary Master. Karyawan yang masuk atau keluar di tengah bulan dihitung per hari kalender, misalnya 22 dari 31 hari, menurut Tanggal Masuk dan Tanggal Keluar di data Karyawan\n• **Service charge** dan **insentif** yang sudah dibukukan bulan ini\n• **Potongan**: kasbon, BPJS, PPh 21\n\nPayroll Desember, dan payroll bulan seorang karyawan keluar, menghitung PPh 21 dari gaji setahun. Payroll bulan-bulan sebelumnya di tahun itu harus sudah ada dan diposting. Bila sebagian tahun digaji di luar aplikasi, hitung bulan itu dengan cara lama.\n\nBuat payroll di awal bulan untuk bulan sebelumnya.",
+    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari Salary Master. Karyawan yang masuk atau keluar di tengah bulan dihitung per hari kalender, misalnya 22 dari 31 hari, menurut Tanggal Masuk dan Tanggal Keluar di data Karyawan\n• **Service charge** dan **insentif** yang sudah dibukukan bulan ini\n• **Potongan**: kasbon, BPJS, PPh 21. Cicilan kasbon yang melebihi sisa gaji dipotong sebagian, sisanya pindah ke bulan berikutnya\n\nPayroll dengan gaji bersih minus tidak bisa disetujui. Sebab dan cara membetulkannya tertulis di detail payroll.\n\nPayroll Desember, dan payroll bulan seorang karyawan keluar, menghitung PPh 21 dari gaji setahun. Payroll bulan-bulan sebelumnya di tahun itu harus sudah ada dan diposting. Bila sebagian tahun digaji di luar aplikasi, hitung bulan itu dengan cara lama.\n\nBuat payroll di awal bulan untuk bulan sebelumnya.",
   },
   "hr-salary-master": {
     title: "Salary Master Configuration",
-    content: "Master komponen gaji per karyawan:\n\n• **Gaji Pokok** — basic salary\n• **Tunjangan** — jabatan, makan, transport, kesehatan\n• **BPJS** — enrolled/tidak + employee share\n• **PTKP Status** — untuk kalkulasi PPh21\n\nImport via Excel untuk bulk update atau edit manual satu-satu.",
+    content: "Master komponen gaji per karyawan:\n\n• **Gaji Pokok** — basic salary\n• **Tunjangan** — jabatan, makan, transport, kesehatan\n• **BPJS** — terdaftar atau tidak. Isi **Iuran BPJS mulai** atau **terakhir** bila iurannya tidak ikut bulan masuk atau bulan keluar\n• **PTKP Status** — untuk kalkulasi PPh21\n\nImport via Excel untuk bulk update atau edit manual satu-satu.",
   },
   "hr-compensation-hub": {
     title: "Compensation",
@@ -283,7 +283,7 @@ export const inlineHelpRegistry = {
   },
   "hr-incentive-runs": {
     title: "Hitungan insentif",
-    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.",
+    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, insentifnya ditahan sampai HR menghitung ulang. Yang sudah diposting bisa dibatalkan selama payroll-nya belum disetujui.",
   },
 
   // ===================== EXECUTIVE =====================

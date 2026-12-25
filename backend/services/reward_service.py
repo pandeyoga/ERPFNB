@@ -6,7 +6,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
 
 from core.audit import log as audit_log
-from core.clock import parse_instant, to_utc_iso
+from core.clock import business_day_bounds, local_date_str, parse_instant, to_utc_iso, today_str
 from core.exceptions import ConflictError, ValidationError
 
 from models.reward import (
@@ -17,6 +17,7 @@ from models.reward import (
     RedemptionResponse,
     reward_benefit,
 )
+from services import outlet_reads
 from services.loyalty_service import create_transaction
 from services.customer_service import get_customer_by_id
 from utils.codes import insert_with_unique_code, secure_code, set_unique_code
@@ -252,6 +253,8 @@ async def update_redemption_status(
     }
     if updated_by:
         update["updated_by"] = updated_by
+    # dibedakan dari kedaluwarsa menurut tanggal (`expired_by: system`): yang dimatikan admin tidak berlaku lagi di laporan
+    update["expired_by"] = (updated_by or "admin") if new_status == "expired" else None
 
     # P1-7 / L-27 (A2-18): compare-and-set pada status yang dibaca — dulu `update_one({"id"})` tanpa syarat: admin
     # menandai "expired" ∥ kasir mengklaim voucher → klaim tertimpa (voucher terpakai tapi tercatat kedaluwarsa).
@@ -262,15 +265,25 @@ async def update_redemption_status(
     return await db.redemptions.find_one({"id": redemption_id})
 
 
-async def expire_due_redemptions(db: AsyncIOMotorDatabase, *, now: Optional[datetime] = None) -> dict:
+async def expire_due_redemptions(db: AsyncIOMotorDatabase, *, now: Optional[datetime] = None, customer_id: Optional[str] = None,
+                                 code: Optional[str] = None) -> dict:
     """Tandai voucher reward loyalty (`redemptions`) `pending` yang lewat `expires_at` menjadi `expired` — job harian
     `voucher_expiry_check` (L-55 / R2-18, audit data 2026-12-12: dulu hanya ditandai saat voucher dibuka di kasir/daftar
     pelanggan). Atomik per dokumen (filter `status: pending`): klaim kasir yang bersamaan tidak tertimpa. Tanpa jurnal:
-    voucher ditukar dengan poin loyalty, bukan dijual — tidak ada kewajiban kas/breakage tercatat di GL."""
+    voucher ditukar dengan poin loyalty, bukan dijual — tidak ada kewajiban kas/breakage tercatat di GL.
+    Berlaku sampai akhir hari terakhirnya (WIB), sama dengan voucher perusahaan; yang dipegang laporan penjualan dilewati.
+    `customer_id`/`code` = hanya voucher itu."""
+    today = local_date_str(now) if now else today_str()
+    q: dict = {"status": "pending", "expires_at": {"$type": "date", "$lt": parse_instant(business_day_bounds(today)[0])}}
+    held = await outlet_reads.codes_held_by_sales()
+    if code in held:
+        return {"expired": 0}
+    q["voucher_code"] = code or {"$nin": held}
+    if customer_id:
+        q["customer_id"] = customer_id
     now = now or datetime.now(timezone.utc)
     res = await db.redemptions.update_many(
-        {"status": "pending", "expires_at": {"$type": "date", "$lt": now}},
-        {"$set": {"status": "expired", "expired_at": now, "updated_at": now}})
+        q, {"$set": {"status": "expired", "expired_at": now, "expired_by": "system", "updated_at": now}})
     return {"expired": res.modified_count}
 
 

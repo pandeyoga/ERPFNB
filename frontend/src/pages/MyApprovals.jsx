@@ -435,7 +435,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       {/* Mobile swipe hint — satu kali di baris pertama saja */}
       {index === 0 && (
         <p className="md:hidden text-xs text-muted-foreground mt-1.5 text-center italic">
-          Geser kanan = {(item.approve_label || "setujui").toLowerCase()} (ditanya dulu) · kiri = {refuse.toLowerCase()}
+          Geser kanan = {(item.approve_label || "setujui").toLowerCase()} (ditanya dulu){canReject && ` · kiri = ${refuse.toLowerCase()}`}
         </p>
       )}
     </motion.div>

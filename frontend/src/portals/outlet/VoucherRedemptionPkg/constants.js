@@ -10,7 +10,7 @@ import {
   CheckCircle2, XCircle,
   AlertTriangle,
 } from "lucide-react";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, isoDateJakarta } from "@/lib/format";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -38,8 +38,8 @@ const STEP = { LOOKUP: 0, VERIFY: 1, CONFIRM: 2, SUCCESS: 3 };
 const fmtTime = (dt) => (dt ? fmtDate(dt, "HH:mm") : "-");
 function daysUntil(dt) {
   if (!dt) return null;
-  const diff = Math.ceil((new Date(dt) - Date.now()) / 86400000);
-  return diff;
+  // berlaku sampai akhir hari terakhirnya (WIB): 0 = hari ini hari terakhir, negatif = sudah lewat
+  return Math.round((new Date(isoDateJakarta(new Date(dt))) - new Date(isoDateJakarta())) / 86400000);
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────

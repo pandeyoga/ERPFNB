@@ -223,6 +223,7 @@ async def _payroll_outputs(db, w: dict) -> dict:
         cyc = await get_payroll(c["id"])
         for k in ("approve_unposted_confirm", "post_unposted_confirm"):
             assert cyc.pop(k) is None   # IJ-1: jejak konfirmasi (sesudah golden diambil), diuji di tests/test_uat_r.py
+        assert cyc.pop("negative_pay") == []   # sesudah golden diambil, diuji di tests/test_keputusan_p.py
         for ln in cyc["employees"]:   # M-367: hari aktif (sesudah golden diambil), diuji di tests/test_keputusan_p.py
             assert ln.pop("active_days") == ln.pop("month_days")
         out[f"cycle_{period}"] = cyc
@@ -240,10 +241,12 @@ async def _payroll_outputs(db, w: dict) -> dict:
     out["bpa1_xml_2026-12"] = (await ebupot21.export("2026-12", "bpa1_xml"))["content"]
     out["salary_masters"] = await list_salary_masters()
     out["salary_master_e1"] = await get_salary_master("e-1")
+    assert [out["salary_master_e1"].pop(k) for k in ("bpjs_start_period", "bpjs_end_period")] == [None, None]     # idem (M-367)
     out["dashboard"] = await hr_dashboard()
     out["sc"] = await sc.get_service_charge(w["sc_id"])
     out["incentive"] = await inc.get_run(w["inc_id"])
     assert out["incentive"].pop("outlet_name") == "Toko Satu"      # sesudah golden diambil (M-365)
+    assert out["incentive"].pop("approve_blocked") is None         # idem (M-365 × M-462): penjualan dasarnya tidak berubah
     out["incentive_totals"] = await inc.outlet_period_totals(period="2026-11")
     for src, sid in (("service_charge", w["sc_id"]), ("incentive", w["inc_id"]), ("employee_advance", w["adv_id"])):
         je = await db.journal_entries.find_one({"source_type": src, "source_id": sid})

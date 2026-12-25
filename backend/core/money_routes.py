@@ -114,6 +114,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/hr/incentive-runs/{run_id}/approve", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/reject", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/post", "payroll"),
+    ("POST", "/api/hr/incentive-runs/{run_id}/cancel", "payroll"),
     # ── voucher (terbit/redeem) & kompensasi pelanggan ──
     ("POST", "/api/hr/vouchers/issue", "voucher"),
     ("POST", "/api/hr/vouchers/{code}/redeem", "voucher"),

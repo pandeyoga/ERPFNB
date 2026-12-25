@@ -774,6 +774,70 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 37. **Report Builder** — Gross Profit kini pendapatan dikurangi HPP dari buku besar, sama dengan Laba Rugi. Angkanya lebih kecil dari versi
     lama yang masih memuat pajak dan service charge.
 
+## 4u. Update — 31 keputusan pemilik (akhir Desember 2026)
+
+Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada migrasi data yang perlu dijalankan manual.
+
+**Kerjakan SEBELUM memasang**
+
+- **Saldo awal** tiap rekening sudah dijurnal, dan *Akun GL*-nya terisi (Kas & Bank › Rekening). Saldo kas di semua layar kini diambil
+  dari pembukuan, bukan ketikan. Rekening tanpa saldo awal dianggap Rp 0, sehingga setiap pembayaran meminta alasan.
+- **Aturan kas kecil** yang tersimpan langsung berlaku: periksa di Admin › Business Rules › Petty cash. Bawaannya: di atas Rp 250.000
+  menunggu disahkan, paling banyak Rp 500.000 per transaksi dan Rp 5 juta sebulan, foto struk wajib.
+- **Orang yang harus ada:**
+  - satu manajer gudang aktif yang lingkupnya memuat semua toko (mengesahkan opname dan barang kurang di jalan; manajer keuangan
+    bisa menggantikannya untuk opname);
+  - satu manajer untuk tiap toko, dengan tokonya dipilih di Admin › Pengguna. Manajer ber-akses "semua toko" tidak menerima
+    pemberitahuan per toko;
+  - satu HR yang menghitung service charge dan insentif, dan satu manajer keuangan yang menyetujuinya;
+  - dua orang keuangan untuk pembatalan pembayaran, sebab pengaju tidak bisa memutus pengajuannya sendiri.
+- **Tutup hari yang masih terbuka.** Hari yang belum ditutup saat pemasangan harus dihitung uang lacinya dulu.
+
+**Izin**
+
+1. Izin baru masuk sendiri ke peran bawaan saat aplikasi menyala. **Peran buatan sendiri** harus dicentang di Admin › Peran:
+
+   | Pekerjaan | Izin |
+   |---|---|
+   | Menerima barang di lokasinya sendiri | `procurement.gr.receive` |
+   | Mencatat / mengesahkan bahan terbuang | `outlet.waste.create` / `outlet.waste.approve` |
+   | Mengirim / menerima antar toko | `inventory.transfer.create`, `.send`, `.receive` |
+   | Memutus barang kurang di jalan | `inventory.transfer.approve_loss` |
+   | Membuka penjualan yang sudah disahkan | `finance.sales.reopen` |
+   | Menyetujui service charge & insentif | `finance.staff_pay.approve` |
+   | Mencairkan kasbon | `finance.advance.disburse` |
+   | Melihat Cash Position | `finance.cash.read` |
+   | Membalas pesan dari situs | `crm.site_message.manage` |
+
+2. Bila kasir memakai peran selain Outlet Manager, izin poin dan voucher tetap perlu ditambahkan (§4t nomor 26).
+
+**Angka yang akan tampak berubah**
+
+3. **Revenue** di semua layar kini tanpa service charge dan pajak, sama dengan Laba Rugi. Uang yang dibayar tamu bernama
+   "Total diterima". Pemantau otomatis AI yang dibuat sebelumnya masih memakai angka lama; buat ulang bila dipakai. Petakan diskon
+   voucher ke akun pendapatan. Bila dipetakan ke akun beban, Laba Rugi berbeda dari penjualan harian sebesar diskon itu.
+4. **Saldo kas** bisa berubah besar pada hari pertama. Di sampingnya tampil saldo mutasi bank terakhir dan selisihnya. Bila tidak
+   cocok, yang dibetulkan adalah pembukuannya.
+5. **Budget toko** kini memuat semua pembelian toko: pesanan harian, PR, dan urgent purchase. Kabari manajer toko sebelum memasang.
+6. **Uang yang belum disetor** — peringatannya bisa banyak di awal, karena setoran lama yang belum dicatat ikut terhitung.
+
+**Sesudah memasang**
+
+7. **Angka batas** — periksa di Admin › Business Rules › Control limits: opname Rp 500.000, barang kurang Rp 500.000, insentif 5%,
+   kasbon 1 kali gaji, dan lama uang tertahan (tunai 2 hari, kartu/QRIS 3 hari).
+8. **Kategori kas kecil** — minta keuangan memeriksa akun tiap kategori. ATK dan Lain-lain sementara masuk akun 5301.
+9. **Service charge** yang dihitung dengan 22 hari dan belum dibukukan harus dihitung ulang, sesudah manajer toko mengirim hari
+   kerja dan HR memeriksanya. **Skema insentif** tanpa penerima harus dibuat baru.
+10. **Kasbon lama** yang disetujui tetapi belum berjurnal muncul di daftar pencairan. Yang uangnya sudah diserahkan tetap harus dicatat.
+11. **WhatsApp ke tamu (Fonnte)** — sampai diaktifkan, situs tidak menjanjikan pesan WhatsApp dan member meminta sandi lewat toko.
+    - Buat akun Fonnte, tambahkan perangkat, lalu pindai QR-nya dengan HP nomor perusahaan. HP itu harus tetap tersambung.
+    - Di Admin › Integrations › WhatsApp isi `WHATSAPP_PROVIDER` = `fonnte` dan `FONNTE_API_TOKEN`. Jangan mengirim tokennya lewat chat.
+    - Isi `PUBLIC_SITE_URL` ("Alamat situs"). Bila kosong, tautan sandi memakai alamat aplikasi dari pengaturan server.
+    - Penyedia WhatsApp hanya satu untuk seluruh aplikasi: memilih Fonnte memindahkan juga pesan bot Asisten AI yang memakai Evolution.
+    - Uji dengan reservasi bernomor sendiri sebelum dipakai tamu.
+12. **Payroll Januari 2027** ditahan bila data pajak karyawan tahun itu belum lengkap. Lengkapi status pajak karyawan sebelum akhir
+    Januari. Payroll Desember 2026 masih memakai cara lama.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

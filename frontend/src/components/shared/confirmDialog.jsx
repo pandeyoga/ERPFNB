@@ -29,6 +29,7 @@ const DESTRUCTIVE_RE = /(hapus|nonaktif|cabut|arsip|reset|tolak|reject|batalk|ar
  * Show a confirmation dialog. Returns Promise<boolean> (true = confirmed).
  * @param {string|object} opts - message string, or { title, description, confirmText, cancelText, destructive,
  *                               confirmPhrase, testId }
+ *   cancelText null → satu tombol saja (pemberitahuan yang tidak menawarkan pilihan)
  *   confirmPhrase → input "Ketik ‹frasa› untuk konfirmasi"; tombol konfirmasi nonaktif sampai frasa cocok persis.
  *   testId → `${testId}` (dialog), `${testId}-input` (frasa), `${testId}-confirm`, `${testId}-cancel`
  */
@@ -143,9 +144,11 @@ export function ConfirmDialogHost() {
           </div>
         )}
         <DialogFooter className="gap-2 sm:gap-2">
-          <Button variant="outline" onClick={cancel} data-testid={cfg.testId ? `${cfg.testId}-cancel` : "confirm-cancel"}>
-            {cancelText}
-          </Button>
+          {cfg.cancelText !== null && (
+            <Button variant="outline" onClick={cancel} data-testid={cfg.testId ? `${cfg.testId}-cancel` : "confirm-cancel"}>
+              {cancelText}
+            </Button>
+          )}
           <Button
             variant={destructive ? "destructive" : "default"}
             onClick={ok}

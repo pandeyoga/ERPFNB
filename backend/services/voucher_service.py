@@ -17,7 +17,7 @@ from core.db import get_db
 from core.exceptions import ConflictError
 from core.money import cents_to_float, read_cents
 from models.reward import reward_benefit
-from services import outlet_reads
+from services import outlet_reads, reward_service
 from services._hr import voucher as company_vouchers
 from services.reward_service import redemption_benefits
 from services.system_settings_service import get_value
@@ -156,19 +156,6 @@ async def _validate_member(
     # M-462: laporan yang dibuka kembali tetap memegang vouchernya, juga bila masa berlakunya lewat sementara diperbaiki
     held = bool(held_by) and redemption.get("status") == "claimed" and redemption.get("claimed_reference_id") == held_by
 
-    # Check status
-    if redemption.get("status") == "expired":
-        return {
-            "valid": False,
-            "status": "expired",
-            "discount_type": None,
-            "discount_value": 0,
-            "reward_name": redemption.get("reward_name", ""),
-            "expiry": redemption.get("expires_at"),
-            "customer_id": redemption.get("customer_id"),
-            "message": _member_expired(redemption),
-        }
-    
     if redemption.get("status") == "claimed" and not held:
         return {
             "valid": False,
@@ -181,34 +168,22 @@ async def _validate_member(
             "message": await _member_used(redemption),
         }
     
-    # Check expiry date (handle both datetime objects and ISO strings)
     expires_at = redemption.get("expires_at")
-    if expires_at and not held:
-        try:
-            if isinstance(expires_at, datetime):
-                expiry_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
-            else:
-                expiry_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
-            if datetime.now(timezone.utc) > expiry_dt:
-                # Auto-mark as expired — P1-7 (G1): hanya dari `pending` (voucher yang baru saja dipakai kasir
-                # di permintaan lain tidak ditimpa menjadi "expired")
-                await db.redemptions.update_one(
-                    {"id": redemption["id"], "status": "pending"},
-                    {"$set": {"status": "expired", "updated_at": datetime.now(timezone.utc)}},
-                )
-                return {
-                    "valid": False,
-                    "status": "expired",
-                    "discount_type": None,
-                    "discount_value": 0,
-                    "reward_name": redemption.get("reward_name", ""),
-                    "expiry": expires_at,
-                    "customer_id": redemption.get("customer_id"),
-                    "message": _member_expired(redemption),
-                }
-        except (ValueError, AttributeError):
-            pass
-    
+    # Dinilai pada tanggal penjualannya, bukan hari ini: laporan hari terakhir tetap sah bila baru disahkan besoknya
+    problem = None if held else member_problem(redemption, on=sales_date or today_str())
+    if problem:
+        await reward_service.expire_due_redemptions(db, code=code_clean)
+        return {
+            "valid": False,
+            "status": "expired",
+            "discount_type": None,
+            "discount_value": 0,
+            "reward_name": redemption.get("reward_name", ""),
+            "expiry": expires_at,
+            "customer_id": redemption.get("customer_id"),
+            "message": problem,
+        }
+
     used_in = await outlet_reads.voucher_in_sales_message(code_clean)
     if used_in:
         return {
@@ -294,16 +269,13 @@ def parse_dt(val) -> Optional[datetime]:
         return None
 
 
-async def pending_customer_vouchers(customer_id: str, *, now: datetime, limit: int = 50) -> list[dict]:
-    """Voucher `pending` milik pelanggan (terbaru dulu). Yang lewat `expires_at` ditandai `expired` dulu — atomik per
-    dokumen (filter `status: pending`), klaim kasir yang bersamaan tidak tertimpa."""
+async def pending_customer_vouchers(customer_id: str, *, limit: int = 50) -> list[dict]:
+    """Voucher pelanggan yang masih berlaku hari ini (terbaru dulu). Yang lewat ditandai `expired` dulu; yang lewat tetapi
+    masih dipegang laporan penjualan tidak ditandai, hanya tidak ditawarkan."""
     db = get_db()
-    await db.redemptions.update_many(
-        {"customer_id": customer_id, "status": "pending", "expires_at": {"$lt": now}},
-        {"$set": {"status": "expired", "updated_at": now}},
-    )
-    return await db.redemptions.find({"customer_id": customer_id, "status": "pending"}).sort(
-        "created_at", -1).to_list(limit)
+    await reward_service.expire_due_redemptions(db, customer_id=customer_id)
+    rows = await db.redemptions.find({"customer_id": customer_id, "status": "pending"}).sort("created_at", -1).to_list(limit)
+    return [r for r in rows if not member_problem(r, on=today_str())]
 
 
 async def redemption_by_code(code: str) -> Optional[dict]:
@@ -315,9 +287,25 @@ async def _member_used(r: dict) -> str:
     return await outlet_reads.voucher_used_message(r["voucher_code"], r.get("claimed_outlet_id"), r.get("claimed_at"))
 
 
-def _member_expired(r: dict) -> str:
-    day = local_date_str(r.get("expires_at"))
-    return f"Voucher {r['voucher_code']} sudah kedaluwarsa" + (f". Masa berlakunya sampai {date_label(day)}." if day else ".")
+def member_problem(r: dict, *, on: str) -> Optional[str]:
+    """Kalimat sebab bila voucher member tidak berlaku pada tanggal `on` (YYYY-MM-DD); None bila berlaku. Berlaku sampai akhir
+    hari terakhirnya (WIB), seperti yang tertulis di aplikasi member dan sama dengan voucher perusahaan. Status `expired`
+    dari job harian tidak menentukan: penjualan hari terakhir yang baru disahkan sesudahnya tetap sah. Yang dimatikan
+    admin tidak berlaku pada tanggal mana pun."""
+    day = local_date_str(parse_dt(r.get("expires_at")))
+    if day and day < on:
+        return f"Voucher {r.get('voucher_code') or 'ini'} sudah kedaluwarsa. Masa berlakunya sampai {date_label(day)}."
+    by = r.get("expired_by") or (None if r.get("expired_at") else r.get("updated_by"))      # data lama: tanpa `expired_by`
+    if r.get("status") == "expired" and by not in (None, "system"):
+        return f"Voucher {r.get('voucher_code') or 'ini'} sudah dimatikan admin loyalty, jadi tidak bisa dipakai."
+    return None
+
+
+async def expire_if_due(code: str) -> None:
+    """Kode yang baru dilepas laporan penjualan: tandai kedaluwarsa sekarang bila memang sudah lewat (selama dipegang
+    laporan, job harian melewatinya)."""
+    await reward_service.expire_due_redemptions(get_db(), code=code)
+    await company_vouchers.expire_due_vouchers(code=code)
 
 
 async def claim_at_outlet(code: str, *, outlet_id: Optional[str], user: dict, staff_note: Optional[str] = None,
@@ -341,32 +329,22 @@ async def claim_at_outlet(code: str, *, outlet_id: Optional[str], user: dict, st
 async def _claim_member(code: str, *, outlet_id: Optional[str], staff_id: Optional[str],
                         staff_note: Optional[str]) -> dict:
     """Klaim voucher loyalty di kasir (`POST /api/outlet/vouchers/claim`) — `pending → claimed` compare-and-set
-    (SEC-02): klaim bersamaan → satu yang menang, sisanya "already_claimed". Voucher kedaluwarsa ditandai `expired`
-    hanya dari `pending` (P1-7 / G1: klaim yang sudah/sedang terjadi tidak tertimpa). Mengembalikan isi respons."""
+    (SEC-02): klaim bersamaan → satu yang menang, sisanya "already_claimed". Mengembalikan isi respons."""
     db = get_db()
     now = datetime.now(timezone.utc)
     redemption = await redemption_by_code(code)
     if not redemption:
         return {"success": False, "message": f"Voucher '{code}' tidak ditemukan"}
 
-    expires = parse_dt(redemption.get("expires_at"))
-    if expires and now > expires:
-        await db.redemptions.update_one(
-            {"id": redemption["id"], "status": "pending"},
-            {"$set": {"status": "expired", "updated_at": now}},
-        )
-        if redemption.get("status") == "claimed":
-            return {"success": False, "message": await _member_used(redemption),
-                    "status": "already_claimed", "reference_id": redemption.get("claimed_reference_id", "")}
-        return {"success": False, "message": _member_expired(redemption), "status": "expired"}
-
     current_status = redemption.get("status")
     if current_status == "claimed":   # idempoten: kode yang sama sudah diklaim
         return {"success": False, "message": await _member_used(redemption), "status": "already_claimed",
                 "reference_id": redemption.get("claimed_reference_id", "")}
-    if current_status == "expired":
-        return {"success": False, "message": _member_expired(redemption), "status": "expired"}
-    if current_status != "pending":
+    problem = member_problem(redemption, on=today_str())
+    if problem:
+        await reward_service.expire_due_redemptions(db, code=code)
+        return {"success": False, "message": problem, "status": "expired"}
+    if current_status not in ("pending", "expired"):
         return {"success": False, "message": f"Status voucher tidak valid: {current_status}"}
     used_in = await outlet_reads.voucher_in_sales_message(code)
     if used_in:
@@ -374,7 +352,7 @@ async def _claim_member(code: str, *, outlet_id: Optional[str], staff_id: Option
 
     reference_id = str(uuid.uuid4())
     try:    # SEC-02 / M-285: satu kode diserahkan satu kali, juga saat dua kasir menekan bersamaan
-        await claim_transition("redemptions", redemption["id"], "pending", "claimed", set_fields={
+        await claim_transition("redemptions", redemption["id"], current_status, "claimed", set_fields={
             "claimed_at": now,
             "claimed_by_user_id": staff_id,
             "claimed_outlet_id": outlet_id,

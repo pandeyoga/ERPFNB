@@ -37,7 +37,9 @@ def slip_lines(emp: dict) -> dict:
             ("Cicilan Kasbon", read_cents(emp, "advance_repayment")),
         ], cut),
         "total_earnings": cents_to_float(gross), "total_deductions": cents_to_float(cut),
-        "note": f"{partial[0].upper()}{partial[1:]}: gaji pokok dan tunjangan dihitung {days}." if partial else None,
+        "note": " ".join(n for n in (
+            f"{partial[0].upper()}{partial[1:]}: gaji pokok dan tunjangan dihitung {days}." if partial else None,
+            emp.get("advance_note")) if n) or None,
     }
 
 
