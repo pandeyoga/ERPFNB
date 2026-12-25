@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -97,8 +98,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           {/* Basic Salary */}
           <div className="space-y-1">
             <Label htmlFor="sm-basic-salary">Gaji Pokok (Rp) *</Label>
-            <Input id="sm-basic-salary" type="number" value={form.basic_salary}
-                   onChange={e => setForm(f => ({ ...f, basic_salary: parseFloat(e.target.value) || 0 }))}
+            <MoneyInput id="sm-basic-salary" value={form.basic_salary}
+                   onValueChange={(v) => setForm(f => ({ ...f, basic_salary: parseFloat(v) || 0 }))}
                    data-testid="basic-salary-input" />
           </div>
 
@@ -109,8 +110,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
               {form.components.map(comp => (
                 <div key={comp.code} className="space-y-1">
                   <Label htmlFor={`sm-comp-${comp.code}`}>{comp.name} (Rp)</Label>
-                  <Input id={`sm-comp-${comp.code}`} type="number" value={comp.amount}
-                         onChange={e => updateComp(comp.code, e.target.value)}
+                  <MoneyInput id={`sm-comp-${comp.code}`} value={comp.amount}
+                         onValueChange={(v) => updateComp(comp.code, v)}
                          data-testid={`comp-${comp.code}`} />
                 </div>
               ))}

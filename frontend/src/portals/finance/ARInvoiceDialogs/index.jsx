@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -68,6 +69,9 @@ function ppnLabel(terms) {
   return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${pct}% × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${pct}%`;
 }
 
+/** Nomor baris pertama yang jumlahnya kosong/0/minus; 0 = semua terisi. */
+const qtyMissing = (lines) => lines.findIndex((l) => !(Number(l.qty) > 0)) + 1;
+
 function useNonPkpGuard(terms, setForm) {
   useEffect(() => {
     if (terms?.is_pkp === false) {
@@ -125,6 +129,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   async function handleSubmit() {
     if (!form.lines.length) { toast.error("Minimal 1 baris"); return; }
     if (!form.customer_name && !form.customer_id) { toast.error("Customer wajib diisi"); return; }
+    if (qtyMissing(form.lines)) { toast.error(`Isi jumlah baris ${qtyMissing(form.lines)} (lebih dari 0)`); return; }
     setSubmitting(true);
     try {
       await api.post("/ar/invoices", form);
@@ -253,21 +258,21 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
                     ) },
                   { key: "qty", label: "Qty", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.qty}
-                        onChange={e => updateLine(ln._idx, "qty", parseFloat(e.target.value) || 1)}
+                      <QtyInput value={ln.qty}
+                        onValueChange={(v) => updateLine(ln._idx, "qty", v === "" ? "" : Number(v))}
                         className="text-sm text-right tabular-nums w-16"
                         aria-label={`Qty baris ${ln._idx + 1}`} data-testid={`line-qty-${ln._idx}`} />
                     ) },
                   { key: "unit_price", label: "Harga", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.unit_price}
-                        onChange={e => updateLine(ln._idx, "unit_price", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.unit_price}
+                        onValueChange={(v) => updateLine(ln._idx, "unit_price", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-28" aria-label={`Harga baris ${ln._idx + 1}`} data-testid={`line-price-${ln._idx}`} />
                     ) },
                   { key: "discount", label: "Diskon", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.discount}
-                        onChange={e => updateLine(ln._idx, "discount", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.discount}
+                        onValueChange={(v) => updateLine(ln._idx, "discount", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-24"
                         aria-label={`Diskon baris ${ln._idx + 1}`} data-testid={`line-discount-${ln._idx}`} />
                     ) },
@@ -503,8 +508,8 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
           </div>
           <div className="space-y-1">
             <Label htmlFor="ar-receipt-amount">Jumlah Diterima <span className="text-red-700 dark:text-red-400">*</span></Label>
-            <Input id="ar-receipt-amount" type="number" value={form.amount}
-              onChange={e => setForm(f => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
+            <MoneyInput id="ar-receipt-amount" value={form.amount}
+              onValueChange={(v) => setForm(f => ({ ...f, amount: parseFloat(v) || 0 }))}
               data-testid="receipt-amount" />
           </div>
           <div className="space-y-1">
@@ -823,6 +828,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
   async function handleSubmit() {
     if (!form.lines.length) { toast.error("Minimal 1 baris"); return; }
     if (!form.customer_name) { toast.error("Nama customer wajib diisi"); return; }
+    if (qtyMissing(form.lines)) { toast.error(`Isi jumlah baris ${qtyMissing(form.lines)} (lebih dari 0)`); return; }
     setSubmitting(true);
     try {
       await api.put(`/ar/invoices/${invoice.id}`, form);
@@ -920,17 +926,17 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
                     ) },
                   { key: "qty", label: "Qty", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.qty} onChange={e => updateLine(ln._idx, "qty", parseFloat(e.target.value) || 1)}
+                      <QtyInput value={ln.qty} onValueChange={(v) => updateLine(ln._idx, "qty", v === "" ? "" : Number(v))}
                         className="text-sm text-right tabular-nums w-16" aria-label={`Qty baris ${ln._idx + 1}`} data-testid={`edit-line-qty-${ln._idx}`} />
                     ) },
                   { key: "unit_price", label: "Harga", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.unit_price} onChange={e => updateLine(ln._idx, "unit_price", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.unit_price} onValueChange={(v) => updateLine(ln._idx, "unit_price", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-28" aria-label={`Harga baris ${ln._idx + 1}`} data-testid={`edit-line-price-${ln._idx}`} />
                     ) },
                   { key: "discount", label: "Diskon", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.discount} onChange={e => updateLine(ln._idx, "discount", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.discount} onValueChange={(v) => updateLine(ln._idx, "discount", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-24" aria-label={`Diskon baris ${ln._idx + 1}`} data-testid={`edit-line-discount-${ln._idx}`} />
                     ) },
                   { key: "include_ppn", label: "PPN", align: "center",

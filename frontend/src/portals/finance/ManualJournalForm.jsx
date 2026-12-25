@@ -9,6 +9,7 @@ import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -323,16 +324,16 @@ export default function ManualJournalForm() {
               ) },
             { key: "dr", label: "Debit", numeric: true,
               render: (r) => (
-                <Input type="number" min="0" value={r.dr}
-                  onChange={e => setLine(r._idx, "dr", e.target.value)}
+                <MoneyInput value={r.dr}
+                  onValueChange={(v) => setLine(r._idx, "dr", v)}
                   className="glass-input text-right tabular-nums w-28"
                   aria-label={`Debit baris ${r._idx + 1}`}
                   data-testid={`mje-line-dr-${r._idx}`} />
               ) },
             { key: "cr", label: "Kredit", numeric: true,
               render: (r) => (
-                <Input type="number" min="0" value={r.cr}
-                  onChange={e => setLine(r._idx, "cr", e.target.value)}
+                <MoneyInput value={r.cr}
+                  onValueChange={(v) => setLine(r._idx, "cr", v)}
                   className="glass-input text-right tabular-nums w-28"
                   aria-label={`Kredit baris ${r._idx + 1}`}
                   data-testid={`mje-line-cr-${r._idx}`} />

@@ -1,8 +1,8 @@
 """Pengesahan selisih opname (keputusan pemilik M-187, M-188).
 
 Tim toko menghitung; selisih yang nilai mutlaknya (lebih + kurang, tidak saling menghapus) di atas `opname_approval_idr`
-menunggu manajer gudang (`inventory.opname.approve`) yang tidak ikut menghitung. Selama menunggu, selisih tiap barang
-DIBEKUKAN terhadap stok saat diajukan: barang keluar-masuk sesudah itu tetap berjalan, lalu pengesahan menambah/mengurangi
+menunggu manajer gudang, atau manajer keuangan sebagai cadangan (`inventory.opname.approve`), yang tidak ikut menghitung.
+Selama menunggu, selisih tiap barang DIBEKUKAN terhadap stok saat diajukan: barang keluar-masuk sesudah itu tetap berjalan, lalu pengesahan menambah/mengurangi
 stok sebesar selisih beku itu (stok akhir = stok kini + selisih), jadi tidak ada mutasi yang hilang atau dihitung dua kali.
 Barang yang selisihnya sedang menunggu tidak bisa diajukan lagi di opname lain.
 """
@@ -168,7 +168,7 @@ async def ask_approvers(sess: dict, user: dict) -> None:
     await notices.flush(await notices.enqueue(
         who, event=f"ask:{sess['submitted_at']}", title=f"Opname {sess['doc_no']} menunggu disahkan",
         body=f"{await notices.outlet_name(sess['outlet_id'])}: selisih {notices.rp(read_cents(sess, 'variance_abs_value'))}, "
-             f"di atas batas {notices.rp(to_cents(sess['approval_limit_idr']))}. Stok belum berubah.",
+             f"{notices.why_waiting(sess['approval_limit_idr'])}. Stok belum berubah.",
         link=LINK.format(sess["id"]), source_type=ENTITY, source_id=sess["id"]))
 
 

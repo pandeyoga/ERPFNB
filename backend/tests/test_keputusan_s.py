@@ -201,6 +201,26 @@ def test_m187_batas_nol_selalu_menunggu_dan_batas_toko_dipakai(app, db):
     run(go())
 
 
+def test_m187_opname_tanpa_barang_terhitung_ditolak(app, db):
+    """Tanpa satu pun hitungan, bulan itu tidak boleh tampak sudah diopname. Yang tidak dihitung: stoknya tidak berubah."""
+    async def go():
+        await buy("o1", "beras", 100)
+        await buy("o1", "gula", 40)
+        s = await ok(app, "POST", O + "/start", {"outlet_id": "o1"}, by="staff")
+        url = f"{O}/{s['id']}"
+        msg = await no(app, "POST", url + "/submit", {"confirmed_item_ids": []}, by="staff", status=400, code="OPNAME_NOT_COUNTED")
+        assert "Belum ada barang yang dihitung" in msg
+        await ok(app, "PATCH", url + "/lines", {"lines": [{"item_id": "beras", "counted_qty": 90}]}, by="staff")
+        await ok(app, "PATCH", url + "/lines", {"lines": [{"item_id": "beras", "counted_qty": None}]}, by="staff")
+        await no(app, "POST", url + "/submit", {"confirmed_item_ids": []}, by="staff", status=400, code="OPNAME_NOT_COUNTED")
+        assert (await ok(app, "GET", url, by="staff"))["status"] == "in_progress" and await booked(db, s["id"]) == (0, 0)
+        await ok(app, "PATCH", url + "/lines", {"lines": [{"item_id": "beras", "counted_qty": 90}]}, by="staff")
+        done = await submit(app, s["id"])
+        assert (done["status"], done["counted_items"], done["total_items"]) == ("posted", 1, 2)
+        assert (await stock("o1"), await stock("o1", "gula")) == (90, 40)
+    run(go())
+
+
 def test_m188_tim_toko_menghitung_hanya_tokonya(app, db):
     async def go():
         await buy("o1", "beras", 100)

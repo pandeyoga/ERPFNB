@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CheckCircle2, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -47,8 +48,8 @@ export default function GRConditionCell({ line, index, onChange }) {
         <div className="grid grid-cols-[7rem_1fr] gap-2">
           <div className="space-y-1">
             <Label htmlFor={`gr-rej-qty-${index}`} className="text-xs">Qty ditolak ({line.unit})</Label>
-            <Input id={`gr-rej-qty-${index}`} type="number" min="0" value={line.qty_rejected ?? 0}
-              onChange={(e) => set("qty_rejected", e.target.value)}
+            <QtyInput id={`gr-rej-qty-${index}`} value={line.qty_rejected ?? 0}
+              onValueChange={(v) => set("qty_rejected", v)}
               className="glass-input text-right tabular-nums" data-testid={`gr-line-rejected-${index}`} />
           </div>
           <div className="space-y-1">

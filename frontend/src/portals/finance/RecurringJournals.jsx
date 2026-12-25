@@ -16,6 +16,7 @@ import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -160,11 +161,11 @@ function TemplateDialog({ open, onOpenChange, initial, onSaved }) {
                 <SimpleSelect value={l.coa_id} onValueChange={(v) => setLine(i, "coa_id", v)}
                   options={[{ value: "", label: "— pilih akun —" }, ...coas.map(coaOption)]}
                   ariaLabel={`Akun baris ${i + 1}`} testId={`rj-line-coa-${i}`} />
-                <Input type="number" min="0" inputMode="numeric" placeholder="Debit" value={l.dr}
-                  onChange={(e) => setLine(i, "dr", e.target.value)} className="text-right tabular-nums"
+                <MoneyInput placeholder="Debit" value={l.dr}
+                  onValueChange={(v) => setLine(i, "dr", v)} className="text-right tabular-nums"
                   aria-label={`Debit baris ${i + 1}`} data-testid={`rj-line-dr-${i}`} />
-                <Input type="number" min="0" inputMode="numeric" placeholder="Kredit" value={l.cr}
-                  onChange={(e) => setLine(i, "cr", e.target.value)} className="text-right tabular-nums"
+                <MoneyInput placeholder="Kredit" value={l.cr}
+                  onValueChange={(v) => setLine(i, "cr", v)} className="text-right tabular-nums"
                   aria-label={`Kredit baris ${i + 1}`} data-testid={`rj-line-cr-${i}`} />
                 <Input value={l.memo} onChange={(e) => setLine(i, "memo", e.target.value)} placeholder="Memo"
                   className="hidden sm:block" aria-label={`Memo baris ${i + 1}`} data-testid={`rj-line-memo-${i}`} />

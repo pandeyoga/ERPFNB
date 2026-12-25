@@ -42,13 +42,13 @@ test("formulir hitung terisi aturan admin, menyebut asalnya, dan hanya mengirim 
   render(<ServiceChargeList />);
   await klik("hr-sc-calc-btn");
   fireEvent.change(screen.getByTestId("outlet"), { target: { value: "o1" } });
-  await waitFor(() => expect(screen.getByTestId("hr-sc-lb")).toHaveValue(0.02));
+  await waitFor(() => expect(screen.getByTestId("hr-sc-lb")).toHaveValue("0,02"));
   expect(screen.getByTestId("hr-sc-policy-origin")).toHaveTextContent("L&B 2%, L&D 1% — dari aturan Group");
   await klik("hr-sc-calc-submit");
   expect(mockPost.mock.calls[0][1]).toMatchObject({ outlet_id: "o1", lb_pct: undefined, ld_pct: undefined });
   await klik("hr-sc-calc-btn");
   fireEvent.change(screen.getByTestId("outlet"), { target: { value: "o1" } });
-  await waitFor(() => expect(screen.getByTestId("hr-sc-lb")).toHaveValue(0.02));
+  await waitFor(() => expect(screen.getByTestId("hr-sc-lb")).toHaveValue("0,02"));
   fireEvent.change(screen.getByTestId("hr-sc-lb"), { target: { value: "0.05" } });
   expect(screen.getByTestId("hr-sc-policy-origin")).toHaveTextContent("Anda mengubahnya");
   await klik("hr-sc-calc-submit");
