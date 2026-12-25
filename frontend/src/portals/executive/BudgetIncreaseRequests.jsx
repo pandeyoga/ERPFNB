@@ -31,7 +31,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { fmtRp } from "@/lib/format";
 import {
   fetchIncreaseRequests, approveIncrease, rejectIncrease,
-  BUCKET_COLORS,
+  BUCKET_COLORS, bucketLabel,
 } from "@/lib/outletBudgetApi";
 import dayjs from "dayjs";
 
@@ -209,8 +209,8 @@ export default function BudgetIncreaseRequests() {
                 </div>
                 <div>
                   <span className="text-muted-foreground">Bucket:</span>{" "}
-                  <Badge variant="outline" style={{ borderColor: decision.req.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[decision.req.bucket] }}>
-                    {decision.req.bucket === "combined" ? "GABUNGAN" : decision.req.bucket.toUpperCase()}
+                  <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[decision.req.bucket] }}>
+                    {bucketLabel(decision.req.bucket)}
                   </Badge>
                 </div>
                 <div>
@@ -279,8 +279,8 @@ function RequestCard({ req, outletsById, usersById, onApprove, onReject }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <CardTitle className="flex items-center gap-2">
-              <Badge variant="outline" style={{ borderColor: req.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[req.bucket] }} className="font-mono">
-                {req.bucket === "combined" ? "GABUNGAN" : req.bucket.toUpperCase()}
+              <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[req.bucket] }} className="font-mono">
+                {bucketLabel(req.bucket)}
               </Badge>
               {ol?.name || req.outlet_id.slice(0, 8)}
             </CardTitle>
@@ -291,7 +291,7 @@ function RequestCard({ req, outletsById, usersById, onApprove, onReject }) {
           </div>
           <div className="text-right">
             <div className="text-lg font-semibold tabular-nums inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: req.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[req.bucket] }} aria-hidden="true" />
+              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: BUCKET_COLORS[req.bucket] }} aria-hidden="true" />
               {fmtRp(req.requested_amount)}
             </div>
             <div className="mt-1">{statusBadge}</div>
@@ -306,7 +306,7 @@ function RequestCard({ req, outletsById, usersById, onApprove, onReject }) {
         {req.related_pr_amount && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <AlertTriangle className="h-3.5 w-3.5" />
-            Terkait PR dengan total {fmtRp(req.related_pr_amount)}
+            Terkait pembelian senilai {fmtRp(req.related_pr_amount)}
           </div>
         )}
         {!isPending && (

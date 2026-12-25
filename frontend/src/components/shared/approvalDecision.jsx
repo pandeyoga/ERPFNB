@@ -54,7 +54,7 @@ export function confirmQueueItem(it, title) {
     party: it.party,
     requester: it.requested_by_name || it.created_by_name,
     outlet: it.outlet_name,
-    amount: it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : null,
+    amount: it.amount != null || it.days_count != null || it.amount_unknown ? fmtApprovalAmount(it) : null,
     amountLabel: it.days_count != null || ["Jam", "Hari"].includes(it.amount_label) ? "Lama" : it.entity_type === "budget" ? "Total beban" : null,
     summary: it.summary,
     step: it.is_legacy ? null : it.current_step_label,

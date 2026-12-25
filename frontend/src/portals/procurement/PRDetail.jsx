@@ -26,6 +26,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
 import PrDraftActions from "./PrDraftActions";
+import { hasPrice, linePrice, linesTotal, namesOf, priceSourceLabel, withoutPrice } from "./zeroPrice";
 
 export default function PRDetail() {
   const { id } = useParams();
@@ -56,7 +57,8 @@ export default function PRDetail() {
 
   async function approve() {
     const d = viewerDecision(state?.viewer);
-    if (!(await confirmApprove({ label: "Purchase Request", title: docNo, outlet: outletName, amount: totalEst,
+    if (!(await confirmApprove({ label: "Purchase Request", title: docNo, outlet: outletName,
+      amount: unpriced.length ? `belum diketahui (belum ada harga: ${namesOf(unpriced)})` : totalEst,
       step: state?.has_workflow ? d.stepLabel : null, nextStep: d.nextStepLabel, warning: d.warning }))) return;
     try {
       setActing(true);
@@ -110,9 +112,8 @@ export default function PRDetail() {
   const outletName = outlets.find(o => o.id === pr.outlet_id)?.name || pr.outlet_name || "—";
   // Approve/Reject hanya relevan selama PR masih menunggu approval
   const isPending = ["submitted", "awaiting_approval"].includes(pr.status);
-  const totalEst = (pr.lines || []).reduce(
-    (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
-  );
+  const totalEst = linesTotal(pr.lines);
+  const unpriced = withoutPrice(pr.lines);      // M-126: nilainya tidak diketahui, bukan Rp 0
 
   const docNo = pr.doc_no || "PR tanpa nomor";
   // M-135: PR yang baru dipesan sebagian tetap terbuka dengan sisa per baris
@@ -193,15 +194,20 @@ export default function PRDetail() {
                   ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtQty(left)}{progress === "closed" ? " (ditutup)" : ""}</span>
                   : <span className="text-muted-foreground">—</span>;
               } }]),
-            { key: "est_cost", label: "Est. harga", numeric: true, render: (ln) => fmtRp(ln.est_cost || 0) },
+            { key: "est_cost", label: "Est. harga", numeric: true, render: (ln) => (hasPrice(ln) ? (
+              <span>{fmtRp(linePrice(ln))}{priceSourceLabel(ln) && <span className="block text-xs text-muted-foreground" data-testid={`pr-line-price-source-${ln._idx}`}>{priceSourceLabel(ln)}</span>}</span>
+            ) : <span className="text-amber-800 dark:text-amber-400">Belum diketahui</span>) },
             { key: "subtotal", label: "Subtotal", numeric: true,
-              render: (ln) => <span className="font-medium" data-testid={`pr-line-subtotal-${ln._idx}`}>{fmtRp(Number(ln.qty || 0) * Number(ln.est_cost || 0))}</span> },
+              render: (ln) => <span className="font-medium" data-testid={`pr-line-subtotal-${ln._idx}`}>{hasPrice(ln) ? fmtRp(Number(ln.qty || 0) * linePrice(ln)) : "—"}</span> },
             { key: "notes", label: "Catatan", render: (ln) => <span className="text-xs text-muted-foreground">{ln.notes || "—"}</span> },
           ]}
           footer={
             <tr className="font-semibold" data-testid="pr-totals-row">
               <td colSpan={progress === "none" ? 4 : 5} className="px-4 py-3 text-right">Total Estimasi</td>
-              <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">{fmtRp(totalEst)}</td>
+              <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">
+                {fmtRp(totalEst)}
+                {unpriced.length > 0 && <span className="block text-xs font-normal text-amber-800 dark:text-amber-400">belum termasuk {unpriced.length} barang tanpa harga</span>}
+              </td>
               <td />
             </tr>
           }

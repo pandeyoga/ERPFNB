@@ -366,7 +366,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
             <span>{fmtRelative(item.submitted_at || item.created_at)}</span>
             {party && (<><span aria-hidden="true">·</span><span className="truncate">{party}</span></>)}
             {item.outlet_name && (<><span aria-hidden="true">·</span><span className="truncate">{item.outlet_name}</span></>)}
-            {item.amount > 0 && (
+            {(item.amount > 0 || item.amount_unknown) && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-foreground tabular-nums">{fmtApprovalAmount(item)}</span>
