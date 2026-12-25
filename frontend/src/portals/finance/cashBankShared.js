@@ -17,20 +17,21 @@ export const KIND_LABEL = {
 
 export { errMsg };
 
-/** Rekening aktif (+ saldo buku). Rekening milik Group → tanpa konteks toko. */
-export function useCashAccounts({ includeInactive = false } = {}) {
+/** Rekening aktif (+ saldo buku). Rekening milik Group → tanpa konteks toko. `compareBank` = layar Rekening: + saldo menurut
+ *  bank dan akun kas/bank di pembukuan yang belum didaftarkan sebagai rekening (`unregistered`), supaya totalnya lengkap. */
+export function useCashAccounts({ includeInactive = false, compareBank = false } = {}) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const reload = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/finance/cash-bank/accounts", {
-        params: includeInactive ? { include_inactive: true } : {}, scope: false,
+        params: { ...(includeInactive ? { include_inactive: true } : {}), ...(compareBank ? { compare_bank: true } : {}) }, scope: false,
       });
       setAccounts(unwrap(r) || []);
     } catch (e) { setAccounts([]); }
     finally { setLoading(false); }
-  }, [includeInactive]);
+  }, [includeInactive, compareBank]);
   useEffect(() => { reload(); }, [reload]);
   return { accounts, loading, reload };
 }
@@ -110,4 +111,6 @@ export function canApproveAmount(user, amount, threshold) {
  *  EKSPLISIT `finance.sod.override` — `*` tidak termasuk (sama dengan server, `services/_approval/permissions.py`). */
 export const SOD_OVERRIDE = "finance.sod.override";
 export const hasSodOverride = (user) => ((user && user.permissions) || []).includes(SOD_OVERRIDE);
-export const canDecideOwn = (user, doc) => !doc || !user || doc.created_by !== user.id || hasSodOverride(user);
+/** Pembuat, atau yang ikut menyusunnya (`sod_user_ids`: pengubah draf invoice, M-473). */
+export const isComposer = (user, doc) => [doc.created_by, ...(doc.sod_user_ids || [])].includes(user?.id);
+export const canDecideOwn = (user, doc) => !doc || !user || !isComposer(user, doc) || hasSodOverride(user);

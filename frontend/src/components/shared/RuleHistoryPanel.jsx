@@ -1,9 +1,12 @@
-/** RuleHistoryPanel — version timeline list per (scope, rule_type).
+/** RuleHistoryPanel — version timeline list per (scope, rule_type), dengan jejak tiap perubahan: nilai lama → baru, siapa, kapan.
  * Used in the right column of configuration list pages.
  */
+import { useState } from "react";
 import { History, ArrowUpDown, Clock } from "lucide-react";
 import StatusPill from "@/components/shared/StatusPill";
-import { fmtDate, todayJakartaISO } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
+import { describeChange } from "./ruleChanges";
 import { cn } from "@/lib/utils";
 
 function statusOf(rule) {
@@ -14,7 +17,36 @@ function statusOf(rule) {
   return "active";
 }
 
+const SHOWN = 3;
+
+/** `change_log` dari server sudah terbaru di atas. */
+function RuleChanges({ rule }) {
+  const [all, setAll] = useState(false);
+  const log = rule.change_log || [];
+  if (log.length === 0) return null;
+  return (
+    <div className="px-3 py-2 space-y-2 border-l-2 border-border ml-3 mt-1" data-testid={`config-rule-changes-${rule.id}`}>
+      {(all ? log : log.slice(0, SHOWN)).map((c, i) => (
+        <div key={`${c.at}-${i}`} className="text-xs">
+          <p className="text-muted-foreground">{fmtDateTime(c.at)} · {c.by_name || "Pengguna yang sudah dihapus"}</p>
+          {(c.changes || []).map((ch) => {
+            const { label, before, after } = describeChange(rule.rule_type, ch);
+            return <p key={ch.field} className="break-words">{label}: {before} → <span className="font-medium">{after}</span></p>;
+          })}
+        </div>
+      ))}
+      {log.length > SHOWN && (
+        <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)} aria-expanded={all}
+          data-testid={`config-rule-changes-toggle-${rule.id}`}>
+          {all ? "Ringkas" : `Lihat semua ${log.length} perubahan`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export default function RuleHistoryPanel({ items = [], onSelect, currentId, emptyHint }) {
+  const changeCount = items.reduce((n, r) => n + (r.change_log?.length || 0), 0);
   return (
     <div className="glass-card p-4 sticky top-4" data-testid="config-rule-history-panel">
       <div className="flex items-center justify-between mb-3">
@@ -22,7 +54,7 @@ export default function RuleHistoryPanel({ items = [], onSelect, currentId, empt
           <History className="h-4 w-4 text-foreground/60" />
           <h3 className="text-sm font-semibold">Riwayat Aturan</h3>
         </div>
-        <span className="text-xs text-muted-foreground">{items.length} versi</span>
+        <span className="text-xs text-muted-foreground">{items.length} versi{changeCount > 0 ? ` · ${changeCount} perubahan` : ""}</span>
       </div>
 
       {items.length === 0 ? (
@@ -68,6 +100,7 @@ export default function RuleHistoryPanel({ items = [], onSelect, currentId, empt
                     )}
                   </div>
                 </button>
+                <RuleChanges rule={r} />
               </li>
             );
           })}

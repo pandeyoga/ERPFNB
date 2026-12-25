@@ -230,6 +230,12 @@ class ArInvoiceUpdateIn(_ArBuyerIn):
     lines: Optional[list[ArInvoiceLineIn]] = Field(None, min_length=1, max_length=500)
 
 
+class ArInvoiceSendIn(BodyIn):
+    """POST /api/ar/invoices/{id}/send — draf yang dilihat pengirimnya; isinya sudah lain → 409 (M-473)."""
+    version: Optional[int] = Field(None, ge=0, description="`draft_version` invoice yang dilihat pengirim (tidak ada = 0)")
+    total_amount: Optional[Money] = Field(None, description="`total_amount` invoice yang dilihat pengirim")
+
+
 class ArReceiptIn(_IdemIn):
     """POST /api/ar/invoices/{id}/receipt. Akun debit = metode bayar (`payment_method_id` master, atau tipe
     `payment_method`) lewat `_journal._common.resolve_receipt_target` (P3/F2 temuan a)."""
@@ -663,6 +669,18 @@ class GlMappingSaveIn(BodyIn):
     mapping: dict[MappingKey, Optional[Id]] = Field(min_length=1, max_length=300)
 
 
+class PettyCashCategoryIn(BodyIn):
+    id: Optional[Id] = None          # kosong = kategori baru
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=60)]
+    gl_account_id: ReqId
+    active: Optional[bool] = Field(None, strict=True)
+
+
+class PettyCashCategoriesIn(BodyIn):
+    """PUT /api/finance/gl-mapping/petty-cash-categories (M-240)."""
+    categories: list[PettyCashCategoryIn] = Field(min_length=1, max_length=60)
+
+
 class GlMappingAutofillIn(BodyIn):
     """POST /api/finance/gl-mapping/autofill — `apply: false` = pratinjau."""
     apply: Optional[bool] = Field(None, strict=True)
@@ -712,6 +730,7 @@ class FundTransferIn(BodyIn):
     date: OptDate = None
     description: Optional[Text] = None
     reference: Optional[Code] = None
+    outlet_id: Optional[Id] = None      # toko yang menyetor (M-006); kosong = tidak ditentukan
     post_now: Optional[bool] = Field(None, strict=True)
     low_funds_reason: Optional[Text] = None          # M-019, bila langsung diposting dan saldo rekening kurang
 
@@ -737,8 +756,8 @@ class PettyCashIn(_IdemIn):
     item_id: Optional[Id] = None
     vendor_text: Optional[Short] = None
     vendor_id: Optional[Id] = None
-    category_id: Optional[Id] = None
-    gl_account_id: Optional[Id] = None
+    category_id: Optional[Id] = None       # wajib untuk purchase: kategori dari GET /outlet/petty-cash/form-info (M-240)
+    gl_account_id: Optional[Id] = None     # hanya supaya klien lama mendapat pesan jelas; akun selalu dari kategori
     receipt_url: Optional[Url] = None
     notes: Optional[Text] = None
 
@@ -999,3 +1018,4 @@ class DepositUpdateIn(BodyIn):
         None, description="P4 — hanya untuk deposit_status 'refunded': nominal DP dikembalikan (rupiah). Kosong = DP "
                           "penuh. Kurang dari DP hanya untuk reservasi batal/no-show; sisanya dibukukan sebagai "
                           "pendapatan lain (biaya pembatalan) di jurnal yang sama.")
+    low_funds_reason: Optional[Text] = None          # M-019, bila DP dikembalikan dan saldo rekening kurang

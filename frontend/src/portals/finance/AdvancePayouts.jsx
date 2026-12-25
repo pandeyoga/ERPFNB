@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Banknote, Wallet, XCircle } from "lucide-react";
 import api, { fetchAll, unwrap } from "@/lib/api";
 import { idempotencyConfig, newIdempotencyKey } from "@/lib/idempotency";
-import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtDate, fmtRp, isoDateJakarta, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,11 +29,15 @@ const TABS = [{ key: "waiting", label: "Menunggu dicairkan" }, { key: "paid", la
 function PayDialog({ row, accounts, onClose, onPaid }) {
   const [form, setForm] = useState({ bank_account_id: "", payment_date: todayJakartaISO(), payment_ref: "" });
   const [key] = useState(newIdempotencyKey);
+  const approvedOn = row.approved_at ? isoDateJakarta(row.approved_at) : undefined;   // tidak bisa dibayar sebelum disetujui
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
   const pay = async () => {
     if (!form.bank_account_id) return toast.error("Pilih rekening yang dipakai membayar");
     if (!form.payment_date) return toast.error("Isi tanggal bayar");
+    if (approvedOn && form.payment_date < approvedOn) {
+      return toast.error(`Kasbon ini baru disetujui ${fmtDate(approvedOn)}. Pilih tanggal itu atau sesudahnya.`);
+    }
     try {
       const saved = await postMoneyOut(`/hr/advances/${row.id}/disburse`, {
         bank_account_id: form.bank_account_id, payment_date: form.payment_date,
@@ -72,7 +76,7 @@ function PayDialog({ row, accounts, onClose, onPaid }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="adv-pay-date">Tanggal bayar</Label>
-              <Input id="adv-pay-date" type="date" max={todayJakartaISO()} value={form.payment_date}
+              <Input id="adv-pay-date" type="date" min={approvedOn} max={todayJakartaISO()} value={form.payment_date}
                 onChange={(e) => set("payment_date")(e.target.value)} data-testid="advance-pay-date" />
             </div>
             <div className="space-y-1.5">

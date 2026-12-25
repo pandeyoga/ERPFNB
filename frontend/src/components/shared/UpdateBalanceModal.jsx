@@ -1,6 +1,7 @@
 /**
- * UpdateBalanceModal — manual balance update or create new cash account.
- * Phase 11B.
+ * UpdateBalanceModal — isi SALDO MENURUT BANK untuk rekening yang mutasinya tidak diunggah (M-005). Hanya pembanding: saldo
+ * resmi selalu dari pembukuan. `account` = baris Cash Position; `linked_coa_id`/`outlet_id` ikut disimpan saat baru dibuat.
+ * LinkAccountDialog = hubungkan saldo ketikan lama ke akun di pembukuan.
  */
 import { useState } from "react";
 import {
@@ -13,8 +14,10 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import SimpleSelect from "@/components/shared/SimpleSelect";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import api from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import { Save } from "lucide-react";
 
@@ -24,6 +27,51 @@ const TYPES = [
   { v: "ewallet",    l: "E-Wallet" },
   { v: "other",      l: "Lainnya" },
 ];
+
+/** Pilihan akun kas/bank di pembukuan = baris yang tampil di Cash Position (akun yang dipakai banyak toko tampil per toko). */
+const accountRows = (position) => Object.values(position?.by_type || {}).flatMap((g) => g.accounts || []);
+const rowLabel = (a) => `${[a.gl_code, a.name].filter(Boolean).join(" ")} · ${a.outlet_name || "Pusat"}`;
+
+export function LinkAccountDialog({ account, position, onClose, onSaved }) {
+  const rows = accountRows(position);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    const row = rows.find((r) => r.key === key);
+    if (!row) { toast.error("Pilih akun di pembukuan dulu"); return; }
+    setBusy(true);
+    try {
+      await api.patch(`/finance/cash/accounts/${account.id}`, { linked_coa_id: row.coa_id, outlet_id: row.outlet_id });
+      toast.success(`${account.name} dihubungkan ke ${row.name}`);
+      onSaved?.();
+    } catch (e) {
+      toast.error(e?.response?.data?.errors?.[0]?.message || "Gagal menghubungkan akun");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose?.()}>
+      <DialogContent className="max-w-md" data-testid="cash-link-dialog">
+        <DialogHeader><DialogTitle>Hubungkan {account.name}</DialogTitle></DialogHeader>
+        <div>
+          <Label htmlFor="cash-link-account">Akun di pembukuan *</Label>
+          <SimpleSelect id="cash-link-account" value={key} onValueChange={setKey} className="mt-1 w-full" testId="cash-link-account"
+            options={[{ value: "", label: "Pilih akun" }, ...rows.map((r) => ({ value: r.key, label: rowLabel(r) }))]} />
+          <p className="mt-1 text-xs text-muted-foreground">
+            Akunnya belum ada di daftar? Tambahkan dulu di Kas &amp; Bank › Rekening.
+          </p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={busy}>Batal</Button>
+          <Button onClick={save} disabled={busy} data-testid="cash-link-save">{busy ? "Menyimpan…" : "Hubungkan"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function UpdateBalanceModal({ account, createMode = false, onClose, onSaved }) {
   const isCreate = createMode || !account;
@@ -48,7 +96,7 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
     try {
       if (isCreate) {
         if (!form.name.trim()) { toast.error("Nama wajib"); return; }
-        if (!form.current_balance) { toast.error("Saldo saat ini wajib diisi"); return; }
+        if (!form.current_balance) { toast.error("Saldo menurut bank wajib diisi"); return; }
         await api.post("/finance/cash/accounts", {
           code: form.code || undefined,
           name: form.name,
@@ -58,8 +106,10 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
           current_balance: Number(form.current_balance.toString().replace(/,/g, "")),
           opening_balance: Number((form.opening_balance || "0").toString().replace(/,/g, "")),
           notes: form.notes || null,
+          linked_coa_id: account?.coa_id || null,
+          outlet_id: account?.outlet_id || null,
         });
-        toast.success("Akun cash baru ditambahkan");
+        toast.success(account ? "Saldo menurut bank disimpan" : "Saldo bank ditambahkan. Hubungkan ke akun di pembukuan supaya bisa dibandingkan.");
       } else {
         const balance = Number(form.current_balance.toString().replace(/,/g, ""));
         if (Number.isNaN(balance)) { toast.error("Saldo invalid"); return; }
@@ -68,7 +118,7 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
           source: "manual",
           notes: form.notes || null,
         });
-        toast.success("Saldo diperbarui");
+        toast.success("Saldo menurut bank diperbarui");
       }
       onSaved?.();
     } catch (e) {
@@ -83,18 +133,19 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
       <DialogContent className="max-w-md" data-testid="cash-modal">
         <DialogHeader>
           <DialogTitle>
-            {isCreate ? "Tambah Akun Cash" : `Update Saldo — ${account?.name}`}
+            {account ? `Saldo menurut bank — ${account.name}` : "Tambah saldo bank"}
           </DialogTitle>
         </DialogHeader>
 
-        {!isCreate && (
-          <div className="text-xs text-muted-foreground mb-3" data-testid="cash-modal-last-balance">
-            Saldo terakhir: <span className="font-semibold tabular-nums">{fmtRp(account?.current_balance)}</span>
-          </div>
-        )}
+        <div className="text-xs text-muted-foreground mb-3" data-testid="cash-modal-last-balance">
+          Isi saldo yang tampil di aplikasi bank hari ini. Angka ini hanya pembanding; saldo resmi tetap dari pembukuan.
+          {account?.bank && (
+            <> Terakhir diisi <span className="font-semibold tabular-nums">{fmtRp(account.bank.balance)}</span> per {fmtDate(account.bank.date)}.</>
+          )}
+        </div>
 
         <div className="space-y-3">
-          {isCreate && (
+          {isCreate && !account && (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -129,15 +180,15 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
               )}
               <div>
                 <Label htmlFor="cash-opening">Saldo pembukaan</Label>
-                <Input id="cash-opening" value={form.opening_balance} onChange={(e) => updateField("opening_balance", e.target.value)} type="number" data-testid="cash-modal-opening-balance" />
+                <MoneyInput id="cash-opening" value={form.opening_balance} onValueChange={(v) => updateField("opening_balance", v)} data-testid="cash-modal-opening-balance" />
                 <p className="mt-1 text-xs text-muted-foreground">Saldo pada awal pencatatan (untuk riwayat). Kosongkan bila sama dengan 0.</p>
               </div>
             </>
           )}
 
           <div>
-            <Label htmlFor="cash-current">{isCreate ? "Saldo saat ini *" : "Saldo baru *"}</Label>
-            <Input id="cash-current" value={form.current_balance} onChange={(e) => updateField("current_balance", e.target.value)} type="number" placeholder="0" data-testid="cash-modal-current-balance" />
+            <Label htmlFor="cash-current">Saldo menurut bank *</Label>
+            <MoneyInput id="cash-current" value={form.current_balance} onValueChange={(v) => updateField("current_balance", v)} data-testid="cash-modal-current-balance" />
           </div>
 
           <div>

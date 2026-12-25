@@ -77,7 +77,7 @@ def test_m467_right_path_reopens_debt_and_cancels_withholding(app, db):
         assert await notes_for(db, u["fm"], "menunggu Anda sahkan") and not await notes_for(db, u["staff"], "menunggu Anda")
         assert await _queue(app, u["staff"], ET) == []
         [row] = await _queue(app, u["fm"], ET)
-        assert (row["entity_id"], row["amount"], row["requested_by_name"], row["can_reject"]) == (p["id"], 2_000_000, "Orang staff", True)
+        assert (row["entity_id"], row["amount"], row["requested_by_name"], row["reject_label"]) == (p["id"], 2_000_000, "Orang staff", None)
         assert "Transfer gagal" in row["summary"] and row["party"] == "Pemasok Uji"
 
         r = await call(app, "POST", "/api/approvals/quick-action", {"entity_type": ET, "entity_id": p["id"], "action": "approve"},
@@ -164,6 +164,22 @@ def test_m467_two_people_confirm_at_once(app, db, monkeypatch):
     run(go())
 
 
+def test_m467_own_request_is_withdrawn_not_rejected(app, db):
+    """Manajer yang mengajukan sendiri tidak "menolak" pengajuannya (dua jalan API), tetapi menariknya."""
+    async def go():
+        u, acc, _ = await world(db)
+        p = await paid(db, u, acc, 100_000)
+        assert (await ask(app, u, p["id"], by="fm")).status_code == 200
+        quick = {"entity_type": ET, "entity_id": p["id"], "action": "reject", "reason": "Tidak jadi"}
+        for r in (await confirm(app, u, p["id"], action="reject", reason="Tidak jadi"),
+                  await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
+            assert r.status_code == 403 and "Tarik pengajuan" in msg(r), r.text
+        assert (await pay_doc(db, p["id"]))["cancellation_status"] == "submitted"
+        r = await call(app, "POST", f"/api/finance/payments/{p['id']}/cancellation/withdraw", {}, user=u["fm"])
+        assert r.status_code == 200 and r.json()["data"]["cancellation_status"] == "withdrawn", r.text
+    run(go())
+
+
 def test_m467_ask_twice_and_withdraw_while_confirming(app, db, monkeypatch):
     """Klik ganda saat mengajukan → satu pengajuan. Ditarik tepat saat disahkan → satu yang berlaku."""
     async def go():
@@ -229,9 +245,47 @@ def test_m467_payment_run_member_only_its_own_share(app, db):
     run(go())
 
 
+def test_m467_every_store_is_back_where_it_was(app, db):
+    """R10: neraca saldo per toko (kas/bank, hutang, PPh, beban) sesudah pembatalan = sebelum dibayar — Payment sendirian,
+    anggota run dua toko, dan yang ber-PPh. Toko yang tidak dibatalkan tidak berubah."""
+    async def go():
+        from services._finance.reports import trial_balance
+        u, acc, _ = await world(db)
+        await db.outlets.insert_one({"id": "o-2", "code": "TK2", "name": "Toko Dua", "status": "active", "active": True, "deleted_at": None})
+        cost = {"gl_debit_id": await coa(db, "5101"), "payee_type": "other", "payee_id": None, "payee_text": "Listrik"}
+
+        async def books(outlet=None) -> dict:
+            tb = await trial_balance(period=today_str()[:7], outlet_id=outlet)
+            net = {r["code"]: round(r["cumulative_dr"] - r["cumulative_cr"], 2) for r in tb["rows"]}
+            return {k: v for k, v in net.items() if v}
+        a = await approved(db, u, acc, 2_000_000, outlet_id="o-1", **cost)
+        b = await approved(db, u, acc, 300_000, outlet_id="o-2", **cost)
+        c = await approved(db, u, acc, 1_000_000, outlet_id="o-1", **WHT)
+        alone = await approved(db, u, acc, 450_000, outlet_id="o-1", **cost)
+        from services import payment_service as ps
+        await ps.mark_paid(alone["id"], {}, user=u["staff"])
+        await ask(app, u, alone["id"])
+        assert (await confirm(app, u, alone["id"])).status_code == 200
+        before = {o: await books(o) for o in (None, "o-1", "o-2")}
+        assert "5101" not in before["o-1"], before                                   # `alone` sudah kembali utuh di tokonya
+
+        await posted_run(db, u, acc, [a, b, c])
+        after = await books("o-2")
+        assert (await books("o-1"))["5101"] == 2_000_000 and after["5101"] == 300_000
+        for p in (a, c):
+            await ask(app, u, p["id"])
+            assert (await confirm(app, u, p["id"])).status_code == 200
+        assert await books("o-1") == before["o-1"] and await books("o-2") == after
+        await ask(app, u, b["id"])
+        assert (await confirm(app, u, b["id"])).status_code == 200
+        assert {o: await books(o) for o in (None, "o-1", "o-2")} == before
+    run(go())
+
+
 def test_m467_reconciled_payment_must_be_released_first(app, db):
     """Dipasangkan di sesi terbuka maupun sudah di-commit → ditolak dengan petunjuk; dicocokkan SESUDAH diajukan juga ditolak."""
     async def go():
+        from services import payment_service as ps
         from services._bank_recon import session as rec
         from core.exceptions import ConflictError, NotFoundError
         u, acc, _ = await world(db)
@@ -242,14 +296,46 @@ def test_m467_reconciled_payment_must_be_released_first(app, db):
         assert s["rows"][0]["match_target_id"] == p["id"]
         for step in ("terbuka", "commit"):
             r = await confirm(app, u, p["id"])
-            assert r.status_code == 409 and _code(r) == "PAYMENT_RECONCILED" and "Lepaskan dulu" in msg(r), (step, r.text)
+            hint = "Lepaskan dulu" if step == "terbuka" else "Batalkan Rekonsiliasi, lepaskan pasangannya"
+            assert r.status_code == 409 and _code(r) == "PAYMENT_RECONCILED" and hint in msg(r), (step, r.text)
             if step == "terbuka":
                 await rec.commit_session(s["id"], user=u["staff"])
         await rec.reverse_commit(s["id"], user=u["staff"])
         await rec.unmatch_row(s["id"], "r1", user=u["staff"])
         assert (await confirm(app, u, p["id"])).status_code == 200
+        never = await approved(db, u, acc, 750_000)                                       # batal sebelum dibayar: tidak pernah keluar
+        await ps.cancel_payment(never["id"], user=u["staff"], reason="Salah input")
         with pytest.raises((NotFoundError, ConflictError), match="dibatalkan"):
-            await rec.set_manual_match(s["id"], "r1", "payment_request", p["id"], user=u["staff"])
+            await rec.set_manual_match(s["id"], "r1", "payment_request", never["id"], user=u["staff"])
+    run(go())
+
+
+def test_m467_both_sides_of_a_cancelled_payment_are_matched(app, db):
+    """S5: mutasi bank memuat transfer keluar DAN dana yang kembali → keduanya punya pasangan (Payment dan jurnal pembaliknya),
+    sesi bisa selesai. Payment pengganti senilai sama didahulukan dari yang dibatalkan."""
+    async def go():
+        from services._bank_recon import session as rec
+        u, acc, _ = await world(db)
+        p = await paid(db, u, acc, 1_000_000)
+        await ask(app, u, p["id"])
+        assert (await confirm(app, u, p["id"])).status_code == 200
+        back = (await pay_doc(db, p["id"]))["cancellation_je_id"]
+        rows = [{"id": "keluar", "date": today_str(), "description": "TRF", "amount": -1_000_000},
+                {"id": "kembali", "date": today_str(), "description": "RETUR", "amount": 1_000_000}]
+        s = await rec.create_session_from_rows(bank_account_id=acc["id"], filename="m.csv", user=u["staff"], rows=rows)
+        assert {r["id"]: r["match_target_id"] for r in s["rows"]} == {"keluar": p["id"], "kembali": back}
+        await rec.unmatch_row(s["id"], "keluar", user=u["staff"])
+        [cand] = [c for c in await rec.get_match_candidates(s["id"], "keluar") if c["target_id"] == p["id"]]
+        assert cand["amount"] == -1_000_000 and cand["description"].startswith("Dibatalkan")
+        await rec.set_manual_match(s["id"], "keluar", "payment_request", p["id"], user=u["staff"], check_amount=True)
+        await rec.commit_session(s["id"], user=u["staff"])
+        assert (await pay_doc(db, p["id"]))["reconciled_session_id"] == s["id"]
+        await rec.reverse_commit(s["id"], user=u["staff"])
+
+        again = await paid(db, u, acc, 1_000_000)
+        s = await rec.create_session_from_rows(bank_account_id=acc["id"], filename="n.csv", user=u["staff"], rows=[
+            {"id": "k2", "date": today_str(), "description": "TRF lagi", "amount": -1_000_000}])
+        assert s["rows"][0]["match_target_id"] == again["id"]
     run(go())
 
 

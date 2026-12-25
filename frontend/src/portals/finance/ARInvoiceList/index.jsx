@@ -1,12 +1,13 @@
 /** AR Ledger — Sprint 2 Complete
  * Tabs: Invoices | Customers | Aging Report | Reconciliation
  */
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Users, Plus, FileText, Send, DollarSign, Loader2,
   Edit2, AlertTriangle, RefreshCw, Download, Bell,
-  TrendingDown, BarChart3, Eye, Receipt, Wallet, Clock, CheckCircle2, AlertCircle,
+  TrendingDown, BarChart3, Eye, Undo2, Ban, Receipt, Wallet, Clock, CheckCircle2, AlertCircle,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,9 +28,9 @@ import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency, formatDateID, periodJakarta } from "@/lib/format";
-import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog, DraftWaitNote, canSendInvoice } from "../ARInvoiceDialogs";
+import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog, DraftWaitNote, canSendInvoice, canReturnDraft, canResubmitDraft, canCancelDraft } from "../ARInvoiceDialogs";
 import useExcelExport from "@/hooks/useExcelExport";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canDecideOwn } from "../cashBankShared";
@@ -63,6 +64,15 @@ export default function ARInvoiceList({ embedded = false }) {
   const [invoiceEdit, setInvoiceEdit] = useState(null);     // invoice object (draft)
   const [reminderDialog, setReminderDialog] = useState(null); // invoice object
   const { downloading, exportXlsx } = useExcelExport();
+
+  // Notifikasi & Pusat Persetujuan menunjuk satu invoice (`&invoice=<id>`) → langsung buka rinciannya
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("invoice");
+  useEffect(() => {
+    if (!wanted) return;
+    setParams((p) => { p.delete("invoice"); return p; }, { replace: true });
+    api.get(`/ar/invoices/${wanted}`).then((r) => setDetailDialog(r.data.data)).catch(() => toast.error("Invoice tidak ditemukan"));
+  }, [wanted, setParams]);
 
   // ── Invoices (per tab) ──────────────────────────
   const invoicesQuery = useQuery({
@@ -133,7 +143,7 @@ export default function ARInvoiceList({ embedded = false }) {
   // KPI summary derived from invoices
   const summary = useMemo(() => {
     if (!invoices.length) return null;
-    const total = invoices.reduce((s, i) => s + (i.total_amount || 0), 0);
+    const total = invoices.reduce((s, i) => s + (i.status === "cancelled" ? 0 : i.total_amount || 0), 0);
     const outstanding = arOutstanding(invoices);
     const overdue = invoices.filter(i => i.status === "overdue").length;
     return { total, outstanding, overdue, count: invoices.length };
@@ -145,10 +155,29 @@ export default function ARInvoiceList({ embedded = false }) {
       description: `${inv.customer_name || "Pelanggan"} · ${formatCurrency(inv.total_amount || 0)}. Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.`,
     }))) return;
     try {
-      await api.post(`/ar/invoices/${inv.id}/send`);
+      await api.post(`/ar/invoices/${inv.id}/send`, { version: inv.draft_version ?? 0, total_amount: inv.total_amount || 0 }); // persis yang dilihat
       toast.success("Invoice terkirim dan piutangnya tercatat");
-      invoicesQuery.refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal"); }
+    invoicesQuery.refetch();
+  };
+
+  /** Batalkan draf / kembalikan ke pembuatnya: alasan wajib. */
+  const decideDraft = async (inv, action) => {
+    const back = action === "return";
+    const reason = await promptDialog({
+      title: back ? `Kembalikan ${inv.invoice_no} ke pembuatnya?` : `Batalkan draf ${inv.invoice_no}?`,
+      description: back ? "Draf keluar dari antrean kirim sampai diperbaiki dan diajukan lagi." : "Draf yang dibatalkan tidak bisa dikirim atau diubah lagi. Nomornya tidak dipakai ulang.",
+      label: "Alasan", required: true, multiline: true, destructive: !back, confirmText: back ? "Kembalikan" : "Batalkan draf", testId: `ar-${action}-dialog`,
+    });
+    if (reason) await postDraft(inv, action, { reason }, back ? "Draf dikembalikan ke pembuatnya" : "Draf dibatalkan");
+  };
+  const postDraft = async (inv, action, body, done) => {
+    try {
+      await api.post(`/ar/invoices/${inv.id}/${action}`, body);
+      toast.success(done);
+      setDetailDialog(null);
+    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal"); }
+    invoicesQuery.refetch();
   };
 
   const handleDownloadPDF = async (inv) => {
@@ -284,7 +313,8 @@ export default function ARInvoiceList({ embedded = false }) {
                   { key: "outstanding", label: "Outstanding", numeric: true, sortable: true,
                     render: (inv) => inv.outstanding > 0
                       ? <span className="text-orange-800 dark:text-orange-400 font-medium whitespace-nowrap">{formatCurrency(inv.outstanding)}</span>
-                      : <span className="text-emerald-700 dark:text-emerald-400 text-sm">Lunas</span> },
+                      : inv.status === "cancelled" ? <span className="text-muted-foreground">-</span>
+                        : <span className="text-emerald-700 dark:text-emerald-400 text-sm">Lunas</span> },
                   { key: "status", label: "Status",
                     render: (inv) => <><StatusPill status={inv.status} /><DraftWaitNote invoice={inv} user={user} /></> },
                 ]}
@@ -295,7 +325,9 @@ export default function ARInvoiceList({ embedded = false }) {
                   const canWriteOff = ["sent", "partial", "overdue"].includes(inv.status) && inv.outstanding > 0 && mayDecide; // sama dengan backend (P0-5)
                   // Maks. 1 aksi terlihat + "⋯" (DESIGN_SYSTEM §10.1): aksi utama mengikuti status invoice.
                   const view = { label: "Lihat detail invoice", icon: Eye, onClick: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}` };
-                  const main = inv.status === "draft"
+                  const resubmit = { label: "Ajukan lagi", icon: Send, testId: `resubmit-invoice-${inv.invoice_no}`,
+                    onClick: () => postDraft(inv, "resubmit", {}, "Draf diajukan lagi. Menunggu dikirim manajer keuangan") };
+                  const main = canResubmitDraft(user, inv) ? resubmit : inv.status === "draft"
                     ? (canSendInvoice(user, inv) ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` } : view)
                     : inv.outstanding > 0
                       ? { label: "Catat pembayaran", icon: DollarSign, onClick: () => setReceiptDialog(inv), testId: `record-payment-${inv.invoice_no}`, className: "text-emerald-700 dark:text-emerald-400" }
@@ -312,6 +344,8 @@ export default function ARInvoiceList({ embedded = false }) {
                       items={[
                         { label: "Lihat detail", icon: Eye, onSelect: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}`, hidden: main.icon === Eye },
                         { label: "Edit invoice", icon: Edit2, onSelect: () => setInvoiceEdit(inv), testId: `edit-invoice-${inv.invoice_no}`, hidden: inv.status !== "draft" || !permitted(user, "finance.ar.update") },
+                        { label: "Kembalikan ke pembuat", icon: Undo2, onSelect: () => decideDraft(inv, "return"), testId: `return-invoice-${inv.invoice_no}`, hidden: !canReturnDraft(user, inv) },
+                        { label: "Batalkan draf", icon: Ban, destructive: true, onSelect: () => decideDraft(inv, "cancel"), testId: `cancel-invoice-${inv.invoice_no}`, hidden: !canCancelDraft(user, inv) },
                         { label: "Kirim pengingat", icon: Bell, onSelect: () => setReminderDialog(inv), testId: `remind-invoice-${inv.invoice_no}`, hidden: !canRemind },
                         { label: "Unduh PDF", icon: Download, onSelect: () => handleDownloadPDF(inv), testId: `pdf-invoice-${inv.invoice_no}` },
                         { label: "Write-off piutang", icon: TrendingDown, destructive: true, hidden: !canWriteOff,
@@ -542,6 +576,7 @@ export default function ARInvoiceList({ embedded = false }) {
           invoice={detailDialog}
           onClose={() => setDetailDialog(null)}
           onSend={() => { handleSendInvoice(detailDialog); setDetailDialog(null); }}
+          onReturn={() => decideDraft(detailDialog, "return")}
           onPayment={() => { setReceiptDialog(detailDialog); setDetailDialog(null); }}
         />
       )}

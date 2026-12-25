@@ -9,22 +9,23 @@ from typing import Optional
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.claims import claim_transition, release_claim
-from core.clock import today_str
+from core.clock import period_label, today_str
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import allocate, apply_rate, cents_to_float, dual, read_cents
-from core.tx import run_in_transaction
 from services import journal_service, outlet_reads
+from services._approval.permissions import enforce_sod
+from services._hr import staff_pay_approval, workdays
 from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _today, _period_now
 from services._hr.lb_fund import _lb_ledger_add
+from utils.rupiah import rp
 
 # Status yang masih boleh dihitung ulang (sebelum posting) — dipakai CAS di calculate_service_charge
-RECALCULABLE = ("calculated", "approved")
+RECALCULABLE = ("calculated", "approved", "rejected")
 
 
 async def list_service_charge(
@@ -46,8 +47,8 @@ async def list_service_charge(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
-# Status service charge yang sudah dihitung/disetujui tetapi belum diposting (menunggu distribusi).
-PENDING_STATUSES = ("calculated", "approved")
+# Status service charge yang sudah dihitung tetapi belum diposting (menunggu distribusi); ditolak = menunggu HR lagi.
+PENDING_STATUSES = RECALCULABLE
 
 
 async def count_pending_service_charge(period: str, *, outlet_ids: Optional[list[str]] = None) -> int:
@@ -84,6 +85,7 @@ async def get_service_charge(sc_id: str) -> dict:
     outlet = await db.outlets.find_one({"id": s.get("outlet_id")})
     s["outlet_name"] = outlet.get("name") if outlet else None
     if s.get("status") in PENDING_STATUSES:
+        s["approve_blocked"] = await _approval_block(d)
         s["post_warnings"] = await _post_warnings(d)
         s["post_blocked"] = await payroll_block_reason(db, d["period"], [d.get("outlet_id")], "Service charge")
     return s
@@ -112,15 +114,30 @@ async def _post_warnings(d: dict) -> list[str]:
     waiting = await outlet_reads.count_awaiting_validation(**crit)
     if waiting:
         out.append(f"{waiting} laporan penjualan bulan ini masih menunggu validasi Finance dan belum ikut dihitung.")
-    now_sen = await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, **crit)
-    if now_sen != read_cents(d, "gross_service"):
-        rp = [f"Rp{cents_to_float(c):,.0f}".replace(",", ".") for c in (read_cents(d, "gross_service"), now_sen)]
-        out.append(f"Penjualan berubah sejak dihitung (service charge {rp[0]} menjadi {rp[1]}) — hitung ulang dulu.")
-    return out
+    changed = await staff_pay_approval.sales_changed(
+        period, outlet_id=d.get("outlet_id"), label="service charge", then_sen=read_cents(d, "gross_service"),
+        now_sen=await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, **crit))
+    return out + ([changed] if changed else [])
+
+
+async def _approval_block(d: dict) -> Optional[str]:
+    """Mengapa hitungan ini belum bisa disetujui maupun dibukukan (None = bisa): toko tanpa karyawan ditahan (M-364), dan
+    hari kerjanya harus masih sama dengan yang tercatat (M-362 — juga menangkap hitungan lama yang memakai 22 hari)."""
+    if not d.get("allocations"):
+        o = await get_db().outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1}) or {}
+        return (f"{o.get('name') or 'Toko ini'} belum punya karyawan, jadi service charge {period_label(d['period'])} ditahan: "
+                "belum ada penerimanya. Isi Karyawan toko itu di portal HR, isi hari kerjanya, lalu hitung ulang.")
+    return await workdays.recount_reason(d)
+
+
+async def _assert_payable(d: dict) -> None:
+    blocked = await _approval_block(d)
+    if blocked:
+        raise ConflictError(blocked, code="SERVICE_CHARGE_HELD")
 
 
 async def service_charge_policy(outlet_id: str, period: str, *, outlet: Optional[dict] = None) -> dict:
-    """M-383: potongan & hari kerja yang berlaku untuk toko & periode ini dari aturan admin (toko → brand → Group), dan
+    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin (toko → brand → Group), dan
     asalnya (`source` = outlet | brand | group | default). Dipakai hitungan maupun isian awal formulir."""
     from services import business_rules_service  # local import to avoid cycle
     outlet = outlet or await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None})
@@ -130,7 +147,6 @@ async def service_charge_policy(outlet_id: str, period: str, *, outlet: Optional
                                                      brand_id=outlet.get("brand_id"), on_date=f"{period}-01")
     data = (rule or {}).get("rule_data") or {}
     return {"lb_pct": float(data.get("lb_pct", 0.05)), "ld_pct": float(data.get("ld_pct", 0)),
-            "default_working_days": int(data.get("default_working_days") or 22),
             "source": (rule or {}).get("scope_type") or "default", "effective_from": (rule or {}).get("effective_from"),
             "rule": rule}
 
@@ -140,8 +156,7 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     - Sum service_charge from validated daily_sales for outlet+period
     - Deduct LB% and LD% (defaults from `service_charge_policy` business rule
       resolved via outlet → brand → group hierarchy if not explicitly provided)
-    - Distribute remainder by employee days_worked (default working-days from
-      policy if not overridden in payload)
+    - Distribute the remainder by the working days the store manager filled in and sent to HR (M-362)
     """
     db = get_db()
     period = payload.get("period") or _period_now()
@@ -158,7 +173,6 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     manual = any(payload.get(k) is not None and float(payload[k]) != rates[k] for k in ("lb_pct", "ld_pct"))
     lb_pct = float(payload["lb_pct"]) if payload.get("lb_pct") is not None else rates["lb_pct"]
     ld_pct = float(payload["ld_pct"]) if payload.get("ld_pct") is not None else rates["ld_pct"]
-    default_days = int(payload.get("default_working_days") or rates["default_working_days"])
 
     if lb_pct < 0 or lb_pct > 0.5:
         raise ValidationError("lb_pct di luar batas (0..0.5)")
@@ -173,38 +187,20 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     ld_amount = apply_rate(gross_sen, ld_pct)
     distributable = gross_sen - lb_amount - ld_amount
 
-    # Employees in outlet: assume 22 working days each by default; allow override via payload.allocations[]
-    employees: list[dict] = []
-    async for e in db.employees.find({"deleted_at": None, "outlet_id": outlet_id, "status": "active"}):
-        employees.append(e)
-
-    # Days worked override
-    days_overrides = {a["employee_id"]: float(a.get("days_worked", default_days))
-                      for a in payload.get("allocations", []) if a.get("employee_id")}
-    total_days = sum(days_overrides.get(e["id"], default_days) for e in employees)
-    allocations: list[dict] = []
-    if total_days <= 0 or distributable <= 0 or not employees:
-        for e in employees:
-            allocations.append({
-                "employee_id": e["id"],
-                "employee_name": e.get("full_name"),
-                "days_worked": days_overrides.get(e["id"], default_days),
-                "share_pct": 0,
-                **dual("amount", 0),
-            })
-    else:
-        # P3/F5: porsi per karyawan sebanding hari kerja lewat `money.allocate` (sisa terbesar) → Σ porsi = distributable
-        # tepat. Dulu tiap porsi dibulatkan sendiri (round(…, 2)) sehingga Σ bisa selisih beberapa sen dari jurnal.
-        days = [days_overrides.get(e["id"], default_days) for e in employees]
-        for e, d_w, amount in zip(employees, days, allocate(distributable, days)):
-            share = d_w / total_days
-            allocations.append({
-                "employee_id": e["id"],
-                "employee_name": e.get("full_name"),
-                "days_worked": d_w,
-                "share_pct": round(share * 100, 2),
-                **dual("amount", amount),
-            })
+    # M-362: hari kerja dari manajer toko; belum lengkap → ditolak menyebut namanya. Tidak ada angka bawaan.
+    staff = (await workdays.ready_sheet(period, outlet_id))["rows"]
+    days = [r["days"] for r in staff]
+    total_days = sum(days)
+    if staff and total_days <= 0 and distributable > 0:
+        raise ConflictError(f"Hari kerja {period_label(period)} di {outlet.get('name')} semuanya 0, jadi tidak ada yang bisa "
+                            "menerima service charge. Betulkan dulu lewat tombol Hari kerja.", code="WORKDAYS_NOT_READY")
+    # P3/F5: porsi per karyawan sebanding hari kerja lewat `money.allocate` (sisa terbesar) → Σ porsi = distributable
+    # tepat. Dulu tiap porsi dibulatkan sendiri (round(…, 2)) sehingga Σ bisa selisih beberapa sen dari jurnal.
+    shares = allocate(distributable, days) if distributable > 0 and total_days > 0 else [0] * len(staff)
+    allocations = [{"employee_id": r["employee_id"], "employee_name": r["employee_name"], "days_worked": r["days"],
+                    "share_pct": round(r["days"] / total_days * 100, 2) if distributable > 0 and total_days else 0,
+                    **dual("amount", amount)}
+                   for r, amount in zip(staff, shares)]
 
     # Upsert (one per period+outlet) — keep status flow safe
     # M-363: yang sudah dibatalkan tetap tersimpan; hitung lagi = dokumen baru (jurnalnya unik per id dokumen)
@@ -237,7 +233,7 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
                                 "pilih Batalkan (selama belum ikut payroll yang disetujui).")
         res = await db.service_charge_periods.update_one(
             {"id": existing["id"], "status": {"$in": list(RECALCULABLE)}, "deleted_at": None},
-            {"$set": common, **({} if manual else {"$unset": {"pct_manual": ""}})})
+            {"$set": common, "$unset": {**staff_pay_approval.CLEAR, **({} if manual else {"pct_manual": ""})}})
         if not res.matched_count:
             raise ConflictError("Service charge periode ini sedang diproses pengguna lain — muat ulang halaman")
         sc_id = existing["id"]
@@ -261,7 +257,12 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     await audit_log(user_id=user["id"], entity_type="service_charge",
                     entity_id=sc_id, action="calculate",
                     after={"period": period, "outlet_id": outlet_id})
-    return await get_service_charge(sc_id)
+    res = await get_service_charge(sc_id)
+    if not res["approve_blocked"]:
+        await staff_pay_approval.tell_finance(
+            "service_charge", res, actor=user,
+            body=f"{res['outlet_name']}, {period_label(period)}: {rp(res['distributable'])} untuk {len(staff)} orang.")
+    return res
 
 
 async def payroll_block_reason(db, period: str, outlet_ids: list, label: str) -> Optional[str]:
@@ -291,22 +292,17 @@ async def assert_payroll_open(db, period: str, outlet_ids: list, label: str) -> 
 
 
 async def approve_service_charge(sc_id: str, *, user: dict) -> dict:
-    db = get_db()
-    d = await db.service_charge_periods.find_one({"id": sc_id, "deleted_at": None})
-    if not d:
-        raise NotFoundError("Service charge tidak ditemukan")
-    if d["status"] != "calculated":
-        raise ValidationError(f"Status saat ini: {d['status']}, hanya calculated yang bisa di-approve")
-    res = await db.service_charge_periods.update_one(
-        {"id": sc_id, "status": "calculated"},
-        {"$set": {"status": "approved",
-                  "approved_at": _now(), "approved_by": user["id"],
-                  "updated_at": _now()}},
-    )
-    if not res.modified_count:
-        raise ConflictError("Service charge sudah diproses oleh user lain")
-    await audit_log(user_id=user["id"], entity_type="service_charge",
-                    entity_id=sc_id, action="approve")
+    """Disetujui manajer keuangan, bukan penghitungnya; toko tanpa karyawan & hari kerja yang berubah ditolak."""
+    d = await staff_pay_approval.load("service_charge", sc_id)
+    if d["status"] == "calculated":
+        await _assert_payable(d)
+    await staff_pay_approval.approve("service_charge", d, user=user)
+    return await get_service_charge(sc_id)
+
+
+async def reject_service_charge(sc_id: str, *, user: dict, reason: Optional[str]) -> dict:
+    await staff_pay_approval.reject("service_charge", await staff_pay_approval.load("service_charge", sc_id), user=user,
+                                    reason=reason)
     return await get_service_charge(sc_id)
 
 
@@ -317,14 +313,19 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
         raise NotFoundError("Service charge tidak ditemukan")
     if d["status"] != "approved":
         raise ValidationError(f"Service charge harus di-approve dulu. Status saat ini: {d['status']}")
-    await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
-    warnings = await _post_warnings(d)
-    if warnings and not confirm_incomplete:
-        raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
-    # atomic claim: a double click / concurrent post cannot write the LB ledger twice
-    if not await db.service_charge_periods.find_one_and_update(
-            {"id": sc_id, "status": "approved"}, {"$set": {"status": "posting", "updated_at": _now()}}):
-        raise ConflictError("Service charge sedang/sudah di-post oleh user lain")
+    await enforce_sod("service_charge", d, user, action="post")
+    # atomic claim: a double click / concurrent post cannot write the LB ledger twice. Penjualan dan hari kerja diperiksa sambil
+    # dikunci: penjualan yang dibuka kembali atau pembetulan HR yang bersamaan tidak lolos di antara pemeriksaan dan klaim.
+    async with staff_pay_approval.sales_basis_lock(d["period"]), workdays.lock(d["period"], d["outlet_id"]):
+        await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
+        warnings = await _post_warnings(d)
+        if warnings and not confirm_incomplete:
+            raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
+        await _assert_payable(d)
+        if not await db.service_charge_periods.find_one_and_update(
+                {"id": sc_id, "status": "approved", "calculated_at": d.get("calculated_at")},
+                {"$set": {"status": "posting", "updated_at": _now()}}):
+            raise ConflictError("Service charge sedang/sudah di-post oleh user lain")
     try:
         je = await journal_service.post_for_service_charge(d, user_id=user["id"])
         # LB Fund ledger entry (in)
@@ -363,55 +364,21 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
 
 async def cancel_service_charge(sc_id: str, *, user: dict, reason: Optional[str]) -> dict:
     """M-363: batalkan service charge yang sudah diposting — jurnal dibalik di tanggal yang sama, dana L&B keluar lagi —
-    selama belum ikut payroll yang disetujui/diposting. Dokumennya tetap terlihat ("cancelled"); hitung lagi = dokumen
-    baru. Klaim `posted → reversing` dulu, lalu semua tulisan dalam satu transaksi."""
+    selama belum ikut payroll yang disetujui/diposting (`staff_pay_approval.cancel`)."""
     from services._hr_payroll.cycle import open_payroll_covering
-    db = get_db()
-    d = await db.service_charge_periods.find_one({"id": sc_id, "deleted_at": None})
-    if not d:
-        raise NotFoundError("Service charge tidak ditemukan")
-    reason = (reason or "").strip()
-    if len(reason) < 5:
-        raise ValidationError("Alasan pembatalan wajib diisi (minimal 5 huruf)", field="reason")
-    if d["status"] in RECALCULABLE:
-        raise ConflictError("Service charge ini belum diposting — cukup hitung ulang, tidak perlu dibatalkan")
-    await claim_transition("service_charge_periods", sc_id, "posted", "reversing",
-                           set_fields={"claimed_at": _now(), "claim_from": "posted"},
-                           message="Service charge sudah/sedang dibatalkan pengguna lain — muat ulang halaman")
-
-    async def _write() -> None:
-        rev_id = await _reverse_posting(d, user=user, reason=reason)
-        await claim_transition("service_charge_periods", sc_id, "reversing", "cancelled",
-                               set_fields={"cancelled_at": _now(), "cancelled_by": user["id"], "cancel_reason": reason,
-                                           "reversal_je_id": rev_id}, unset=["claimed_at", "claim_from"])
-
-    try:
-        # dicek SESUDAH klaim: payroll yang disetujui bersamaan melihat sumbernya berubah (`_assert_sources_unchanged`)
-        p = await open_payroll_covering(db, d["period"], d.get("outlet_id"), ["approved", "posting", "posted"])
-        if p:
-            raise ConflictError(
-                f"Tidak bisa dibatalkan: payroll {p.get('doc_no')} periode {d['period']} sudah {p.get('status')} dan "
-                "memuat pembagian ini. Batalkan payroll itu dulu selama belum diposting.")
-        await run_in_transaction(_write)
-    except BaseException:
-        # aman diulang: `_reverse_posting` melewati langkah yang sudah tertulis (mode tanpa transaksi)
-        await release_claim("service_charge_periods", sc_id, "reversing", "posted", unset=["claimed_at", "claim_from"])
-        raise
-    await audit_log(user_id=user["id"], entity_type="service_charge", entity_id=sc_id, action="cancel", reason=reason)
+    d = await staff_pay_approval.load("service_charge", sc_id)
+    await staff_pay_approval.cancel(
+        "service_charge", d, user=user, reason=reason,
+        paid_by=lambda: open_payroll_covering(get_db(), d["period"], d.get("outlet_id"), ["approved", "posting", "posted"]),
+        reverse=lambda why: _reverse_posting(d, user=user, reason=why))
     return await get_service_charge(sc_id)
 
 
 async def _reverse_posting(d: dict, *, user: dict, reason: str) -> Optional[str]:
     """Balik jurnal & mutasi L&B satu service charge; langkah yang sudah pernah tertulis dilewati. → id jurnal pembalik."""
-    from services._finance.journals import get_journal, reverse_journal
     lb = read_cents(d, "lb_amount")
     ref = {"source_type": "service_charge_cancel", "source_id": d["id"]}
-    rev_id = None
-    if d.get("journal_entry_id"):
-        je = await get_journal(d["journal_entry_id"])
-        rev_id = je.get("reversal_je_id") or (await reverse_journal(
-            je["id"], user=user, reason=f"Pembatalan service charge {d.get('doc_no')}: {reason}",
-            allow_sources=("service_charge",), entry_date=je.get("entry_date")))["id"]
+    rev_id = await staff_pay_approval.reverse_entry("service_charge", d, user=user, reason=reason)
     if lb > 0 and not await get_db().lb_fund_ledger.find_one(ref, {"_id": 1}):
         await _lb_ledger_add(entry_date=_today(), direction="out", amount=cents_to_float(lb), **ref,
                              outlet_id=d.get("outlet_id"),

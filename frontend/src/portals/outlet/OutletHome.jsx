@@ -8,6 +8,7 @@ import {
 import { useOutletHome } from "@/hooks/useOutletDashboard";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
+import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
 import StatusPill from "@/components/shared/StatusPill";
 import OutletBudgetMiniWidget from "./OutletBudgetMiniWidget";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
@@ -110,6 +111,9 @@ export default function OutletHome() {
         </Link>
       )}
 
+      {/* Uang tunai/kartu yang terlalu lama belum masuk bank (M-006) — server hanya mengirimnya ke manajer & keuangan */}
+      <HeldMoneyAlert rows={home?.held_money} showOutlet={scopedOutlets.length > 1} />
+
       {/* Kiriman dari toko lain yang belum dihitung & diterima (M-196) */}
       {home?.incoming_transfer_count > 0 && can("inventory.transfer.receive") && (
         <Link to="/outlet/inventory/transfers" className="glass-card-hover p-3 flex items-center gap-3" data-testid="outlet-incoming-transfers">
@@ -122,8 +126,8 @@ export default function OutletHome() {
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="outlet-kpi-strip">
         <CompactStatCard
-          label="Sales Hari Ini"
-          value={salesToday ? fmtRp(salesToday.grand_total || 0) : fmtRp(0)}
+          label="Revenue Hari Ini"
+          value={salesToday ? fmtRp(salesToday.net_sales || 0) : fmtRp(0)}
           sub={
             salesToday
               ? `Status: ${formatStatus(salesToday.status)}${salesToday.is_aggregate ? ` (${salesToday.outlet_count} outlet)` : ""}`
@@ -185,7 +189,7 @@ export default function OutletHome() {
                     : outletNames[salesToday.outlet_id] || salesToday.outlet_id || "—"
                 }
               />
-              <DataRow label="Grand Total" value={fmtRp(salesToday.grand_total || 0)} />
+              <DataRow label="Total diterima" value={fmtRp(salesToday.grand_total || 0)} />
               <DataRow label="Jumlah Transaksi" value={salesToday.transaction_count || 0} />
             </>
           ) : (
@@ -215,7 +219,8 @@ export default function OutletHome() {
                     : outletNames[salesYesterday.outlet_id] || salesYesterday.outlet_id || "—"
                 }
               />
-              <DataRow label="Grand Total" value={fmtRp(salesYesterday.grand_total || 0)} />
+              <DataRow label="Revenue" value={fmtRp(salesYesterday.net_sales || 0)} />
+              <DataRow label="Total diterima" value={fmtRp(salesYesterday.grand_total || 0)} />
               <DataRow label="Status" value={<StatusPill status={salesYesterday.status} />} />
             </>
           ) : (

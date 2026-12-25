@@ -108,6 +108,7 @@ SOD_OVERRIDE_PERM = "finance.sod.override"
 FINANCE_SOD_TYPES: dict[str, str] = {
     "journal_entry": "jurnal manual",
     "ap_invoice": "invoice vendor (AP)",
+    "gr_price_variance": "selisih harga barang datang",
     "ar_invoice": "invoice AR",
     "ar_invoice_send": "invoice AR",
     "ar_write_off": "write-off piutang",
@@ -125,18 +126,23 @@ _SOD_ACTIONS = {"approve": "menyetujui", "post": "memposting", "post_now": "memp
 
 
 def maker_of(doc: dict) -> Optional[str]:
-    """Pembuat dokumen: `created_by` (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
-    return (doc or {}).get("created_by") or (doc or {}).get("requester_user_id")
+    """Pembuat dokumen: `calculated_by` (service charge & insentif: yang menghitung angkanya terakhir), `created_by`
+    (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
+    doc = doc or {}
+    return doc.get("calculated_by") or doc.get("created_by") or doc.get("requester_user_id")
 
 
-# Dokumen yang dikerjakan beberapa orang (M-187, M-197): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.
+# Dokumen yang dikerjakan beberapa orang (M-187, M-197, M-473): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.
 _PARTY_TEXT = {"stock_opname": "Yang memulai, menghitung, atau mengajukan opname tidak boleh mengesahkannya sendiri",
                "transfer_shortage": "Pembuat, pengirim, dan penerima kiriman tidak boleh memutus barang yang kurang",
-               "stock_waste": "Yang mencatat bahan terbuang tidak boleh mengesahkan catatannya sendiri"}
+               "stock_waste": "Yang mencatat bahan terbuang tidak boleh mengesahkan catatannya sendiri",
+               "ar_invoice": "Yang membuat atau mengubah draf invoice tidak boleh mengirimnya sendiri",
+               "ar_invoice_send": "Yang membuat atau mengubah draf invoice tidak boleh mengirimnya sendiri"}
 
 
 def involved_in(doc: dict) -> set[str]:
-    """Pembuat + semua yang ikut mengerjakan dokumen (`sod_user_ids`: penghitung opname, pengirim & penerima kiriman)."""
+    """Pembuat + semua yang ikut mengerjakan dokumen (`sod_user_ids`: penghitung opname, pengirim & penerima kiriman,
+    pengubah draf invoice)."""
     return {i for i in (maker_of(doc), *((doc or {}).get("sod_user_ids") or [])) if i}
 
 
@@ -177,8 +183,8 @@ async def enforce_sod(entity_type: str, doc: dict, user: dict, *, action: str = 
     from core.exceptions import ForbiddenError
     if entity_type in _PARTY_TEXT:
         raise ForbiddenError(f"{_PARTY_TEXT[entity_type]}. Minta orang lain yang berwenang.", code="APPROVAL_SOD_VIOLATION")
-    raise ForbiddenError(f"Pembuat dokumen tidak boleh {_SOD_ACTIONS.get(action, action)} dokumennya sendiri (SoD) — "
-                         "minta pengguna lain yang berwenang", code="APPROVAL_SOD_VIOLATION")
+    raise ForbiddenError(f"Pembuat dokumen tidak boleh {_SOD_ACTIONS.get(action, action)} dokumennya sendiri. "
+                         "Minta orang lain yang berwenang", code="APPROVAL_SOD_VIOLATION")
 
 
 def require_approver(entity_type: str):

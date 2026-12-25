@@ -13,12 +13,20 @@ async def cash_account(db) -> dict:
         user={"id": "u-bendahara", "full_name": "Bendahara"})
 
 
+async def approved_on(db, adv_id: str, day: str) -> None:
+    """Pindahkan stempel persetujuan ke pukul 12.00 WIB `day`: tes bulan lampau menyetujui dengan jam hari ini, padahal
+    tanggal bayar tidak boleh sebelum tanggal persetujuan."""
+    await db.employee_advances.update_one({"id": adv_id}, {"$set": {"approved_at": f"{day}T05:00:00+00:00"}})
+
+
 async def pay_advance(db, adv_id: str, *, user: dict | None = None, **kw) -> dict:
     """Cairkan oleh orang keuangan yang bukan pembuat/penyetuju; tanggal bayar bawaan = tanggal kasbonnya."""
     from services import hr_service
     adv = await db.employee_advances.find_one({"id": adv_id})
-    body = {"bank_account_id": (await cash_account(db))["id"],
-            "payment_date": min(adv.get("advance_date") or today_str(), today_str()), **kw}
+    day = kw.pop("payment_date", None) or min(adv.get("advance_date") or today_str(), today_str())
+    if day < today_str():
+        await approved_on(db, adv_id, day)
+    body = {"bank_account_id": (await cash_account(db))["id"], "payment_date": day, **kw}
     return await hr_service.disburse_advance(adv_id, body, user=user or {"id": "u-bendahara", "full_name": "Bendahara"})
 
 

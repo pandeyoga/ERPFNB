@@ -20,6 +20,7 @@ from models.procurement_in import (GrReverseIn, NoteIn, PoEmailIn, PurchaseOrder
                                    PrUpdateIn, PurchaseRequestIn, ReasonIn)
 from services._inventory.units import load_items, units_of
 from services._procurement import receiving
+from services._procurement.line_prices import estimate_prices
 from services import (
     approval_service,
     kdo_bdo_service,
@@ -69,6 +70,19 @@ async def item_units(item_ids: str = Query(..., max_length=8000, description="id
     """M-162: satuan yang boleh dipakai per item (1 `unit` = `factor` satuan dasar) untuk pilihan satuan di form."""
     items = await load_items(s.strip() for s in item_ids.split(","))
     return ok_envelope({id_: units_of(it) for id_, it in items.items()})
+
+
+@router.get("/line-prices")
+async def line_prices(item_ids: str = Query(..., max_length=8000, description="id item dipisah koma"),
+                      units: str = Query("", max_length=4000, description="satuan tiap item, urutan sama, dipisah koma"),
+                      outlet_id: Optional[str] = None,
+                      user: dict = Depends(require_perm("procurement.pr.create"))):
+    """M-126: harga perkiraan baris PR, hitungan yang sama dengan saat PR disimpan (pembelian terakhir toko itu dulu)."""
+    if outlet_id:
+        enforce_outlet_scope(user, outlet_id)
+    ids, us = [s.strip() for s in item_ids.split(",")], [s.strip() for s in units.split(",")] if units else []
+    pairs = [(i, us[n] if n < len(us) else "") for n, i in enumerate(ids) if i]
+    return ok_envelope(await estimate_prices(pairs, outlet_id=outlet_id))
 
 
 # Purchase Requests
@@ -246,6 +260,13 @@ async def create_po(body: PurchaseOrderIn,
 async def submit_po(id_: str, user: dict = Depends(require_perm("procurement.po.create"))):
     await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.submit_po_for_approval(id_, user=user))
+
+
+@router.get("/pos/{id_}/budget-check")
+async def po_budget_check(id_: str, user: dict = Depends(require_any_perm("procurement.po.create", "procurement.po.send"))):
+    """M-082: sisa & kekurangan anggaran toko untuk PO draf ini, sebelum atau sesudah pengajuannya ditahan."""
+    await _po_in_scope(id_, user)
+    return ok_envelope(await procurement_service.po_budget_check(id_))
 
 
 @router.post("/pos/{id_}/approve")

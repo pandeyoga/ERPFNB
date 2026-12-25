@@ -108,9 +108,35 @@ async def _checked_pr_lines(payload: dict) -> list[dict]:
     return await line_prices.fill_prices(lines, outlet_id=payload.get("outlet_id"))     # M-126: harga pembelian terakhir
 
 
-async def _check_pr_budget(pr: dict) -> None:
-    """Anggaran toko (M-082: PR semua sumber; hanya saat diajukan, bukan draf). Panggil di dalam `spend_lock`."""
-    outlet_budget_service.ensure_allowed(await outlet_budget_service.check_pr_against_budget(pr))
+async def _check_pr_budget(pr: dict) -> str:
+    """Anggaran toko (M-082: PR semua sumber; hanya saat diajukan, bukan draf). Panggil di dalam `spend_lock`.
+    → hari anggarannya, untuk disimpan sebagai `budget_date`."""
+    day = outlet_budget_service.budget_day(pr.get("request_date"), pr.get("needed_by"))
+    outlet_budget_service.ensure_allowed(await outlet_budget_service.check_pr_against_budget(pr, on_date=day))
+    return day
+
+
+async def _check_po_budget(po: dict, *, user: dict) -> str:
+    """Seperti `_check_pr_budget`, untuk PO yang diajukan/dikirim. Bagian pembelian biasanya tidak boleh meminta tambahan
+    budget toko, jadi saat ditahan tokonya diberi tahu."""
+    day = outlet_budget_service.budget_day(po.get("order_date"), po.get("expected_delivery_date"))
+    verdict = await outlet_budget_service.check_po_against_budget(po, on_date=day)
+    if verdict.get("block"):
+        await outlet_budget_service.tell_store_held(po["outlet_id"], title=f"{po['doc_no']} ditahan budget toko",
+                                                    body=verdict["message"], key=f"{po['id']}:{day}", user=user)
+    outlet_budget_service.ensure_allowed(verdict)
+    return day
+
+
+async def po_budget_check(id_: str) -> dict:
+    """Vonis anggaran PO draf (sisa & kekurangannya) untuk dialog minta tambahan budget. PO yang sudah diajukan sudah
+    memakai anggarannya, jadi tidak diperiksa lagi."""
+    po = await get_db().purchase_orders.find_one({"id": id_, "deleted_at": None})
+    if not po:
+        raise NotFoundError("PO")
+    if po["status"] != "draft":
+        return {"ok": True, "block": False, "applicable": False}
+    return await outlet_budget_service.check_po_against_budget(po)
 
 
 async def _notify_pr_approvers(pr: dict, *, user: dict) -> None:
@@ -149,7 +175,7 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     }
     async with outlet_budget_service.spend_lock(doc["outlet_id"] if status == "submitted" else None):
         if status == "submitted":
-            await _check_pr_budget(doc)
+            doc["budget_date"] = await _check_pr_budget(doc)
         doc["doc_no"] = await next_doc_no("PR")
         await db.purchase_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="purchase_request",
@@ -180,7 +206,7 @@ async def update_pr(id_: str, payload: dict, *, user: dict) -> dict:
     to = "submitted" if payload.get("status") == "submitted" else "draft"
     async with outlet_budget_service.spend_lock(outlet_id if to == "submitted" else None):
         if to == "submitted":
-            await _check_pr_budget({**pr, **fields})
+            fields["budget_date"] = await _check_pr_budget({**pr, **fields})
             fields["submitted_at"] = _now()
         after = serialize(await claim_transition("purchase_requests", id_, "draft", to, set_fields=fields, message=sudah))
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="update",
@@ -321,6 +347,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
                                    field="lines.item_id")
     pr_ids = list(dict.fromkeys(payload.get("pr_ids") or []))
     await _check_prs_for_po(pr_ids, payload["outlet_id"])
+    line_prices.require_po_prices(payload["lines"])
     po_lines, items = await checked_lines(payload["lines"])     # M-162: satuan
     doc_no = await next_doc_no("PO")
     rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
@@ -423,6 +450,8 @@ async def send_po(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PO")
     if po["status"] not in ("draft", "awaiting_approval", "approved"):
         raise ValidationError(f"Status saat ini: {po['status']}")
+    if po["status"] == "draft":     # yang sudah disetujui penyetuju tetap bisa dikirim
+        line_prices.require_po_prices(po.get("lines"), saved=True)
     # Gate by approval engine: PO must be approved before send (if a workflow is configured)
     state = await approval_service.evaluate("purchase_order", serialize(po))
     if state.get("has_workflow") and not state.get("is_complete"):
@@ -432,10 +461,9 @@ async def send_po(id_: str, *, user: dict) -> dict:
         )
     draft = po["status"] == "draft"        # tanpa alur persetujuan: baru di sini PO memakai anggaran toko (M-082)
     async with outlet_budget_service.spend_lock(po["outlet_id"] if draft else None):
-        if draft:
-            outlet_budget_service.ensure_allowed(await outlet_budget_service.check_po_against_budget(po))
+        spent = {"budget_date": await _check_po_budget(po, user=user)} if draft else {}
         after = await claim_transition("purchase_orders", id_, ["draft", "awaiting_approval", "approved"], "sent",
-                                       set_fields={"sent_at": _now(), "updated_by": user["id"]},
+                                       set_fields={"sent_at": _now(), "updated_by": user["id"], **spent},
                                        message="PO sudah dikirim/dibatalkan (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="send")
@@ -470,10 +498,11 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PO")
     if po["status"] != "draft":
         raise ValidationError(f"Hanya PO draft yang dapat di-submit. Status saat ini: {po['status']}")
+    line_prices.require_po_prices(po.get("lines"), saved=True)      # draf lama; yang baru ditahan saat disimpan
     async with outlet_budget_service.spend_lock(po["outlet_id"]):        # M-082
-        outlet_budget_service.ensure_allowed(await outlet_budget_service.check_po_against_budget(po))
+        day = await _check_po_budget(po, user=user)
         await claim_transition("purchase_orders", id_, "draft", "awaiting_approval",
-                               set_fields={"submitted_at": _now(), "updated_by": user["id"]},
+                               set_fields={"submitted_at": _now(), "budget_date": day, "updated_by": user["id"]},
                                message="PO sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="submit")
@@ -592,11 +621,11 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
         raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
     lines = await _checked_pr_lines(pr)  # M-216: draf lama berjumlah 0/kosong ikut ditolak saat diajukan
     async with outlet_budget_service.spend_lock(pr.get("outlet_id")):
-        await _check_pr_budget({**serialize(pr), "lines": lines})
+        day = await _check_pr_budget({**serialize(pr), "lines": lines})
         # M-127: draf kini bisa diubah — isi yang diubah orang lain sesudah cek anggaran di atas tidak ikut terkirim (409)
         after = await claim_transition(
             "purchase_requests", id_, "draft", "submitted",
-            set_fields={"lines": lines, "submitted_at": _now(), "updated_by": user["id"]},
+            set_fields={"lines": lines, "budget_date": day, "submitted_at": _now(), "updated_by": user["id"]},
             extra_filter={"updated_at": pr.get("updated_at")},
             message="Pesanan ini baru saja diajukan atau diubah (mungkin klik ganda). Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="submit")
@@ -796,6 +825,7 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
     ap_doc = {"id": gr_id, "doc_no": gr.get("doc_no"), "created_by": ap.get("created_by") or gr.get("created_by")}
     sod_override = await enforce_sod("ap_invoice", ap_doc, user, log=False)
     fields = {"match_approved_by": user["id"], "match_approved_at": _now(), "match_approval_note": note}
+    told = f"goods_receipt:{gr_id}:variance_approved"
     await claim_transition("ap_ledgers", ap["id"], "variance", "variance_approved", field="match_status",
                            set_fields=fields, message="Selisih sudah disetujui pengguna lain — muat ulang halaman")
 
@@ -803,6 +833,11 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         await db.goods_receipts.update_one({"id": gr_id, "match_status": "variance"},
                                            {"$set": {"match_status": "variance_approved", **fields,
                                                      "updated_at": _now()}})
+        if gr.get("created_by") not in (None, user["id"]):        # pencatat GR tahu hutangnya sudah bisa dibayar
+            await outbox.enqueue("notification.push", {
+                "user_id": gr["created_by"], "type": "success", "title": f"Selisih harga di {gr.get('doc_no')} disetujui",
+                "body": f"Hutangnya sudah bisa dibayar. Catatan: {note}", "link": f"/procurement/gr/{gr_id}",
+                "source_type": "goods_receipt", "source_id": gr_id}, key=told, source_type="goods_receipt", source_id=gr_id)
 
     try:
         await run_in_transaction(_write)
@@ -810,6 +845,7 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         await release_claim("ap_ledgers", ap["id"], "variance_approved", "variance", field="match_status",
                             unset=list(fields))
         raise
+    await outbox.flush([told])
     await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="approve_match_variance",
                     reason=note)
     if sod_override:

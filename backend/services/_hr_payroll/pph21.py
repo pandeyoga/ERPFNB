@@ -4,7 +4,8 @@
 - Masa Januari–November (selain bulan berhenti bekerja): TER bulanan × bruto sebulan.
 - Masa pajak terakhir (Desember, bulan `end_date`/`termination_date` karyawan, atau daftar `final_period_employee_ids`
   saat generate): PPh setahun Pasal 17 dari akumulasi baris payroll tahun berjalan (siklus aktif lain) dikurangi PPh
-  yang sudah dipotong. Siklus bulan sebelumnya wajib sudah diposting agar angka setahun final.
+  yang sudah dipotong. Semua bulan sebelumnya di tahun itu (sejak Januari atau bulan masuk) wajib ada payroll-nya dan
+  sudah diposting; bila tidak, payroll-nya ditolak (`assert_year_complete`, M-369).
 - Bruto = gaji + tunjangan + lembur + SC/insentif + premi JKK/JKM/BPJS Kesehatan pemberi kerja.
 - Status PTKP & kategori TER = keadaan awal tahun (baris payroll pertama tahun itu; bila belum ada → Salary Master).
 - Baris lama (sebelum TER) ikut dijumlahkan; bruto-nya direkonstruksi dari snapshot (`gross` + premi BPJS pemberi kerja).
@@ -16,6 +17,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Optional
 
+from core.clock import period_label, shift_period
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, from_cents, legacy_to_cents, read_cents, to_cents
 from services._pph21 import engine, rules
@@ -88,13 +90,13 @@ async def year_history(db, employee_ids: list[str], period: str, *, exclude_cycl
             if c.get("status") != "posted":
                 h["unposted"].append(c.get("doc_no") or c["id"])
             if ln.get("is_final_period"):       # masa terakhir sebelumnya (keluar lalu masuk lagi) → mulai baru
-                out[eid] = _empty()
+                out[eid] = {**_empty(), "closed": c["period"]}
     return out
 
 
 def _empty() -> dict:
     return {"periods": [], "bruto": Decimal(0), "pph21": Decimal(0), "iuran_pensiun": Decimal(0), "components": {},
-            "status_awal": None, "unposted": []}
+            "status_awal": None, "unposted": [], "closed": None}
 
 
 def is_final_period(period: str, emp: dict, forced: set) -> bool:
@@ -105,6 +107,41 @@ def is_final_period(period: str, emp: dict, forced: set) -> bool:
         if v[:7] == period:
             return True
     return False
+
+
+def missing_months(period: str, emp: dict, h: dict) -> list[str]:
+    """Bulan di tahun `period` yang seharusnya digaji (sejak Januari, bulan masuk, atau sesudah masa terakhir sebelumnya)
+    tetapi tidak ada payroll-nya di aplikasi."""
+    first = max(f"{period[:4]}-01", str(emp.get("join_date") or "")[:7], shift_period(h["closed"], 1) if h["closed"] else "")
+    out = []
+    while first < period:
+        if first not in h["periods"]:
+            out.append(first)
+        first = shift_period(first, 1)
+    return out
+
+
+def assert_year_complete(period: str, emps: list[dict], history: dict, forced: set) -> None:
+    """M-369: PPh 21 masa pajak terakhir dihitung dari setahun penuh. Ada bulan yang tidak ada atau belum diposting →
+    ditolak dengan nama & bulannya (dulu dianggap tidak berpenghasilan, sehingga pajaknya bisa Rp 0)."""
+    gaps = []
+    for e in emps:
+        if not is_final_period(period, e, forced):
+            continue
+        h = history.get(e["id"]) or _empty()
+        months = missing_months(period, e, h)
+        why = [f"belum ada payroll {', '.join(period_label(m) for m in months)}"] if months else []
+        if h["unposted"]:
+            why.append(f"payroll {', '.join(sorted(set(h['unposted'])))} belum diposting")
+        if why:
+            gaps.append(f"{e.get('full_name') or e.get('code') or e['id']} ({' dan '.join(why)})")
+    if gaps:
+        more = f", dan {len(gaps) - 5} karyawan lain" if len(gaps) > 5 else ""
+        raise ValidationError(
+            f"Payroll {period_label(period)} belum bisa dibuat: ini masa pajak terakhir, jadi PPh 21 dihitung dari gaji setahun "
+            f"penuh, sedangkan datanya belum lengkap untuk {'; '.join(gaps[:5])}{more}. Buat dan posting payroll bulan itu dulu. "
+            "Bila bulan itu digaji di luar aplikasi ini, hitung gaji dan pajak bulan ini dengan cara lama juga.",
+            code="PPH21_YEAR_INCOMPLETE", field="period")
 
 
 def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, history: Optional[dict],
@@ -128,10 +165,6 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
         r = engine.monthly_ter(bruto, status, tax_id=tax_id)
         pph = r["pph21"]
     else:
-        if h["unposted"]:
-            raise ValidationError(
-                f"{emp.get('full_name')}: masa {period} adalah masa pajak terakhir (PPh 21 setahun) tetapi payroll "
-                f"{', '.join(h['unposted'][:3])} tahun ini belum diposting — posting dulu agar angka setahun final")
         r = engine.final_period(
             bruto_setahun=engine.sum_dec([h["bruto"], bruto]), bulan_bekerja=len(set(h["periods"])) + 1,
             status=status, pph21_dipotong_sebelumnya=h["pph21"],

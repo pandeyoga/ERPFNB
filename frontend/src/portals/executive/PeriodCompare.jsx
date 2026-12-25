@@ -20,6 +20,7 @@ import useOutletScope from "@/hooks/useOutletScope";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { ChartEmpty } from "@/components/shared/charts/chartKit";
+import OpnameNote from "@/components/shared/OpnameNote";
 import CompareNote, { signedPct } from "./CompareNote";
 import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -97,6 +98,10 @@ export default function PeriodCompare({ embedded = false }) {
     });
   }, [data, periods]);
 
+  // Satu catatan cukup: periode pertama yang HPP-nya belum dibukukan (labelnya disebut)
+  const pending = periods.filter((p) => p.opname?.final === false);
+  const pendingOpname = pending[0] && { ...pending[0].opname, badge: `${pending[0].opname.badge} (${pending.map((p) => p.label).join(", ")})` };
+
   function toggleMetric(v) {
     setSelectedMetrics((m) => m.includes(v) ? m.filter(x => x !== v) : [...m, v]);
   }
@@ -126,6 +131,7 @@ export default function PeriodCompare({ embedded = false }) {
       <PageHeader icon={GitCompareArrows} title="Period Compare" subtitle={subtitle} actions={refreshBtn} className="mb-0 md:mb-0" />
       <ScopeNote show={belowGroup} />
       <CompareNote info={data?.compare} />
+      <OpnameNote opname={pendingOpname} />
       <div className="glass-card p-4" data-testid="period-compare-controls">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
           <div>

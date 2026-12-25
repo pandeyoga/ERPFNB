@@ -31,6 +31,7 @@ async def _payroll(app) -> dict:
 def test_r1_payroll_dengan_service_charge_belum_diposting_ditolak_sampai_dikonfirmasi(app, db, today):
     async def go():
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         p = await _payroll(app)
@@ -67,6 +68,7 @@ def test_r1_service_charge_yang_belum_dihitung_dan_insentif_ikut_diperingatkan(a
     async def go():
         from services import hr_service
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         p0 = await _payroll(app)                                     # belum ada penjualan → tidak ada yang tertinggal
         await call(app, "POST", f"{PR}/{p0['id']}/cancel", {"reason": "Buat ulang"})
         await _sales(db, "2026-12-10", 100_000)
@@ -86,6 +88,7 @@ def test_r1_service_charge_yang_belum_dihitung_dan_insentif_ikut_diperingatkan(a
 def test_r1_service_charge_terposting_tidak_menahan_payroll(app, db, today):
     async def go():
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         await call(app, "POST", f"{SC}/{s['id']}/post", {"confirm_incomplete": True}, user=B)
@@ -469,12 +472,13 @@ def test_r11_tanggal_lampau_dan_nomor_hp_asal_ditolak_di_form_staf_dan_tamu(app,
     assert n == 2
 
 
-def test_r15_belum_ada_pengirim_pesan_reservasi():
-    """Selama tidak ada yang mengirim isi `notification_queue`, layar tidak boleh menjanjikan pesan konfirmasi."""
+def test_r15_situs_hanya_menjanjikan_whatsapp_bila_aktif():
+    """M-258: kalimat WhatsApp di formulir tamu bergantung pada jawaban server, bukan janji tetap."""
     import pathlib
     akar = pathlib.Path(__file__).resolve().parents[2]
     form = (akar / "frontend/src/pages/public/Reservation.jsx").read_text(encoding="utf-8")
     assert "akan dikirim ke nomor ini" not in form and "akan menghubungi nomor" not in form
+    assert "/api/public/contact-channels" in form and "submitted.whatsapp_sent" in form
 
 
 # ═════════════════════════════ IJ-12 / IJ-13 — struk & voucher di kasir ═════════════════════════════

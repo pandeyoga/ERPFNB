@@ -14,7 +14,7 @@ import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -31,7 +31,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { fmtRp } from "@/lib/format";
 import {
   fetchIncreaseRequests, approveIncrease, rejectIncrease,
-  BUCKET_COLORS, bucketLabel,
+  BUCKET_COLORS, bucketLabel, monthLabel,
 } from "@/lib/outletBudgetApi";
 import dayjs from "dayjs";
 
@@ -107,7 +107,7 @@ export default function BudgetIncreaseRequests() {
           return;
         }
         await approveIncrease(decision.req.id, { approvedAmount: amt, note });
-        toast.success("Budget berhasil ditambahkan.");
+        toast.success(decision.req.new_budget ? "Budget bulan itu ditetapkan." : "Budget berhasil ditambahkan.");
       } else {
         if (!note.trim()) {
           toast.error("Alasan penolakan wajib diisi");
@@ -196,7 +196,9 @@ export default function BudgetIncreaseRequests() {
             </DialogTitle>
             <DialogDescription>
               {decision?.kind === "approve"
-                ? "Anda bisa menyesuaikan jumlah yang disetujui (boleh kurang dari yang diminta)."
+                ? (decision.req.new_budget
+                    ? `Toko ini belum punya budget ${monthLabel(decision.req.period_key)}. Nominal yang Anda setujui menjadi budget gabungan untuk semua pembelian toko bulan itu.`
+                    : "Anda bisa menyesuaikan jumlah yang disetujui (boleh kurang dari yang diminta).")
                 : "Berikan alasan penolakan yang jelas — Outlet akan menerima notifikasi."}
             </DialogDescription>
           </DialogHeader>
@@ -225,11 +227,10 @@ export default function BudgetIncreaseRequests() {
               {decision.kind === "approve" && (
                 <div>
                   <Label htmlFor="approved-amount" className="text-xs md:text-sm font-medium">Jumlah disetujui (Rp) <span className="text-rose-700 dark:text-rose-400">*</span></Label>
-                  <Input
+                  <MoneyInput
                     id="approved-amount"
-                    type="number" min="0" step="100000"
                     value={approvedAmount}
-                    onChange={(e) => setApprovedAmount(e.target.value)}
+                    onValueChange={setApprovedAmount}
                     className="mt-1"
                     data-testid="input-approved-amount"
                   />
@@ -257,7 +258,7 @@ export default function BudgetIncreaseRequests() {
               variant={decision?.kind === "approve" ? "default" : "destructive"}
               data-testid="btn-decision-submit"
             >
-              {submitting ? "Memproses…" : decision?.kind === "approve" ? "Setujui & Tambahkan" : "Tolak Request"}
+              {submitting ? "Memproses…" : decision?.kind === "approve" ? (decision.req.new_budget ? "Setujui & Tetapkan" : "Setujui & Tambahkan") : "Tolak Request"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -299,6 +300,11 @@ function RequestCard({ req, outletsById, usersById, onApprove, onReject }) {
         </div>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
+        {req.period_key && (
+          <div className="text-xs text-muted-foreground" data-testid={`request-period-${req.id}`}>
+            {req.new_budget ? "Budget pertama untuk " : "Tambahan untuk "}{/^\d{4}-\d{2}$/.test(req.period_key) ? monthLabel(req.period_key) : `periode ${req.period_key}`}
+          </div>
+        )}
         <div className="flex items-start gap-2">
           <MessageSquare className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
           <div className="text-foreground">{req.reason}</div>

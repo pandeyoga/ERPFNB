@@ -5,6 +5,8 @@ jurnal & kas kecil) → usul akun beban (aturan yang dipelajari dulu, lalu AI) �
 Dr beban (+ Dr PPN Masukan bila ber-NPWP & PPN dan entitas PKP pada tanggal struk), Cr kas / kas kecil toko / bank / hutang.
 Entitas non-PKP (Profil Pajak, `tax_profile_service.input_vat_creditable`): PPN struk masuk beban, bukan PPN Masukan.
 Foto dilampirkan ke jurnal.
+Dibayar dari kas kecil toko → bukan jurnal, tetapi body transaksi kas kecil (kategori, foto struk), supaya saldo laci, batas
+Aturan Bisnis, dan persetujuannya ikut berlaku (M-240, M-382).
 Tidak menulis apa pun — agen mengusulkan setiap jurnal untuk disetujui (dan bisa diubah) pengguna; akun yang akhirnya
 dipakai dipelajari untuk vendor itu.
 """
@@ -115,9 +117,12 @@ async def _duplicate(h: str, ocr: dict, batch: dict) -> Optional[str]:
 
 async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash", outlet_id: Optional[str] = None,
                   creditable_vat: Optional[bool] = None) -> dict:
-    from services import ai_service, gl_mapping, tax_profile_service
+    from services import ai_service, gl_mapping, petty_cash_rules, tax_profile_service
     if not attachment_ids:
         raise ValidationError("attachment_ids kosong")
+    petty = payment == "petty"
+    if petty and not outlet_id:
+        raise ValidationError("Pilih tokonya: struk kas kecil dicatat sebagai transaksi kas kecil toko itu", field="outlet_id")
     db = get_db()
     pay_coa, pay_label = await _payment_account(payment, outlet_id)
     vat_coa = await gl_mapping.resolve("input_vat")
@@ -166,7 +171,14 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
         if vat_sen:
             lines.append({"coa_id": vat_coa, "dr": cents_to_float(vat_sen), "cr": 0, "memo": f"PPN Masukan {vendor}"[:120]})
         lines.append({"coa_id": pay_coa, "dr": 0, "cr": cents_to_float(total_sen), "memo": f"Bayar {vendor}"[:120]})
-        journal = {"entry_date": d.isoformat(),
+        category = await petty_cash_rules.category_for_account(exp_coa) if petty else None
+        if petty and not category:
+            warn.append("kategori kas kecil belum bisa ditebak — pilih kategori sebelum mencatat")
+        petty_cash = {"outlet_id": outlet_id, "txn_date": d.isoformat(), "type": "purchase", "amount": total,
+                      "description": (desc or vendor or "Belanja kas kecil")[:120], "category_id": (category or {}).get("id"),
+                      "vendor_text": vendor or None, "receipt_url": f"/api/uploads/{att}"} if petty else None
+        journal = None if petty else {
+                   "entry_date": d.isoformat(),
                    "description": f"{vendor or 'Struk'}{' · ' + str(ocr['receipt_no']) if ocr.get('receipt_no') else ''}"[:200],
                    "outlet_id": outlet_id, "lines": lines, "attachment_ids": [att],
                    "reference": {"vendor": vendor or None, "receipt_no": ocr.get("receipt_no"), "total": total,
@@ -177,7 +189,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
                       "ppn_dikreditkan": vat, "ppn_ke_beban": vat_to_expense, "akun_beban": coa_names.get(exp_coa), "akun_bayar": coa_names.get(pay_coa, pay_label),
                       "sumber_akun": sug.get("source"), "alasan_akun": sug.get("reason"),
                       "keyakinan_ocr": ocr.get("confidence_overall"), "items": (ocr.get("items") or [])[:15],
-                      "journal": journal})
+                      "kategori": (category or {}).get("name"), "journal": journal, "petty_cash": petty_cash})
     ok = [i for i in items if i["status"] in ("siap", "perlu_cek")]
     return {"items": items, "ringkasan": {"lampiran": len(items), "siap": sum(1 for i in items if i["status"] == "siap"),
                                           "perlu_cek": sum(1 for i in items if i["status"] == "perlu_cek"),
@@ -185,5 +197,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
                                           "gagal": sum(1 for i in items if i["status"] == "gagal"),
                                           "total": cents_to_float(sum_cents(to_cents(i["total"]) for i in ok))},
             "akun_bayar": pay_label,
-            "catatan": "Usulkan setiap jurnal (status siap/perlu_cek) lewat propose_actions ke POST /api/finance/journals/manual "
-                       "dengan body = journal; jangan usulkan yang duplikat kecuali pengguna meminta."}
+            "catatan": ("Usulkan setiap transaksi (status siap/perlu_cek) lewat propose_actions ke POST /api/outlet/petty-cash dengan "
+                        "body = petty_cash; tanyakan kategorinya bila kosong. " if petty else
+                        "Usulkan setiap jurnal (status siap/perlu_cek) lewat propose_actions ke POST /api/finance/journals/manual "
+                        "dengan body = journal; ") + "Jangan usulkan yang duplikat kecuali pengguna meminta."}

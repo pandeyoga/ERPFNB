@@ -35,13 +35,15 @@ async def _world(db) -> dict:
 def test_m001_projection_deducts_overdue_ap_on_day_one(db, frozen):
     """Dulu hutang telat ikut "Total AP" tetapi tidak pernah memotong garis; beban harian dipotong N + 1 kali."""
     from services import cash_bank_service as cb, cash_position_service as cps
+    from services._finance.journals import post_manual_journal
 
     async def go():
         ctx = await _world(db)
         await _gr("v-1", days_ago=40, terms=10, price=1_550_000.5, inv="INV-TELAT")      # jatuh tempo 30 hari lalu
         await _gr("v-1", days_ago=2, terms=7, price=400_000, inv="INV-NANTI")            # jatuh tempo 5 hari lagi
-        await cps.create_account({"code": "KAS-PUSAT", "name": "Kas Pusat", "type": "bank", "outlet_id": None,
-                                  "current_balance": 10_000_000, "opening_balance": 10_000_000}, user=A)
+        await post_manual_journal({"entry_date": _d(5), "description": "Setoran modal", "lines": [      # M-005: saldo = pembukuan
+            {"coa_id": ctx["coa"]["1110"], "dr": 10_300_000},
+            {"coa_id": ctx["coa"]["3001"], "cr": 10_300_000}]}, user=A, sod_exempt="data uji")
         v = await cb.create_voucher({"direction": "out", "account_id": ctx["bank"]["id"], "date": _d(3),
                                      "description": "Listrik", "outlet_id": "o-1",
                                      "lines": [{"coa_id": ctx["coa"]["5304"], "amount": 300_000}]}, user=A)
@@ -49,6 +51,7 @@ def test_m001_projection_deducts_overdue_ap_on_day_one(db, frozen):
         return await cps.project_position(days=30)
 
     p = run(go())
+    assert p["start_balance"] == 10_000_000                                    # modal 10.300.000 − voucher 300.000
     assert p["ap_total"] == 1_950_000.5 and p["ap_overdue"] == 1_550_000.5 and p["ap_overdue_count"] == 1
     assert p["daily_burn"] == 10_000 and len(p["series"]) == 31
     first, due, last = p["series"][0], p["series"][5], p["series"][-1]

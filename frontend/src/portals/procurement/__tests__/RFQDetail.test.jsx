@@ -45,9 +45,9 @@ async function buka() {
 
 test("Ubah penawaran memuat harga baris masing-masing; harga kosong terkirim sebagai tidak menawar", async () => {
   fireEvent.click(await buka());
-  expect(await screen.findByTestId("quote-line-0-price")).toHaveValue(120000);
-  expect(screen.getByTestId("quote-line-1-price")).toHaveValue(null);
-  expect(screen.getByTestId("quote-line-2-price")).toHaveValue(14000);
+  expect(await screen.findByTestId("quote-line-0-price")).toHaveValue("120.000");
+  expect(screen.getByTestId("quote-line-1-price")).toHaveValue("");
+  expect(screen.getByTestId("quote-line-2-price")).toHaveValue("14.000");
   fireEvent.change(screen.getByTestId("quote-notes"), { target: { value: "COD" } });
   await act(async () => { fireEvent.click(screen.getByTestId("quote-save")); });
   const [url, body] = mockPost.mock.calls[0];

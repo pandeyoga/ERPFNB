@@ -119,6 +119,12 @@ export function periodJakarta(monthsAgo = 0) {
   return dayjs().tz(TZ).subtract(monthsAgo, "month").format("YYYY-MM");
 }
 
+/** "2026-11" → "November 2026" (kalimat untuk pengguna). */
+export function periodLabel(period) {
+  if (!/^\d{4}-\d{2}$/.test(period || "")) return period || "-";
+  return new Date(`${period}-01T00:00:00Z`).toLocaleDateString("id-ID", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 /** Rentang tanggal satu bulan "YYYY-MM" untuk filter `date_from`/`date_to` (kedua ujung ikut dihitung server):
  *  hari pertama s.d. hari TERAKHIR bulan itu — bukan tanggal 1 bulan berikut (M-022). */
 export function monthDateRange(period) {
@@ -148,5 +154,7 @@ export function fmtApprovalAmount(item) {
   if (item?.amount_unknown) return "Harga belum diketahui";      // PR dengan barang tanpa harga (M-126), bukan Rp 0
   if (item?.amount == null && item?.days_count != null) return `${Number(item.days_count).toLocaleString("id-ID")} hari`;
   const unit = NON_MONEY_UNITS[item?.amount_label];
-  return unit ? `${Number(item.amount || 0).toLocaleString("id-ID")} ${unit}` : fmtRp(item?.amount || 0);
+  if (unit) return `${Number(item.amount || 0).toLocaleString("id-ID")} ${unit}`;
+  // nominal PR dari harga pembelian terakhir / ketikan peminta, belum harga supplier
+  return `${fmtRp(item?.amount || 0)}${item?.amount_label === "Total Estimasi" ? " (perkiraan)" : ""}`;
 }

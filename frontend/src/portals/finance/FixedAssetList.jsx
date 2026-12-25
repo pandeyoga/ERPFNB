@@ -5,6 +5,7 @@ import { Building2, Plus, Loader2, Wallet, BookOpen, TrendingDown } from "lucide
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -313,12 +314,12 @@ export default function FixedAssetList() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="asset-cost-input">Harga Perolehan (Rp) *</Label>
-              <Input type="number" value={form.purchase_cost} onChange={e => setForm(f => ({ ...f, purchase_cost: e.target.value }))}
+              <MoneyInput value={form.purchase_cost} onValueChange={(v) => setForm(f => ({ ...f, purchase_cost: v }))}
                 placeholder="0" id="asset-cost-input" data-testid="asset-cost-input" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="asset-salvage-input">Nilai Residu (Rp)</Label>
-              <Input type="number" value={form.salvage_value} onChange={e => setForm(f => ({ ...f, salvage_value: e.target.value }))}
+              <MoneyInput value={form.salvage_value} onValueChange={(v) => setForm(f => ({ ...f, salvage_value: v }))}
                 placeholder="0" id="asset-salvage-input" data-testid="asset-salvage-input" />
             </div>
             <AcquisitionFields value={acquisition} onChange={setAcquisition} accounts={accounts} failed={accountsFailed} />

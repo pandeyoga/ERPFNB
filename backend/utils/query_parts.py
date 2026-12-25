@@ -36,6 +36,13 @@ def put_not(q: dict, field: str, value: Any) -> dict:
     return q
 
 
+def put_budget_range(q: dict, field: str, gte: Any, lte: Any) -> dict:
+    """Rentang hari anggaran toko (M-082): `budget_date` yang dicatat saat diajukan; dokumen lama tanpa itu = `field`."""
+    if gte is not None or lte is not None:
+        q["$or"] = [put_range({}, "budget_date", gte=gte, lte=lte), put_range({"budget_date": None}, field, gte=gte, lte=lte)]
+    return q
+
+
 def put_range(q: dict, field: str, *, on: Any = None, gte: Any = None, gt: Any = None, lte: Any = None,
               lt: Any = None, in_: Optional[list] = None, prefix: Optional[str] = None,
               month: Optional[str] = None) -> dict:

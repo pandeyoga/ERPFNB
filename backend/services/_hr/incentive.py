@@ -9,15 +9,69 @@ from typing import Optional
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
+from core.claims import short_lock
+from core.clock import period_label
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
-from core.money import MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, round_sen, split_even
+from core.money import MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, round_sen, split_even
 from services import journal_service, outlet_reads
+from services._approval.permissions import enforce_sod
+from services._hr import staff_pay_approval
 from services._money.spec import mark as money_mark
+from services.control_limits import get_limits
 from services.hr_constants import _now, _period_now
+from utils.rupiah import rp
+
+VOID_STATUSES = ("rejected", "cancelled")       # tidak dibayar: tidak ikut batas maupun total
+NO_RECIPIENT = "belum punya penerima. Pilih paling sedikit satu karyawan"
+
+
+def _pct(rate) -> str:
+    return f"{round(float(rate or 0) * 100, 4):g}%".replace(".", ",")
+
+
+async def _assert_scheme_rate(payload: dict) -> None:
+    """M-365: persen skema (termasuk tiap jenjang) tidak boleh di atas batas pemilik. Skema bernominal tetap baru bisa
+    diperiksa saat dihitung, sebab bergantung penjualannya."""
+    scope, sid, data = payload.get("scope_type", "outlet"), payload.get("scope_id"), payload.get("rule_data") or {}
+    cap = (await get_limits(outlet_id=sid if scope == "outlet" else None,
+                            brand_id=sid if scope == "brand" else None))["incentive_max_pct"]
+    rates = [data.get("pct")] if payload.get("rule_type", "pct_of_sales") == "pct_of_sales" else \
+        [t.get("pct") for t in data.get("tiers") or []]
+    top = max((float(r or 0) for r in rates), default=0)
+    if top > cap:
+        raise ValidationError(f"Insentif {_pct(top)} dari penjualan melebihi batas {_pct(cap)}. Turunkan persennya, atau minta "
+                              "pemilik mengganti batasnya di Admin › Business Rules › Control limits.", field="rule_data.pct")
+
+
+async def _assert_within_limit(run: dict) -> None:
+    """M-365: total insentif satu bulan & toko (semua skema yang masih berlaku) ≤ batas × penjualannya. Bila ada skema
+    tanpa toko (cakupan Group, dari penjualan semua toko), jumlah semua insentif bulan itu juga ≤ batas × semua penjualan."""
+    period, outlet_id = run["period"], run.get("outlet_id")
+    rows = await get_db().incentive_runs.find({"period": period, "deleted_at": None, "status": {"$nin": list(VOID_STATUSES)},
+                                               "id": {"$ne": run.get("id")}}).to_list(None)
+    if outlet_id:
+        cap = (await get_limits(outlet_id=outlet_id, on_date=f"{period}-01"))["incentive_max_pct"]
+        _check_total(period, run["total_sen"], [r for r in rows if r.get("outlet_id") == outlet_id], run["base_sen"], cap)
+    if not outlet_id or any(not r.get("outlet_id") for r in rows):
+        cap = (await get_limits(on_date=f"{period}-01"))["incentive_max_pct"]
+        base = await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=period)
+        _check_total(period, run["total_sen"], rows, base, cap)
+
+
+def _check_total(period: str, total: int, others_rows: list[dict], base: int, cap: float) -> None:
+    others = sum(read_cents(r, "total_amount") for r in others_rows)
+    top = apply_rate(base, cap)
+    if total + others <= top + len(others_rows):        # tiap skema dibulatkan sendiri ke sen → selisih 1 sen per skema lain
+        return
+    amount = lambda sen: rp(cents_to_float(sen))  # noqa: E731
+    also = f" ditambah insentif lain bulan itu {amount(others)}" if others else ""
+    raise ValidationError(f"Insentif {period_label(period)} sebesar {amount(total)}{also} melebihi batas {_pct(cap)} dari penjualan, "
+                          f"yaitu {amount(top)}. Turunkan nilai skemanya, atau minta pemilik mengganti batasnya di Admin › "
+                          "Business Rules › Control limits.", field="scheme_id")
 
 
 async def list_schemes(*, page: int = 1, per_page: int = 50):
@@ -37,6 +91,9 @@ async def create_scheme(payload: dict, *, user: dict) -> dict:
         raise ValidationError("code dan name wajib")
     if await db.incentive_schemes.find_one({"code": code, "deleted_at": None}):
         raise ConflictError(f"Scheme code {code} sudah ada")
+    if not payload.get("employee_ids"):
+        raise ValidationError(f"Skema ini {NO_RECIPIENT}.", field="employee_ids")
+    await _assert_scheme_rate(payload)
     doc = {
         "id": str(uuid.uuid4()),
         "code": code,
@@ -74,7 +131,7 @@ async def list_runs(*, scheme_id: Optional[str] = None, period: Optional[str] = 
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
-PENDING_STATUSES = ("calculated", "approved")   # run dihitung/disetujui, belum diposting
+PENDING_STATUSES = ("calculated", "approved", "rejected")   # run dihitung/disetujui/ditolak, belum diposting
 
 
 async def count_pending_runs(period: str, *, outlet_ids: Optional[list[str]] = None) -> int:
@@ -96,17 +153,24 @@ async def posted_runs(period: str) -> list[dict]:
     return await get_db().incentive_runs.find({"period": period, "status": "posted", "deleted_at": None}).to_list(None)
 
 
+async def final_runs(period: str) -> list[dict]:
+    """Fungsi baca resmi: run insentif yang sedang atau sudah diposting, jadi penjualan dasarnya tidak boleh berubah lagi."""
+    return await get_db().incentive_runs.find(
+        {"period": period, "status": {"$in": ["posting", "posted", "reversing"]}, "deleted_at": None}).to_list(None)
+
+
 async def outlet_period_totals(*, period: str, outlet_ids: Optional[list[str]] = None,
                                statuses: Optional[list[str]] = None) -> dict[str, float]:
     """Fungsi baca resmi: total insentif per toko untuk satu periode (YYYY-MM) → {outlet_id: total}.
 
     Satu run = satu (skema, periode, toko); totalnya `total_amount` (= jumlah `allocations[].amount`) dan dibebankan
     ke `outlet_id` run — sama dengan dimensi toko jurnal insentif (journal_service.post_for_incentive). Run skema
-    tanpa toko (cakupan brand/grup) tidak dihitung ke toko mana pun. `statuses` None = semua run yang tidak dihapus
-    (calculated/approved/posted); isi mis. ["posted"] untuk angka yang sudah dijurnal.
+    tanpa toko (cakupan brand/grup) tidak dihitung ke toko mana pun. `statuses` None = semua run yang masih berlaku
+    (calculated/approved/posted, tanpa yang ditolak atau dibatalkan); isi mis. ["posted"] untuk angka yang sudah dijurnal.
     """
     db = get_db()
-    match: dict = {"deleted_at": None, "period": period, "outlet_id": {"$nin": [None, ""]}}
+    match: dict = {"deleted_at": None, "period": period, "outlet_id": {"$nin": [None, ""]},
+                   "status": {"$nin": list(VOID_STATUSES)}}
     if outlet_ids is not None:
         match["outlet_id"] = {"$in": list(outlet_ids)}
     if statuses:
@@ -125,7 +189,9 @@ async def get_run(run_id: str) -> dict:
     d = await db.incentive_runs.find_one({"id": run_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Incentive run tidak ditemukan")
-    return serialize(d)
+    outlet = await db.outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1})
+    held = await _sales_block(d) if d.get("status") in ("calculated", "approved") else None
+    return {**serialize(d), "outlet_name": (outlet or {}).get("name"), "approve_blocked": held}
 
 
 async def calculate_incentive(payload: dict, *, user: dict) -> dict:
@@ -149,7 +215,7 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         raise ValidationError("Scheme tidak aktif")
 
     outlet_id = scheme.get("scope_id") if scheme.get("scope_type") == "outlet" else payload.get("outlet_id")
-    # Compute base sales (validated daily_sales grand_total in period)
+    # Compute base sales (validated daily_sales, penjualan tanpa service charge & pajak)
     # FIN-12: basis = net revenue (revenue buckets), excluding tax & service charge
     # F3: Σ basis dalam sen; P3/F5 (ADR-0012): nominal run dalam integer sen; insentif = basis × tarif (HALF_UP) + flat
     base_sen = await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=period,
@@ -186,8 +252,11 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         emp_map[e["id"]] = e.get("full_name", e["id"])
     emp_ids = [eid for eid in scheme_emp_ids if eid in emp_map]
     excluded = [eid for eid in scheme_emp_ids if eid not in emp_map]
+    if not emp_ids:
+        raise ValidationError(f"Skema {scheme.get('name')} {NO_RECIPIENT} yang masih bekerja, dengan membuat skema baru.",
+                              field="scheme_id")
     allocations: list[dict] = []
-    if emp_ids and total_amount > 0:
+    if total_amount > 0:
         # bagi rata HALF_UP, karyawan terakhir menyerap selisih (aturan lama); Σ porsi = total tepat
         per_head = round_sen(Fraction(total_amount, len(emp_ids)))
         shares = [per_head] * (len(emp_ids) - 1) + [total_amount - per_head * (len(emp_ids) - 1)]
@@ -202,38 +271,59 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
                 **dual("amount", share),
             })
 
-    # Upsert run for (scheme, period, outlet)
-    existing = await db.incentive_runs.find_one({
-        "scheme_id": scheme_id, "period": period,
-        "outlet_id": outlet_id, "deleted_at": None,
-    })
+    # Batasnya untuk semua skema satu toko & bulan: dua skema yang dihitung bersamaan tidak boleh sama-sama lolos.
+    async with short_lock(f"incentive:{period}", message="Insentif bulan ini sedang dihitung orang lain. Coba lagi sebentar."):
+        run_id = await _save_run(scheme, {
+            "period": period, "outlet_id": outlet_id, "brand_id": payload.get("brand_id"), "base_sen": base_sen,
+            "total_sen": total_amount, "allocations": allocations, "excluded": excluded, "notes": payload.get("notes")}, user=user)
+    await audit_log(user_id=user["id"], entity_type="incentive_run",
+                    entity_id=run_id, action="calculate",
+                    after={"scheme_id": scheme_id, "period": period})
+    run = await get_run(run_id)
+    if total_amount > 0:
+        await staff_pay_approval.tell_finance(
+            "incentive_run", run, actor=user, body=f"{run.get('scheme_name')}, {period_label(period)}: {rp(run['total_amount'])} "
+                                                   f"untuk {len(allocations)} orang.")
+    return run
+
+
+async def _save_run(scheme: dict, calc: dict, *, user: dict) -> str:
+    """Simpan hasil hitungan (perbarui yang belum dibukukan, atau dokumen baru) sesudah lolos batas → id run."""
+    db = get_db()
+    scheme_id, period, outlet_id = scheme["id"], calc["period"], calc["outlet_id"]
+    mine = {"scheme_id": scheme_id, "period": period, "outlet_id": outlet_id, "deleted_at": None}
+    existing = await db.incentive_runs.find_one({**mine, "status": {"$ne": "cancelled"}})
+    if existing and existing["status"] in ("posted", "posting"):
+        raise ConflictError("Insentif ini sudah diposting. Untuk menghitung ulang, batalkan dulu di Keuangan › Uang Karyawan "
+                            "(selama belum ikut payroll yang disetujui).")
+    await _assert_within_limit({**calc, "id": (existing or {}).get("id")})
     common = {
         "scheme_id": scheme_id,
         "scheme_name": scheme.get("name"),
         "period": period,
         "outlet_id": outlet_id,
-        "brand_id": payload.get("brand_id"),
-        **dual("base_sales", base_sen),
-        "allocations": allocations,
-        **dual("total_amount", total_amount), **money_mark("incentive_runs"),
-        "excluded_employee_ids": excluded,
+        "brand_id": calc["brand_id"],
+        **dual("base_sales", calc["base_sen"]),
+        "allocations": calc["allocations"],
+        **dual("total_amount", calc["total_sen"]), **money_mark("incentive_runs"),
+        "excluded_employee_ids": calc["excluded"],
         "status": "calculated",
         "calculated_at": _now(), "calculated_by": user["id"],
         "updated_at": _now(),
-        "notes": payload.get("notes"),
+        "notes": calc["notes"],
     }
     # Audit data 2026-12-12 L-07 (insentif): sama dengan service charge — hitung ulang ber-CAS status, dokumen baru
     # dijaga index unik `inc_scheme_period_outlet_live_unique` (core/db.py); hitung bersamaan → 409, bukan run kembar.
     if existing:
-        if existing["status"] in ("posted", "posting"):
-            raise ConflictError("Run sudah posted; tidak bisa di-recalculate")
         res = await db.incentive_runs.update_one(
-            {"id": existing["id"], "status": {"$in": ["calculated", "approved"]}, "deleted_at": None}, {"$set": common})
+            {"id": existing["id"], "status": {"$in": ["calculated", "approved", "rejected"]}, "deleted_at": None},
+            {"$set": common, "$unset": staff_pay_approval.CLEAR})
         if not res.matched_count:
             raise ConflictError("Insentif periode ini sedang diproses pengguna lain — muat ulang halaman")
         run_id = existing["id"]
     else:
-        doc_no = f"INC-{period}-{(scheme.get('code') or 'GEN')}"
+        cancelled = await db.incentive_runs.count_documents({**mine, "status": "cancelled"})
+        doc_no = f"INC-{period}-{(scheme.get('code') or 'GEN')}" + (f"-R{cancelled + 1}" if cancelled else "")
         doc = {
             "id": str(uuid.uuid4()), "doc_no": doc_no,
             **common,
@@ -248,29 +338,40 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         except DuplicateKeyError:
             raise ConflictError("Insentif skema & periode ini sedang dihitung pengguna lain — muat ulang halaman")
         run_id = doc["id"]
-    await audit_log(user_id=user["id"], entity_type="incentive_run",
-                    entity_id=run_id, action="calculate",
-                    after={"scheme_id": scheme_id, "period": period})
-    return await get_run(run_id)
+    return run_id
+
+
+async def _sales_block(d: dict) -> Optional[str]:
+    """Mengapa insentif ini harus dihitung ulang dulu (None = penjualan dasarnya masih sama dengan saat dihitung)."""
+    outlet_id = d.get("outlet_id") or None
+    return await staff_pay_approval.sales_changed(
+        d["period"], outlet_id=outlet_id, label="penjualan", then_sen=read_cents(d, "base_sales"),
+        now_sen=await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=d["period"], outlet=outlet_id))
+
+
+async def _assert_payable(d: dict) -> None:
+    """Diperiksa lagi saat disetujui & dibukukan: penjualan yang berubah (M-462), hitungan lama (sebelum ada batas), dan batas
+    yang sudah diturunkan."""
+    if not d.get("allocations"):
+        raise ValidationError("Insentif ini tidak punya nilai atau penerima, jadi tidak ada yang bisa dibayar.")
+    held = await _sales_block(d)
+    if held:
+        raise ConflictError(held, code="SALES_BASIS_CHANGED")
+    await _assert_within_limit({**d, "base_sen": read_cents(d, "base_sales"), "total_sen": read_cents(d, "total_amount")})
 
 
 async def approve_incentive(run_id: str, *, user: dict) -> dict:
-    db = get_db()
-    d = await db.incentive_runs.find_one({"id": run_id, "deleted_at": None})
-    if not d:
-        raise NotFoundError("Incentive run tidak ditemukan")
-    if d["status"] != "calculated":
-        raise ValidationError(f"Status saat ini: {d['status']}")
-    res = await db.incentive_runs.update_one(
-        {"id": run_id, "status": "calculated"},
-        {"$set": {"status": "approved",
-                  "approved_at": _now(), "approved_by": user["id"],
-                  "updated_at": _now()}},
-    )
-    if not res.modified_count:
-        raise ConflictError("Incentive run sudah diproses oleh user lain")
-    await audit_log(user_id=user["id"], entity_type="incentive_run",
-                    entity_id=run_id, action="approve")
+    """Disetujui manajer keuangan, bukan penghitungnya (M-365)."""
+    d = await staff_pay_approval.load("incentive_run", run_id)
+    if d["status"] == "calculated":
+        await _assert_payable(d)
+    await staff_pay_approval.approve("incentive_run", d, user=user)
+    return await get_run(run_id)
+
+
+async def reject_incentive(run_id: str, *, user: dict, reason: Optional[str]) -> dict:
+    await staff_pay_approval.reject("incentive_run", await staff_pay_approval.load("incentive_run", run_id), user=user,
+                                    reason=reason)
     return await get_run(run_id)
 
 
@@ -281,14 +382,18 @@ async def post_incentive(run_id: str, *, user: dict) -> dict:
         raise NotFoundError("Incentive run tidak ditemukan")
     if d["status"] != "approved":
         raise ValidationError(f"Insentif harus di-approve dulu. Status saat ini: {d['status']}")
+    await enforce_sod("incentive_run", d, user, action="post")
     from services._hr.service_charge import assert_payroll_open
     alloc_ids = [a["employee_id"] for a in d.get("allocations", []) if a.get("employee_id")]
     outlets = [e.get("outlet_id") async for e in db.employees.find({"id": {"$in": alloc_ids}}, {"outlet_id": 1})]
-    if outlets:
-        await assert_payroll_open(db, d["period"], outlets, "Insentif")
-    if not await db.incentive_runs.find_one_and_update(
-            {"id": run_id, "status": "approved"}, {"$set": {"status": "posting", "updated_at": _now()}}):
-        raise ConflictError("Insentif sedang/sudah di-post oleh user lain")
+    async with staff_pay_approval.sales_basis_lock(d["period"]):
+        if outlets:
+            await assert_payroll_open(db, d["period"], outlets, "Insentif")
+        await _assert_payable(d)
+        if not await db.incentive_runs.find_one_and_update(
+                {"id": run_id, "status": "approved", "calculated_at": d.get("calculated_at")},
+                {"$set": {"status": "posting", "updated_at": _now()}}):
+            raise ConflictError("Insentif sedang/sudah di-post oleh user lain")
     try:
         je = await journal_service.post_for_incentive(d, user_id=user["id"])
     except Exception:
@@ -308,4 +413,17 @@ async def post_incentive(run_id: str, *, user: dict) -> dict:
     await db.incentive_runs.update_one({"id": run_id}, {"$set": update})
     await audit_log(user_id=user["id"], entity_type="incentive_run",
                     entity_id=run_id, action="post")
+    return await get_run(run_id)
+
+
+async def cancel_incentive(run_id: str, *, user: dict, reason: Optional[str]) -> dict:
+    """Batalkan insentif yang sudah diposting: jurnal dibalik di tanggal yang sama, lalu penjualannya bisa dibuka kembali
+    (M-462) dan insentifnya dihitung ulang (`staff_pay_approval.cancel`)."""
+    from services._hr_payroll.cycle import locked_payroll_paying
+    d = await staff_pay_approval.load("incentive_run", run_id)
+    staff = [a["employee_id"] for a in d.get("allocations") or []]
+    await staff_pay_approval.cancel(
+        "incentive_run", d, user=user, reason=reason,
+        paid_by=lambda: locked_payroll_paying(get_db(), d["period"], staff),
+        reverse=lambda why: staff_pay_approval.reverse_entry("incentive_run", d, user=user, reason=why))
     return await get_run(run_id)

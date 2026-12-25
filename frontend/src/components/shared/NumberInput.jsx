@@ -5,14 +5,17 @@
  *  - <MoneyInput>  uang & hitungan: titik = pemisah ribuan (titik yang diketik diabaikan), koma = desimal. Hitungan
  *                  bulat: `decimals={0}`.
  *  - <QtyInput>    jumlah barang: titik yang DIKETIK dianggap koma desimal (papan ketik HP sering hanya punya titik),
- *                  jadi 2.5 → 2,5 dan tidak pernah menjadi 25.
+ *                  jadi 2.5 → 2,5 dan tidak pernah menjadi 25. "1.500" bisa 1500 atau 1,5 → ditanyakan di bawah kotaknya;
+ *                  sampai dipilih nilainya dianggap kosong, supaya tidak tersimpan salah 1.000 kali lipat.
  *
  *  Pengganti langsung <Input type="number">: `value` angka atau teks angka, `onValueChange(teks)` memberi teks angka
  *  baku ("3500000", "2.5", "" bila kosong) — sama dengan `e.target.value` dulu. Minus tidak dibuang diam-diam; layar yang
  *  menolaknya. `components/ui/input.jsx` tidak diubah.
  */
 import { forwardRef, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
 const DIGIT = /[\d,-]/;
@@ -51,6 +54,12 @@ function normalizePaste(text) {
   return text;
 }
 
+/** "1,500" yang komanya berasal dari titik: ribuan atau desimal? → {ribuan: "1500", desimal: "1.5"}; null bila jelas. */
+function twoReadings(text) {
+  const m = /^([1-9]\d{0,2})[.,](\d{3})$/.exec(text.trim());
+  return m && { ribuan: m[1] + m[2], desimal: String(Number(`${m[1]}.${m[2]}`)) };
+}
+
 const sameNumber = (a, b) => (a === "" || b === "" || a == null || b == null
   ? (a ?? "") === (b ?? "") : Number(a) === Number(b));
 
@@ -58,10 +67,12 @@ const NumberInput = forwardRef(function NumberInput(
   { value, onValueChange, decimals = 2, dotIsDecimal = false, className, onFocus, onBlur, onMouseUp, placeholder = "0", ...props }, outerRef,
 ) {
   const ref = useRef(null);
-  const [draft, setDraft] = useState(null);         // teks yang sedang diketik (mis. "2," — belum punya bentuk angka)
+  // Teks yang sedang diketik (mis. "2," — belum punya bentuk angka). dot = komanya berasal dari titik; ask = dua bacaan.
+  const [draft, setDraft] = useState(null);
   const caret = useRef(null);                       // {right: jumlah angka di kanan kursor} — dipulihkan sesudah titik ribuan bergeser
   const fresh = useRef(false);                      // baru diketuk: blok seluruh isi
-  const shown = draft && sameNumber(draft.raw, value) ? draft.text : formatNumberText(value, decimals);
+  const ask = draft?.ask && !Number(value) ? draft.ask : null;
+  const shown = draft && (ask || sameNumber(draft.raw, value)) ? draft.text : formatNumberText(value, decimals);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -77,24 +88,42 @@ const NumberInput = forwardRef(function NumberInput(
     const el = e.target;
     let next = el.value;
     const how = e.nativeEvent?.inputType || "";
-    const typed = /^(insertText|insertCompositionText|delete)/.test(how);
+    // Lebih dari satu huruf sekaligus (saran papan klip HP, dikte, isi otomatis) = tempelan: "2.5" utuh tidak menjadi 25.
+    const whole = how === "insertText" && (e.nativeEvent.data || "").length > 1;
+    const typed = !whole && /^(insertText|insertCompositionText|delete)/.test(how);
     const at = el.selectionStart ?? next.length;
-    if (!typed) next = normalizePaste(next);
-    else if (next[at - 1] === "." && next.length > shown.length) {   // titik yang baru diketik
-      const comma = dotIsDecimal && decimals > 0 && !shown.includes(",");
-      next = next.slice(0, at - 1) + (comma ? "," : "") + next.slice(at);
+    let dot = false;
+    if (!typed) {
+      dot = dotIsDecimal && decimals > 0 && !!twoReadings(next) && next.includes(".");
+      if (!dot) next = normalizePaste(next);
+    } else if (ask) {
+      if (at === next.length && next.length > shown.length) {
+        if (!/[.,]/.test(next[at - 1])) { setDraft({ ...draft }); return; }        // angka ke-4 di belakang titik: tetap ditanya
+        next = ask.ribuan + (next[at - 1] === "," ? "," : "");                     // "1.500." / "1.500," → jelas ribuan
+      } else { next = next.replace(".", ","); dot = next.includes(","); }
+    } else if (next[at - 1] === "." && next.length > shown.length) {   // titik yang baru diketik
+      dot = dotIsDecimal && decimals > 0 && !shown.includes(",");
+      next = next.slice(0, at - 1) + (dot ? "," : "") + next.slice(at);
+    } else dot = !!draft?.dot && next.includes(",");
+    const readings = dot ? twoReadings(next) : null;
+    if (readings) {
+      caret.current = { right: 0, forward: false };
+      setDraft({ text: next.trim().replace(",", "."), raw: "", dot, ask: readings });
+      onValueChange?.("");
+      return;
     }
     const text = tidy(next, decimals);
     caret.current = { right: typed ? [...el.value.slice(at)].filter((c) => DIGIT.test(c)).length : 0, forward: how === "deleteContentForward" };
     const raw = rawNumber(text);
-    setDraft({ text, raw });
+    setDraft({ text, raw, dot });
     onValueChange?.(raw);
   };
   const selectAll = (el) => { try { el.setSelectionRange(0, el.value.length); } catch (_) { /* kotak sudah hilang */ } };
 
-  return (
+  const input = (
     <Input
       {...props}
+      {...(ask ? { "aria-invalid": true } : null)}
       ref={(el) => { ref.current = el; if (typeof outerRef === "function") outerRef(el); else if (outerRef) outerRef.current = el; }}
       type="text"
       inputMode="decimal"
@@ -110,9 +139,26 @@ const NumberInput = forwardRef(function NumberInput(
         fresh.current = false;
         onMouseUp?.(e);
       }}
-      onBlur={(e) => { fresh.current = false; setDraft(null); onBlur?.(e); }}
-      className={cn("text-right tabular-nums", className)}
+      onBlur={(e) => { fresh.current = false; setDraft((d) => (d?.ask ? d : null)); onBlur?.(e); }}
+      className={cn("text-right tabular-nums", ask && "border-destructive", className)}
     />
+  );
+  if (!dotIsDecimal) return input;
+  const pick = (raw) => { setDraft(null); onValueChange?.(raw); ref.current?.focus(); };
+  return (
+    <Popover open={!!ask}>
+      <PopoverAnchor asChild>{input}</PopoverAnchor>
+      {ask && (
+        <PopoverContent align="end" className="w-auto p-3 space-y-2" aria-label="Pastikan jumlahnya"
+          onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
+          <p className="text-xs" role="alert">&ldquo;{shown}&rdquo; bisa dibaca dua cara. Maksudnya:</p>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" data-testid="qty-read-thousands" onClick={() => pick(ask.ribuan)}>{ask.ribuan}</Button>
+            <Button type="button" size="sm" variant="outline" data-testid="qty-read-decimal" onClick={() => pick(ask.desimal)}>{ask.desimal.replace(".", ",")}</Button>
+          </div>
+        </PopoverContent>
+      )}
+    </Popover>
   );
 });
 

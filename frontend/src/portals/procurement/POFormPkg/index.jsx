@@ -36,10 +36,12 @@ import { decodePrefill } from "@/lib/prefill";
 import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
 import ItemUnitField, { priceIn, rescale, useItemUnits } from "../ItemUnitField";
 import UnlinkedItemNote from "../UnlinkedItemNote";
+import { namesOf } from "../zeroPrice";
 import { TaxPercentInput, docTotals, taxFraction } from "../docTax";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
+const needsPrice = (l) => Boolean(l.item_name) && !(Number(l.unit_cost) > 0);      // M-126: PO tidak boleh Rp 0
 const lineNet = (l) => Number(l.qty || 0) * Number(l.unit_cost || 0) - Number(l.discount || 0);
 const BLANK_LINE = { item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0, discount: 0, tax_rate: 0, availability_status: null, ref_price: null, ref_quarter: null };
 
@@ -280,6 +282,10 @@ export default function POForm() {
     if (bad >= 0) {
       const name = form.lines[bad].item_name;
       toast.error(name ? `Isi jumlah lebih dari 0 untuk ${name} (baris ${bad + 1}), atau hapus barisnya` : `Isi nama item di baris ${bad + 1}, atau hapus barisnya`); return;
+    }
+    const unpriced = form.lines.filter(needsPrice);
+    if (unpriced.length) {
+      toast.error(`Harga ${namesOf(unpriced)} belum diisi, jadi PO belum bisa disimpan. Isi harga dari supplier, atau hapus barisnya.`); return;
     }
     const taxed = form.lines.findIndex(l => taxFraction(l.tax_rate) > 0.5);
     if (taxed >= 0) { toast.error(`Pajak baris ${taxed + 1} (${form.lines[taxed].item_name}) terlalu besar. Isi dalam persen, mis. 11 untuk 11%.`); return; }
@@ -523,8 +529,12 @@ export default function POForm() {
               ) },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
               render: (ln) => (
-                <MoneyInput value={ln.unit_cost} aria-label={`Harga satuan baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "unit_cost", v)}
-                  className="glass-input w-32" data-testid={`po-line-unit-cost-${ln._idx}`} />
+                <div>
+                  <MoneyInput value={ln.unit_cost} aria-label={`Harga satuan baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "unit_cost", v)}
+                    aria-invalid={needsPrice(ln) || undefined}
+                    className={`glass-input w-32${needsPrice(ln) ? " border-destructive" : ""}`} data-testid={`po-line-unit-cost-${ln._idx}`} />
+                  {needsPrice(ln) && <p className="mt-1 text-xs text-destructive" data-testid={`po-line-price-missing-${ln._idx}`}>Harga belum diisi</p>}
+                </div>
               ) },
             { key: "discount", label: "Diskon", numeric: true,
               render: (ln) => (

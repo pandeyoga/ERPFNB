@@ -26,6 +26,7 @@ import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { payrollOutletName, runPayrollAction } from "./payrollActions";
+import { SalaryMasterDialog } from "./SalaryDialogs";
 
 // Slip hanya untuk payroll yang sudah disetujui (sama dengan yang dilihat karyawan di Pengajuan Saya)
 const SLIP_STATUSES = ["approved", "posting", "posted", "paid"];
@@ -60,6 +61,7 @@ function SlipBreakdown({ pid, emp }) {
     <div className="grid gap-4 sm:grid-cols-2 text-xs" data-testid={`payroll-emp-breakdown-${emp._idx}`}>
       {group("Pendapatan", slip.earnings, "Total Pendapatan", slip.total_earnings)}
       {group("Potongan", slip.deductions, "Total Potongan", slip.total_deductions)}
+      {slip.note && <p className="text-muted-foreground sm:col-span-2">{slip.note}</p>}
     </div>
   );
 }
@@ -69,9 +71,11 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
   const [busy, setBusy] = useState(false);
   const [expandBpjs, setExpandBpjs] = useState(false);
   const [cancelReason, setCancelReason] = useState(null);
+  const [fixSalary, setFixSalary] = useState(null);         // karyawan yang Salary Master-nya sedang dibetulkan
 
   useEffect(() => {
     setCancelReason(null);
+    setFixSalary(null);
     if (!pid) { setData(null); return; }
     api.get(`/hr/payroll/${pid}`).then(r => setData(unwrap(r))).catch(() => {});
   }, [pid]);
@@ -134,6 +138,24 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
             {data.status === "cancelled" && (
               <Alert variant="destructive" data-testid="hr-payroll-cancelled-note">
                 <AlertDescription className="text-xs">Dibatalkan: {data.cancel_reason}</AlertDescription>
+              </Alert>
+            )}
+            {data.status !== "cancelled" && (data.negative_pay || []).length > 0 && (
+              <Alert variant="destructive" data-testid="hr-payroll-negative">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription className="text-xs space-y-2">
+                  {data.negative_pay.map((r) => (
+                    <div key={r.employee_id} className="flex flex-wrap items-center gap-2">
+                      <span className="flex-1 min-w-60">{r.message}</span>
+                      {canManage && ["draft", "approved"].includes(data.status) && (
+                        <Button size="sm" variant="outline" data-testid={`hr-payroll-fix-${r.employee_id}`}
+                          onClick={() => setFixSalary((data.employees || []).find((e) => e.employee_id === r.employee_id))}>
+                          Buka Salary Master
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </AlertDescription>
               </Alert>
             )}
             {(data.unposted_variable || []).length > 0 && (
@@ -267,18 +289,23 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
             )
           )}
           {cancelReason === null && canApprove && data?.status === "draft" && (
-            <Button onClick={handleApprove} disabled={busy}
+            <Button onClick={handleApprove} disabled={busy || data.negative_pay?.length > 0}
                     data-testid="hr-payroll-detail-approve">
               <CheckCircle2 />Setujui
             </Button>
           )}
           {cancelReason === null && canApprove && data?.status === "approved" && (
-            <Button onClick={handlePost} disabled={busy}
+            <Button onClick={handlePost} disabled={busy || data.negative_pay?.length > 0}
                     data-testid="hr-payroll-detail-post">
               {busy ? <><RefreshCw className="animate-spin" />Memposting…</> : <><ArrowUpCircle />Posting Payroll</>}
             </Button>
           )}
         </DialogFooter>
+        {fixSalary && (
+          <SalaryMasterDialog outlets={outlets} onClose={() => setFixSalary(null)}
+            smData={{ employee_id: fixSalary.employee_id, employee_name: fixSalary.name, outlet_id: fixSalary.outlet_id, position: fixSalary.position }}
+            onSaved={() => { setFixSalary(null); setCancelReason("Salary Master dibetulkan, payroll dibuat ulang"); }} />
+        )}
       </DialogContent>
     </Dialog>
   );

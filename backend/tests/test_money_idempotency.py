@@ -209,12 +209,12 @@ def test_l09_petty_cash_retry_once(db):
     from services import outlet_service
 
     async def go():
-        coa = await _base(db)
+        await _base(db)
         rep = await outlet_service.add_petty_cash({"outlet_id": "o-1", "type": "replenish", "amount": 500_000,
                                                    "txn_date": "2026-12-01", "description": "Isi"}, user=A)
         await outlet_service.approve_petty_cash(rep["id"], user=B)
         pc = {"outlet_id": "o-1", "type": "purchase", "txn_date": "2026-12-02", "amount": 45_000,
-              "description": "Bensin", "gl_account_id": coa["5101"], "idempotency_key": "k-pc"}
+              "description": "Bensin", "category_id": "transport", "idempotency_key": "k-pc"}
         t1 = await outlet_service.add_petty_cash(dict(pc), user=A)
         t2 = await outlet_service.add_petty_cash(dict(pc), user=A)
         return t1, t2, await db.petty_cash_transactions.count_documents({"description": "Bensin"}), \

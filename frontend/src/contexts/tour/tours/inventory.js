@@ -119,7 +119,7 @@ const inventoryOpnameTour = {
     {
       target: "[data-testid='opname-list-page']",
       title: "Stock Opname",
-      content: "**Stock count fisik** untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang.",
+      content: "**Stock count fisik** untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang atau keuangan.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -133,7 +133,7 @@ const inventoryOpnameTour = {
     {
       target: "[data-testid='opn-table-card']",
       title: "Daftar Sesi Opname",
-      content: "Status sesi:\n\n• **Dalam Proses** — hasil hitung masih bisa diisi\n• **Menunggu Approval** — selisih di atas batas, stok belum berubah sampai manajer gudang mengesahkan\n• **Posted** — stok sudah disesuaikan",
+      content: "Status sesi:\n\n• **Dalam Proses** — hasil hitung masih bisa diisi\n• **Menunggu Approval** — selisih di atas batas, stok belum berubah sampai manajer gudang atau keuangan mengesahkan\n• **Posted** — stok sudah disesuaikan",
       placement: "top",
     },
     {

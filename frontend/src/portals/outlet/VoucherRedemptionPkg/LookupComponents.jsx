@@ -81,7 +81,7 @@ function VoucherCard({ voucher, onSelect, selected }) {
         <div className="text-xs font-medium">{(voucher.points_used || 0).toLocaleString()} pts</div>
         {days !== null && (
           <div className={`text-xs ${ days <= 7 ? "text-red-700 dark:text-red-400 font-semibold" : "text-muted-foreground" }`}>
-            {days <= 0 ? "Kedaluwarsa" : `${days} hari lagi`}
+            {days < 0 ? "Kedaluwarsa" : days === 0 ? "Hari terakhir" : `${days} hari lagi`}
           </div>
         )}
       </div>
@@ -140,7 +140,7 @@ function TodayLog({ items, loading, onRefresh }) {
                   <span className="text-muted-foreground ml-2">{fmtTime(item.claimed_at)}</span>
                 </div>
                 {item.benefit_label && <div className="mt-0.5 truncate">{item.benefit_label}</div>}
-                <div className="text-muted-foreground mt-0.5 truncate">{item.customer_name || "-"}</div>
+                <div className="text-muted-foreground mt-0.5 truncate">{item.customer_name || (item.voucher_type === "company" ? "Tanpa nama pelanggan" : "-")}</div>
                 {item.voucher_code && (
                   <span className="mt-0.5 block text-xs tracking-wider text-muted-foreground">{item.voucher_code}</span>
                 )}

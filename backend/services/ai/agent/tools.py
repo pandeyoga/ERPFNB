@@ -109,7 +109,7 @@ TOOL_DEFS: list[dict] = [
             "metrik sum/avg/min/max/count/count_distinct/median, sort, limit). Otomatis dibatasi ke toko yang boleh "
             "diakses pengguna. Kolom id (outlet_id, vendor_id, item_id, coa_id, …) diberi nama otomatis (<kolom>_name). "
             "export=xlsx|csv → file lengkap untuk diunduh pengguna (sampai 50.000 baris). Untuk angka resmi ikuti kamus "
-            "metrik (mis. revenue = sales_daily status validated)."),
+            "metrik (mis. revenue = net_sales di sales_daily status validated)."),
         "input_schema": {**{"type": "object", "properties": {
             "dataset": {"type": "string"},
             "period": {"type": "string", "description": "today|yesterday|last_7d|last_30d|this_week|last_week|mtd|last_month|qtd|last_quarter|ytd|last_year (relatif, WIB)"},

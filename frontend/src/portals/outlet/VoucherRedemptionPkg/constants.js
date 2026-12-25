@@ -10,7 +10,7 @@ import {
   CheckCircle2, XCircle,
   AlertTriangle,
 } from "lucide-react";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, isoDateJakarta } from "@/lib/format";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -28,6 +28,7 @@ const STATUS_CONFIG = {
   already_claimed:  { label: "Sudah Diklaim",       icon: XCircle,      color: "text-red-700 dark:text-red-400",     bg: "bg-red-50 border-red-200" },
   invalid:          { label: "Kode Tidak Valid",    icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400",  bg: "bg-amber-50 border-amber-200" },
   benefit_unset:    { label: "Isi Voucher Belum Diatur", icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400", bg: "bg-amber-500/10 border-amber-500/30" },
+  ambiguous:        { label: "Pilih Jenis Voucher", icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400", bg: "bg-amber-500/10 border-amber-500/30" },
   customer_mismatch:{ label: "Bukan Milik Customer",icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400",  bg: "bg-amber-50 border-amber-200" },
 };
 
@@ -37,8 +38,8 @@ const STEP = { LOOKUP: 0, VERIFY: 1, CONFIRM: 2, SUCCESS: 3 };
 const fmtTime = (dt) => (dt ? fmtDate(dt, "HH:mm") : "-");
 function daysUntil(dt) {
   if (!dt) return null;
-  const diff = Math.ceil((new Date(dt) - Date.now()) / 86400000);
-  return diff;
+  // berlaku sampai akhir hari terakhirnya (WIB): 0 = hari ini hari terakhir, negatif = sudah lewat
+  return Math.round((new Date(isoDateJakarta(new Date(dt))) - new Date(isoDateJakarta())) / 86400000);
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────

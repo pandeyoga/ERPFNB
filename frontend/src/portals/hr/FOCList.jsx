@@ -4,6 +4,7 @@ import { Plus, Coffee } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -188,8 +189,8 @@ function FOCFormDialog({ open, onOpenChange, outlets, onCreated }) {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-foc-amount">Nominal (Rp) *</Label>
-              <Input id="hr-foc-amount" type="number" min="0" step="1000" value={form.amount}
-                      onChange={(e) => setForm(f => ({ ...f, amount: e.target.value }))}
+              <MoneyInput id="hr-foc-amount" value={form.amount}
+                      onValueChange={(v) => setForm(f => ({ ...f, amount: v }))}
                       data-testid="hr-foc-amount" />
             </div>
             <div className="space-y-1">

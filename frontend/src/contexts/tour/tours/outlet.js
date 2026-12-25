@@ -104,7 +104,7 @@ const outletEndOfDayWorkflowTour = {
     {
       target: "[data-testid='eod-step-close']",
       title: "Langkah 4: Tutup Hari",
-      content: "Unggah slip setoran, lalu **Submit Daily Close**. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
+      content: "**Hitung uang tunai di laci**, unggah slip setoran, lalu **Submit Daily Close**. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
       placement: "top",
       variant: "tip",
     },
@@ -133,7 +133,7 @@ const outletCRMHubTour = {
     {
       target: "[data-testid='crm-quick-actions']",
       title: "Quick Actions",
-      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — tukar poin/voucher\n• **Daftar Reservasi** — lihat semua",
+      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — pakai voucher member atau voucher perusahaan\n• **Daftar Reservasi** — lihat semua",
       placement: "bottom",
     },
     {
@@ -270,7 +270,7 @@ const outletDailyCloseTour = {
     {
       target: "body",
       title: "Daily Close",
-      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai, dan **uang tunai di laci** sudah dihitung sebelum bisa close.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -301,7 +301,7 @@ const outletPettyCashTour = {
     {
       target: "body",
       title: "Kategori & Bukti",
-      content: "Kategori yang tersedia:\n\n• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak\n• **Transport** — ongkir\n• **Lain-lain** — wajib ada keterangan\n\nSelalu upload foto nota!",
+      content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Selalu lampirkan foto struk.",
       placement: "center",
       variant: "tip",
     },
@@ -398,7 +398,7 @@ const outletStockCheckTour = {
     {
       target: "[data-testid='stock-check-opname']",
       title: "Mulai Opname",
-      content: "Klik untuk memulai **stok opname**. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
+      content: "Klik untuk memulai **stok opname**. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang atau keuangan dulu.",
       placement: "left",
       variant: "tip",
     },
@@ -464,7 +464,7 @@ const outletLoyaltyPointsTour = {
   steps: [
     { target: "[data-testid='cashier-phone-input']", title: "Cari Member", content: "Masukkan **nomor HP** member lalu cari — sistem menampilkan data & saldo poin member.", placement: "bottom", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='cashier-amount-input']", title: "Nilai Transaksi", content: "Isi **nominal belanja** — preview poin yang akan didapat muncul otomatis sesuai rule.", placement: "bottom" },
-    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Konfirmasi sukses akan ditampilkan.", placement: "top", variant: "tip" },
+    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Member baru juga dikirimi **tautan untuk membuat sandi** lewat WhatsApp; hasil kirimnya terlihat di layar ini.", placement: "top", variant: "tip" },
   ],
 };
 

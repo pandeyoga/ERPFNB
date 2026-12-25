@@ -4,7 +4,7 @@
  */
 
 /** Harga baris PR disimpan sebagai `est_cost` (PRForm); nama lain = data lama / draf restock. */
-export const lineCost = (ln) => Number(ln.est_cost ?? ln.unit_cost ?? ln.estimated_price ?? 0);
+export const lineCost = (ln) => Number(ln.est_cost || ln.unit_cost || ln.estimated_price || 0);
 export const lineName = (ln) => ln.item_name || ln.name || "";
 const remainingOf = (ln) => Number(ln.qty_remaining ?? ln.qty ?? 0);
 const sameText = (a, b) => (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
@@ -42,8 +42,9 @@ export function consolidateByOutlet(prs, units = {}) {
     for (const raw of openPrLines(pr)) {
       const ln = toBase(raw, units[raw.item_id]);
       const k = `${ln.item_id || lineName(ln).trim().toLowerCase()}|${ln.unit.trim().toLowerCase()}`;
-      const cur = g.byItem.get(k) || { ...ln, qty: 0, total_cost: 0, pr_refs: [], sources: [] };
+      const cur = g.byItem.get(k) || { ...ln, qty: 0, priced_qty: 0, total_cost: 0, pr_refs: [], sources: [] };
       cur.qty = r6(cur.qty + ln.qty);
+      if (ln.unit_cost > 0) cur.priced_qty += ln.qty;
       cur.total_cost += ln.qty * ln.unit_cost;
       cur.pr_refs.push(...ln.pr_refs);
       cur.sources.push(pr.doc_no);
@@ -52,8 +53,9 @@ export function consolidateByOutlet(prs, units = {}) {
   }
   return [...groups.values()].map(({ byItem, ...g }) => {
     // rata-rata dibulatkan ke sen; totalnya dari harga yang dibulatkan itu supaya sama dengan total PO-nya
-    const lines = [...byItem.values()].map((l) => {
-      const unit_cost = l.qty > 0 ? r2(l.total_cost / l.qty) : 0;
+    // (PR yang harganya belum diketahui tidak ikut dirata-rata: bukan Rp 0)
+    const lines = [...byItem.values()].map(({ priced_qty, ...l }) => {
+      const unit_cost = priced_qty > 0 ? r2(l.total_cost / priced_qty) : 0;
       return { ...l, unit_cost, total_cost: l.qty * unit_cost };
     });
     return { ...g, lines, total: lines.reduce((s, l) => s + l.total_cost, 0) };

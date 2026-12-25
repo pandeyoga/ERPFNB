@@ -216,7 +216,8 @@ async def _readers(ctx) -> dict:
         "ar_invoices": [{k: v for k, v in i.items() if k in ("subtotal", "tax_amount", "total_amount", "paid_amount",
                                                             "outstanding", "credited_amount", "credited_offset",
                                                             "written_off_amount", "lines")} for i in invs],
-        "ar_list": (await invoice.list_invoices())[0],
+        "ar_list": [{k: v for k, v in i.items() if k != "draft_version"}      # nomor versi draf, bukan uang (M-473)
+                    for i in (await invoice.list_invoices())[0]],
         "ap_aging": await ap.ap_aging(as_of="2026-12-13"),
         "ap_sub": {"balance": (await ap.ap_subledger_balance())["balance"]},
         "ap_list": (await ap.list_ap_ledgers())[0],

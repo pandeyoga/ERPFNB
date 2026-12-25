@@ -23,8 +23,10 @@ import LoyaltyPointsEntry from "./LoyaltyPointsEntry";
 import ReservationList from "./ReservationList";
 import ReservationForm from "./ReservationForm";
 import CRMHub from "./CRMHub";
+import SiteMessages from "./SiteMessages";
 import EndOfDayWorkflow from "./EndOfDayWorkflow";
 import OutletBudgetTracker from "./OutletBudgetTracker";
+import WorkdaysPage from "./WorkdaysPage";
 import { OutletScopeProvider } from "./OutletScopeContext";
 import { useLayoutEffect, useState } from "react";
 import OutletScopeHeader, { OutletScopeCompact } from "./OutletScopeHeader";
@@ -75,6 +77,8 @@ export default function OutletPortal() {
             untuk tautan lama; halaman menampilkan banner ke /outlet/end-of-day. */}
         <Route path="daily-close" element={<LegacyRedirect to="/outlet/end-of-day?step=3" />} />
         <Route path="end-of-day" element={g("outlet.daily_close.execute", <EndOfDayWorkflow />)} />
+        {/* M-362: dasar pembagian service charge, diisi manajer toko sebulan sekali */}
+        <Route path="workdays" element={g("outlet.manager", <WorkdaysPage />)} />
         <Route path="opname" element={<Navigate to="/inventory/opname" replace />} />
         <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
@@ -83,6 +87,7 @@ export default function OutletPortal() {
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
         <Route path="voucher-redeem" element={g("loyalty.redemption.create", g("loyalty.read", <VoucherRedemption />))} />
         <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />
+        <Route path="site-messages" element={g("crm.site_message.manage", <SiteMessages />)} />
         <Route path="reservations" element={g(["reservations.read", "outlet.manager", "reservations.manage"], <ReservationList />)} />
         <Route path="reservations/new" element={g(["reservations.create", "outlet.manager", "reservations.manage"], <ReservationForm />)} />
         <Route path="reservations/:id/edit" element={g(["reservations.manage", "outlet.manager"], <ReservationForm />)} />

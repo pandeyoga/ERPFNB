@@ -21,9 +21,11 @@ def slip_lines(emp: dict) -> dict:
     allowances = emp.get("allowances") if isinstance(emp.get("allowances"), list) else []
     hours = f"{float(emp.get('overtime_hours') or 0):g}".replace(".", ",")
     bpjs = emp.get("bpjs_detail") or {}
+    partial = emp.get("active_note")          # M-367: masuk/keluar di tengah bulan
+    days = f"{emp.get('active_days')} dari {emp.get('month_days')} hari"
     return {
         "earnings": _lines([
-            ("Gaji Pokok", read_cents(emp, "basic")),
+            (f"Gaji Pokok ({days})" if partial else "Gaji Pokok", read_cents(emp, "basic")),
             *((a.get("name") or "Tunjangan", read_cents(a, "amount")) for a in allowances),
             (f"Lembur {hours} jam", read_cents(emp, "overtime_pay")),
             ("Service Charge", read_cents(emp, "service_share")), ("Insentif", read_cents(emp, "incentive_share")),
@@ -35,6 +37,9 @@ def slip_lines(emp: dict) -> dict:
             ("Cicilan Kasbon", read_cents(emp, "advance_repayment")),
         ], cut),
         "total_earnings": cents_to_float(gross), "total_deductions": cents_to_float(cut),
+        "note": " ".join(n for n in (
+            f"{partial[0].upper()}{partial[1:]}: gaji pokok dan tunjangan dihitung {days}." if partial else None,
+            emp.get("advance_note")) if n) or None,
     }
 
 

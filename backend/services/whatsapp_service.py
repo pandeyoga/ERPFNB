@@ -53,6 +53,8 @@ def _normalize_phone(phone: str) -> str:
     # Indonesian heuristic: '0...' \u2192 '62...'
     if digits.startswith("0"):
         digits = "62" + digits[1:]
+    elif digits.startswith("620"):            # "+62 (0)812…" / "62 0812…"
+        digits = "62" + digits[3:]
     elif digits.startswith("8") and not has_plus:
         digits = "62" + digits
     return "+" + digits
@@ -89,6 +91,27 @@ async def get_provider_info() -> dict:
         "provider": provider or "unset",
         "configured": await is_configured(),
     }
+
+
+_REASONS = (   # potongan jawaban penyedia → sebab & jalan keluarnya untuk staf
+    ("token", "Token WhatsApp salah atau sudah diganti. Minta admin memperbaruinya di Integrations › WhatsApp."),
+    ("disconnected", "HP pengirim WhatsApp tidak tersambung. Minta admin menyambungkannya lagi di Fonnte."),
+    ("quota", "Kuota pesan WhatsApp habis. Minta admin menambah paket Fonnte."),
+    ("target", "Nomor tujuan tidak bisa menerima WhatsApp. Periksa nomornya."),
+)
+
+
+def explain(result: dict) -> Optional[str]:
+    """Hasil `send_message` yang gagal → kalimat untuk staf (sebab + jalan keluar), tanpa nomor maupun token."""
+    if result.get("sent"):
+        return None
+    status, err = result.get("status"), str(result.get("error") or "")
+    if status in ("not_configured", "unknown_provider"):
+        return "WhatsApp belum aktif."
+    if status == "error":
+        return "Layanan WhatsApp tidak menjawab."
+    low = err.lower()
+    return next((text for key, text in _REASONS if key in low), f"Ditolak layanan WhatsApp: {err[:120] or status}")
 
 
 # ---------------------------------------------------------------------------
@@ -135,8 +158,8 @@ async def send_message(
         if provider == "meta":
             return await _send_meta(normalized, text, media_url=media_url)
     except Exception as e:  # noqa: BLE001
-        logger.exception("whatsapp send_message failed")
-        return {"sent": False, "status": "error", "provider": provider, "error": str(e)[:300], "to": normalized}
+        logger.warning("whatsapp send_message failed: %s", type(e).__name__)
+        return {"sent": False, "status": "error", "provider": provider, "error": type(e).__name__, "to": normalized}
 
     return {"sent": False, "status": "unknown_provider", "provider": provider, "to": normalized}
 
@@ -145,12 +168,13 @@ async def send_message(
 # Fonnte (https://docs.fonnte.com/)
 # ---------------------------------------------------------------------------
 async def _send_fonnte(to: str, text: str, *, media_url: Optional[str] = None) -> dict:
-    token = await get_setting("FONNTE_API_TOKEN")
+    token = ((await get_setting("FONNTE_API_TOKEN")) or "").strip()
     if not token:
         return {"sent": False, "status": "not_configured", "provider": "fonnte", "to": to}
-    # Fonnte expects digits without '+'
+    # Fonnte expects digits without '+'. `countryCode` bawaannya 62 (nomor diawali 0 diganti 62); "0" = nomor dikirim apa
+    # adanya, dipakai untuk nomor luar negeri yang sudah lengkap dengan kode negaranya.
     target = to.lstrip("+")
-    payload: dict[str, Any] = {"target": target, "message": text}
+    payload: dict[str, Any] = {"target": target, "message": text, "countryCode": "62" if target.startswith("62") else "0"}
     if media_url:
         payload["url"] = media_url
     try:
@@ -162,18 +186,20 @@ async def _send_fonnte(to: str, text: str, *, media_url: Optional[str] = None) -
                 headers={"Authorization": token},
             ) as resp:
                 data = await resp.json(content_type=None)
-                ok = bool(data.get("status")) if isinstance(data, dict) else False
+                data = data if isinstance(data, dict) else {}
+                ok = data.get("status") is True
+                ids = data.get("id")                     # satu nomor tujuan → daftar berisi satu id
                 return {
                     "sent": ok,
                     "status": "ok" if ok else "fonnte_error",
                     "provider": "fonnte",
-                    "provider_message_id": (data or {}).get("id") if ok else None,
-                    "error": None if ok else str(data),
+                    "provider_message_id": (ids[0] if isinstance(ids, list) and ids else ids) if ok else None,
+                    "error": None if ok else str(data.get("reason") or f"HTTP {resp.status}").replace(token, "***")[:300],
                     "to": to,
                 }
-    except Exception as e:  # noqa: BLE001
-        logger.exception("fonnte send failed")
-        return {"sent": False, "status": "error", "provider": "fonnte", "error": str(e)[:300], "to": to}
+    except Exception as e:  # noqa: BLE001 — jenis galatnya saja: isinya tidak boleh membawa token/nomor ke log
+        logger.warning("fonnte send failed: %s", type(e).__name__)
+        return {"sent": False, "status": "error", "provider": "fonnte", "error": type(e).__name__, "to": to}
 
 
 # ---------------------------------------------------------------------------

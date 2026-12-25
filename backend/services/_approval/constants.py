@@ -1,6 +1,6 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
 
-from core.enums import ArStatus, PayStatus, payment_only
+from core.enums import ArStatus, GrStatus, PayStatus, payment_only
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 
@@ -26,6 +26,11 @@ ENTITY_FILTERS: dict[str, dict] = {
     "stock_adjustment": {"waste_report": {"$ne": True}},
     "stock_waste": {"waste_report": True},
     "payment_cancellation": payment_only({"status": PayStatus.PAID}),
+    # M-364/M-365: tanpa penerima (toko tanpa karyawan, target tidak tercapai) = tidak ada yang bisa disetujui
+    "service_charge": {"allocations.0": {"$exists": True}},
+    "incentive_run": {"allocations.0": {"$exists": True}},
+    "gr_price_variance": {"status": GrStatus.POSTED},
+    "ar_invoice_send": {"returned_at": None},
 }
 
 
@@ -33,7 +38,15 @@ def entity_view(entity_type: str, doc: dict) -> dict:
     """Dokumen seperti dibaca aturan persetujuan (`authority.decide`, antrean). Satu dokumen bisa menunggu keputusan yang
     bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
     if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
-        return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+        waiting = doc.get("status") == ArStatus.DRAFT and not doc.get("returned_at")      # dikembalikan = giliran pembuatnya
+        return {**doc, "status": "submitted"} if waiting else doc
+    if entity_type == "transfer_shortage":          # M-197: yang melaporkan kurang = penerimanya, di toko tujuan
+        return {**doc, "created_by": doc.get("received_by") or doc.get("created_by"), "outlet_id": doc.get("to_outlet_id"),
+                "created_by_name": None, "submitted_at": doc.get("shortage_at"),
+                "sod_user_ids": sorted({i for i in (*(doc.get("sod_user_ids") or []), doc.get("created_by"), doc.get("sent_by")) if i})}
+    if entity_type == "gr_price_variance":          # M-160: GR-nya sudah diposting; yang menunggu = selisih harga invoicenya
+        waiting = doc.get("status") == GrStatus.POSTED and doc.get("match_status") == "variance"
+        return {**doc, "status": "submitted"} if waiting else doc
     if entity_type == "payment_cancellation":       # M-467: yang diputus = pengajuan batalnya; pengaju ≠ pembuat Payment
         status = doc.get("cancellation_status") if doc.get("status") == PayStatus.PAID else doc.get("status")
         return {**doc, "status": status, "approval_chain": [], "created_by": doc.get("cancellation_requested_by"),
@@ -44,6 +57,12 @@ def entity_view(entity_type: str, doc: dict) -> dict:
 ENTITY_STATUS_FIELD: dict[str, str] = {
     "budget": "approval_status",   # budgets use approval_status, not status
     "transfer_shortage": "shortage_status",   # M-197: kirimannya sendiri sudah `received`
+}
+
+# Status "menunggu keputusan" jenis yang tidak memakai submitted/awaiting_approval (`authority.pending_statuses`)
+ENTITY_PENDING: dict[str, tuple[str, ...]] = {
+    "service_charge": ("calculated",),   # dihitung HR, menunggu manajer keuangan (M-364)
+    "incentive_run": ("calculated",),    # M-365
 }
 
 # Human-readable labels for all entity types

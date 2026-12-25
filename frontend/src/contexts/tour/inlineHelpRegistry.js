@@ -127,7 +127,7 @@ export const inlineHelpRegistry = {
   },
   "opname-status": {
     title: "Status Opname",
-    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
+    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang atau keuangan harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
   },
   "movement-types": {
     title: "Movement Types",
@@ -169,11 +169,11 @@ export const inlineHelpRegistry = {
   },
   "outlet-eod-submit": {
     title: "Tutup Hari",
-    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
+    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• **Uang tunai di laci** sudah dihitung. Angka pembandingnya tampil sesudah hitungan disimpan, dan selisih wajib diberi alasan\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
   },
   "petty-cash-purpose": {
     title: "Kategori Petty Cash",
-    content: "• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak tanpa PO\n• **Transport** — ongkos kirim\n• **Lain-lain** — wajib ada keterangan\n\nSelalu lampirkan foto nota/struk sebagai bukti.",
+    content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis sesuai daftar dari keuangan.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Lampirkan foto struk sebagai bukti.",
   },
   "reservation-status": {
     title: "Status Reservasi",
@@ -181,7 +181,7 @@ export const inlineHelpRegistry = {
   },
   "end-of-day-flow": {
     title: "Alur End-of-Day",
-    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — submit laporan penutupan\n\nSemua langkah harus diisi sebelum submit.",
+    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — hitung uang laci, unggah slip setoran, lalu tutup hari\n\nSemua langkah harus diisi sebelum submit.",
   },
 
   // ===================== HR =====================
@@ -201,7 +201,7 @@ export const inlineHelpRegistry = {
   // ===================== OWNER/EXECUTIVE =====================
   "cash-position-note": {
     title: "Komposisi Cash Position",
-    content: "Total kas group = Bank + Petty Cash + E-Wallet\n\n• **Bank**: saldo rekening perusahaan\n• **Petty Cash**: kas kecil di tiap outlet\n• **E-Wallet**: GoPay/OVO/QRIS business\n\nUpdate otomatis dari payment + daily close.",
+    content: "Total kas group = Bank + Kas di tangan + Petty Cash + E-Wallet, **menurut pembukuan** (jurnal yang sudah diposting).\n\n• **Kas di tangan**: uang tunai toko yang belum disetor\n• **Petty Cash**: kas kecil di tiap toko\n• **Menurut bank**: saldo akhir mutasi bank terakhir yang diunggah, beserta selisihnya\n\nUang tunai atau kartu/QRIS yang terlalu lama belum masuk bank diberi peringatan.",
   },
   "approval-urgency": {
     title: "Prioritas Approval",
@@ -244,8 +244,8 @@ export const inlineHelpRegistry = {
     content: "Hak cuti per tahun:\n\n• **Tahunan** — 12 hari (pro-rata bulan pertama)\n• **Sakit** — tidak terbatas (surat dokter >2 hari)\n• **Darurat** — pernikahan, duka cita, kelahiran\n\nSaldo ditampilkan di header form pengajuan.",
   },
   "hr-service-charge-list": {
-    title: "Service Charge Periods",
-    content: "Setiap periode SC menampilkan:\n\n• **Total Sales** — dasar perhitungan SC\n• **Total SC** — 5% dari net sales (sesuai policy)\n• **Distribusi** — per karyawan berdasarkan kehadiran & level\n\nKlik **Hitung SC** untuk generate distribusi periode baru.",
+    title: "Service charge per bulan",
+    content: "Service charge yang diterima toko dari penjualan tervalidasi, dikurangi potongan L&B dan L&D, lalu dibagi ke karyawan toko itu.\n\n1. **Manajer toko** mengisi hari kerja tiap orang di Outlet › Hari Kerja, lalu mengirimnya ke HR\n2. **HR** memeriksa lewat tombol Hari Kerja (pembetulan tercatat), lalu menghitung\n3. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan\n\nBagian tiap orang = hari kerjanya dibagi jumlah hari kerja semua orang di toko itu. Hari kerja yang belum lengkap menahan hitungan. Toko yang belum punya karyawan bisa dihitung, tetapi ditahan sampai karyawannya diisi.",
   },
   "hr-payroll-list": {
     title: "Daftar Siklus Payroll",
@@ -259,15 +259,15 @@ export const inlineHelpRegistry = {
   // Phase 5A: Additional HR InlineHelp entries
   "hr-payroll-cycles": {
     title: "Siklus Payroll Bulanan",
-    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari salary master\n• **Service Share** (jika ada distribusi)\n• **Incentive** yang di-post bulan ini\n• **Deductions**: kasbon, BPJS, PPh21\n\nGenerate payroll di awal bulan untuk periode bulan sebelumnya.",
+    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari Salary Master. Karyawan yang masuk atau keluar di tengah bulan dihitung per hari kalender, misalnya 22 dari 31 hari, menurut Tanggal Masuk dan Tanggal Keluar di data Karyawan\n• **Service charge** dan **insentif** yang sudah dibukukan bulan ini\n• **Potongan**: kasbon, BPJS, PPh 21. Cicilan kasbon yang melebihi sisa gaji dipotong sebagian, sisanya pindah ke bulan berikutnya\n\nPayroll dengan gaji bersih minus tidak bisa disetujui. Sebab dan cara membetulkannya tertulis di detail payroll.\n\nPayroll Desember, dan payroll bulan seorang karyawan keluar, menghitung PPh 21 dari gaji setahun. Payroll bulan-bulan sebelumnya di tahun itu harus sudah ada dan diposting. Bila sebagian tahun digaji di luar aplikasi, hitung bulan itu dengan cara lama.\n\nBuat payroll di awal bulan untuk bulan sebelumnya.",
   },
   "hr-salary-master": {
     title: "Salary Master Configuration",
-    content: "Master komponen gaji per karyawan:\n\n• **Gaji Pokok** — basic salary\n• **Tunjangan** — jabatan, makan, transport, kesehatan\n• **BPJS** — enrolled/tidak + employee share\n• **PTKP Status** — untuk kalkulasi PPh21\n\nImport via Excel untuk bulk update atau edit manual satu-satu.",
+    content: "Master komponen gaji per karyawan:\n\n• **Gaji Pokok** — basic salary\n• **Tunjangan** — jabatan, makan, transport, kesehatan\n• **BPJS** — terdaftar atau tidak. Isi **Iuran BPJS mulai** atau **terakhir** bila iurannya tidak ikut bulan masuk atau bulan keluar\n• **PTKP Status** — untuk kalkulasi PPh21\n\nImport via Excel untuk bulk update atau edit manual satu-satu.",
   },
   "hr-compensation-hub": {
     title: "Compensation",
-    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (disetujui HR, dicairkan keuangan, dipotong saat payroll)\n• **Service Charge** — distribusi SC dari penjualan\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
+    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (disetujui HR, dicairkan keuangan, dipotong saat payroll)\n• **Service Charge** — dibagi ke karyawan toko menurut hari kerjanya\n\nService charge dan insentif dihitung HR, lalu disetujui dan dibukukan manajer keuangan di **Keuangan › Uang Karyawan**. Selesaikan keduanya sebelum membuat payroll supaya ikut terbayar.\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
   },
   "hr-job-applications": {
     title: "Job Applications",
@@ -279,17 +279,17 @@ export const inlineHelpRegistry = {
   },
   "hr-incentive-schemes": {
     title: "Incentive Schemes",
-    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan (mis: 1%)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang (scale up bonus)\n\nSetiap scheme bisa di-assign ke **karyawan spesifik** atau **outlet tertentu**.",
+    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan (mis: 1%)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang\n\nSetiap skema wajib punya **penerima** dan bisa dibatasi ke satu outlet. Persen di atas batas insentif ditolak saat disimpan.",
   },
   "hr-incentive-runs": {
-    title: "Incentive Calculation Runs",
-    content: "Run = proses hitung insentif untuk 1 periode:\n\n• Pilih **scheme** yang akan dijalankan\n• Pilih **period** (YYYY-MM)\n• Sistem hitung berdasarkan actual sales\n• Review hasil → **Post** ke jurnal\n\nSetelah di-post, insentif ter-record di GL dan siap dibayar.",
+    title: "Hitungan insentif",
+    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, insentifnya ditahan sampai HR menghitung ulang. Yang sudah diposting bisa dibatalkan selama payroll-nya belum disetujui.",
   },
 
   // ===================== EXECUTIVE =====================
   "exec-kpi-overview": {
     title: "KPI Sales Analytics",
-    content: "KPI realtime untuk seluruh grup FnB Group (ikut filter brand/outlet):\n\n• **Sales Hari Ini / WTD / MTD** — daily sales tervalidasi\n• **Inventory Value** — nilai stok terkini\n• **AP Exposure** — hutang dagang outstanding\n• **Pending Validation** & **Opname Aktif** — pekerjaan yang belum selesai\n\nKlik kartu untuk drill-down ke sumber data.",
+    content: "KPI untuk seluruh grup FnB Group (ikut filter brand/outlet):\n\n• **Revenue Hari Ini / Minggu Ini / Bulan Ini** — tanpa service charge & pajak; angka bulanan sama dengan Laba Rugi\n• **Inventory Value** — nilai stok terkini\n• **AP Exposure** — hutang dagang outstanding\n• **Pending Validation** & **Opname Aktif** — pekerjaan yang belum selesai\n\nKlik kartu untuk drill-down ke sumber data.",
   },
   "exec-overview": {
     title: "Executive Overview",
@@ -307,7 +307,7 @@ export const inlineHelpRegistry = {
   // ===================== OWNER =====================
   "owner-cockpit-kpi": {
     title: "KPI Kritis Owner",
-    content: "4 angka paling penting untuk owner:\n\n• **Cash Today** — total kas group saat ini\n• **MTD Revenue** — pendapatan bulan ini\n• **AP 7 Days** — hutang jatuh tempo 7 hari ke depan\n• **Anomalies** — alert AI yang perlu perhatian\n\nKlik kartu untuk masuk ke detail.",
+    content: "4 angka paling penting untuk owner:\n\n• **Saldo kas & bank** — menurut pembukuan\n• **Revenue MTD** — pendapatan bulan ini, sama dengan Laba Rugi\n• **AP 7 Days** — hutang jatuh tempo 7 hari ke depan\n• **Anomalies** — alert AI yang perlu perhatian\n\nKlik kartu untuk masuk ke detail.",
   },
   "owner-daily-briefing": {
     title: "AI Daily Briefing",

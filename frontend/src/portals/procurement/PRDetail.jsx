@@ -26,7 +26,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
 import PrDraftActions from "./PrDraftActions";
-import { hasPrice, linePrice, linesTotal, namesOf, priceSourceLabel, withoutPrice } from "./zeroPrice";
+import { estimateTotal, hasPrice, linePrice, linesTotal, namesOf, priceSourceLabel, withoutPrice } from "./zeroPrice";
 
 export default function PRDetail() {
   const { id } = useParams();
@@ -58,7 +58,7 @@ export default function PRDetail() {
   async function approve() {
     const d = viewerDecision(state?.viewer);
     if (!(await confirmApprove({ label: "Purchase Request", title: docNo, outlet: outletName,
-      amount: unpriced.length ? `belum diketahui (belum ada harga: ${namesOf(unpriced)})` : totalEst,
+      amount: unpriced.length ? `belum diketahui (belum ada harga: ${namesOf(unpriced)})` : linesTotal(pr.lines), amountLabel: "Perkiraan nominal",
       step: state?.has_workflow ? d.stepLabel : null, nextStep: d.nextStepLabel, warning: d.warning }))) return;
     try {
       setActing(true);
@@ -112,7 +112,7 @@ export default function PRDetail() {
   const outletName = outlets.find(o => o.id === pr.outlet_id)?.name || pr.outlet_name || "—";
   // Approve/Reject hanya relevan selama PR masih menunggu approval
   const isPending = ["submitted", "awaiting_approval"].includes(pr.status);
-  const totalEst = linesTotal(pr.lines);
+  const totalEst = estimateTotal(pr.lines || []);
   const unpriced = withoutPrice(pr.lines);      // M-126: nilainya tidak diketahui, bukan Rp 0
 
   const docNo = pr.doc_no || "PR tanpa nomor";
@@ -169,7 +169,7 @@ export default function PRDetail() {
       {(state?.has_workflow || (isPending && viewerDecision(state?.viewer).blocked)) && (
         <div className="glass-card p-4" data-testid="pr-approval-progress-card">
           <h3 className="text-sm md:text-base font-semibold mb-3">Progres approval</h3>
-          <ApprovalProgress state={state} />
+          <ApprovalProgress state={state} amountLabel="Total Estimasi" />
           {isPending && <ApprovalNote viewer={state.viewer} id="pr-approval-note" testId="pr-approval-step-info" />}
         </div>
       )}
@@ -205,8 +205,8 @@ export default function PRDetail() {
             <tr className="font-semibold" data-testid="pr-totals-row">
               <td colSpan={progress === "none" ? 4 : 5} className="px-4 py-3 text-right">Total Estimasi</td>
               <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">
-                {fmtRp(totalEst)}
-                {unpriced.length > 0 && <span className="block text-xs font-normal text-amber-800 dark:text-amber-400">belum termasuk {unpriced.length} barang tanpa harga</span>}
+                {totalEst.text}
+                {totalEst.note && <span className="block text-xs font-normal text-amber-800 dark:text-amber-400">{totalEst.note}</span>}
               </td>
               <td />
             </tr>

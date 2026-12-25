@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,17 +22,39 @@ import useOutletScope from "@/hooks/useOutletScope";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { canDecideOwn, hasSodOverride } from "../cashBankShared";
+import { canDecideOwn, hasSodOverride, isComposer } from "../cashBankShared";
 
-/** Draf invoice dikirim pemegang izin kirim, dan selalu orang lain dari pembuatnya (M-473; server: `enforce_sod`). */
-export const canSendInvoice = (user, inv) => inv.status === "draft" && permitted(user, "finance.ar.send") && canDecideOwn(user, inv);
+/** Draf invoice dikirim pemegang izin kirim, dan selalu orang lain dari yang membuat atau mengubahnya (M-473; server: `enforce_sod`). */
+export const canSendInvoice = (user, inv) => inv.status === "draft" && !inv.returned_at && permitted(user, "finance.ar.send") && canDecideOwn(user, inv);
+
+/** Mengembalikan ke pembuatnya = hak yang sama dengan mengirim; draf buatan sendiri cukup diubah atau dibatalkan. */
+export const canReturnDraft = (user, inv) => canSendInvoice(user, inv) && inv.created_by !== user?.id;
+export const canResubmitDraft = (user, inv) => inv.status === "draft" && !!inv.returned_at
+  && permitted(user, ["finance.ar.create", "finance.ar.update"]);
+export const canCancelDraft = (user, inv) => inv.status === "draft" && (isComposer(user, inv) || permitted(user, "finance.ar.send"));
+
+/** Yang membuat draf belum layak ditagihkan (server: `_assert_billable`), atau null. */
+function draftProblem(form, total) {
+  if (!form.lines.length) return "Minimal 1 baris";
+  if (!form.customer_name && !form.customer_id) return "Nama customer wajib diisi";
+  const i = form.lines.findIndex((l) => !(l.description || "").trim());
+  if (i >= 0) return `Baris ${i + 1}: deskripsi wajib diisi`;
+  const noQty = form.lines.findIndex((l) => !(Number(l.qty) > 0));
+  if (noQty >= 0) return `Isi jumlah baris ${noQty + 1} (lebih dari 0)`;
+  return total > 0 ? null : "Total invoice masih Rp 0. Isi harga barisnya dulu";
+}
 
 /** Keterangan di draf untuk yang tidak bisa mengirimnya: siapa yang ditunggu. */
 export function DraftWaitNote({ invoice, user }) {
+  if (invoice.status === "draft" && invoice.returned_at) return (
+    <p className="text-xs text-amber-800 dark:text-amber-400 break-words" data-testid={`draft-returned-${invoice.invoice_no}`}>
+      Dikembalikan, perlu diperbaiki: {invoice.return_reason}
+    </p>
+  );
   if (invoice.status !== "draft" || canSendInvoice(user, invoice)) return null;
   return (
     <p className="text-xs text-muted-foreground" data-testid={`draft-wait-${invoice.invoice_no}`}>
-      {permitted(user, "finance.ar.send") ? "Draf Anda sendiri. Menunggu dikirim manajer keuangan lain" : "Menunggu dikirim manajer keuangan"}
+      {permitted(user, "finance.ar.send") ? "Anda membuat atau mengubah draf ini. Menunggu dikirim manajer keuangan lain" : "Menunggu dikirim manajer keuangan"}
     </p>
   );
 }
@@ -77,6 +100,14 @@ function useNonPkpGuard(terms, setForm) {
 }
 
 
+const blankInvoice = (scope, user) => ({
+  customer_id: "", customer_name: "", customer_npwp: "", customer_address: "",
+  channel: "b2b", invoice_date: todayJakartaISO(),
+  credit_terms_days: 30, notes: "", outlet_id: scope.level === "outlet" ? scope.outletId : "",
+  auto_post: hasSodOverride(user),
+  lines: [{ description: "", qty: 1, unit_price: 0, discount: 0, include_ppn: true, ppn_rate: 0.12 }],
+});
+
 export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const [customers, setCustomers] = useState([]);
   const { scopedOutlets: outlets } = useOutletScope("", { form: true }); // toko Master Data, bukan toko situs publik (M-475)
@@ -84,13 +115,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const { user } = useAuth();
   // SoD (P2-5 / L-42): terbit langsung = pembuat memposting invoicenya sendiri → hanya dengan izin pengecualian;
   // selain itu tersimpan sebagai draft dan diterbitkan ("Kirim invoice") pengguna keuangan lain
-  const [form, setForm] = useState({
-    customer_id: "", customer_name: "", customer_npwp: "", customer_address: "",
-    channel: "b2b", invoice_date: todayJakartaISO(),
-    credit_terms_days: 30, notes: "", outlet_id: scope.level === "outlet" ? scope.outletId : "",
-    auto_post: hasSodOverride(user),
-    lines: [{ description: "", qty: 1, unit_price: 0, discount: 0, include_ppn: true, ppn_rate: 0.12 }],
-  });
+  const [form, setForm] = useState(() => blankInvoice(scope, user));
   const [submitting, setSubmitting] = useState(false);
   const [loadingRefs, setLoadingRefs] = useState(false);
   const ppnTerms = usePpnTerms(form.invoice_date);
@@ -123,13 +148,14 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const total = subtotal + taxAmt;
 
   async function handleSubmit() {
-    if (!form.lines.length) { toast.error("Minimal 1 baris"); return; }
-    if (!form.customer_name && !form.customer_id) { toast.error("Customer wajib diisi"); return; }
+    const problem = draftProblem(form, total);
+    if (problem) { toast.error(problem); return; }
     setSubmitting(true);
     try {
       await api.post("/ar/invoices", form);
       toast.success(form.auto_post ? "Invoice berhasil dibuat"
         : "Invoice tersimpan sebagai draf. Menunggu dikirim manajer keuangan (orang lain dari pembuatnya)");
+      setForm(blankInvoice(scope, user));      // dibuka lagi = tagihan baru, bukan salinan yang baru tersimpan
       onCreated();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membuat invoice");
@@ -253,21 +279,21 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
                     ) },
                   { key: "qty", label: "Qty", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.qty}
-                        onChange={e => updateLine(ln._idx, "qty", parseFloat(e.target.value) || 1)}
+                      <QtyInput value={ln.qty}
+                        onValueChange={(v) => updateLine(ln._idx, "qty", v === "" ? "" : Number(v))}
                         className="text-sm text-right tabular-nums w-16"
                         aria-label={`Qty baris ${ln._idx + 1}`} data-testid={`line-qty-${ln._idx}`} />
                     ) },
                   { key: "unit_price", label: "Harga", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.unit_price}
-                        onChange={e => updateLine(ln._idx, "unit_price", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.unit_price}
+                        onValueChange={(v) => updateLine(ln._idx, "unit_price", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-28" aria-label={`Harga baris ${ln._idx + 1}`} data-testid={`line-price-${ln._idx}`} />
                     ) },
                   { key: "discount", label: "Diskon", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.discount}
-                        onChange={e => updateLine(ln._idx, "discount", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.discount}
+                        onValueChange={(v) => updateLine(ln._idx, "discount", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-24"
                         aria-label={`Diskon baris ${ln._idx + 1}`} data-testid={`line-discount-${ln._idx}`} />
                     ) },
@@ -503,8 +529,8 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
           </div>
           <div className="space-y-1">
             <Label htmlFor="ar-receipt-amount">Jumlah Diterima <span className="text-red-700 dark:text-red-400">*</span></Label>
-            <Input id="ar-receipt-amount" type="number" value={form.amount}
-              onChange={e => setForm(f => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
+            <MoneyInput id="ar-receipt-amount" value={form.amount}
+              onValueChange={(v) => setForm(f => ({ ...f, amount: parseFloat(v) || 0 }))}
               data-testid="receipt-amount" />
           </div>
           <div className="space-y-1">
@@ -566,7 +592,7 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
 
 // ── Invoice Detail Dialog ─────────────────────────────────────
 
-export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
+export function InvoiceDetailDialog({ invoice, onClose, onSend, onReturn, onPayment }) {
   const { user } = useAuth();
   return (
     <Dialog open onOpenChange={onClose}>
@@ -653,6 +679,9 @@ export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="invoice-detail-close">Tutup</Button>
+          {canReturnDraft(user, invoice) && (
+            <Button variant="outline" onClick={onReturn} data-testid="invoice-detail-return">Kembalikan ke pembuat</Button>
+          )}
           {canSendInvoice(user, invoice) && (
             <Button onClick={onSend} data-testid="invoice-detail-send">
               <Send className="h-4 w-4 mr-2" /> Kirim Invoice
@@ -786,6 +815,8 @@ export function CustomerEditDialog({ customer, onClose, onSaved }) {
 // Parity gap (PARITY_AUDIT Kategori A, P1): PUT /ar/invoices/{id}
 
 export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
+  const { user } = useAuth();
+  const losesSend = canSendInvoice(user, invoice) && !hasSodOverride(user);
   const { scopedOutlets: outlets, loaded: outletsLoaded } = useOutletScope("", { form: true });
   const [form, setForm] = useState({
     customer_name: invoice.customer_name || "",
@@ -821,12 +852,12 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
   const total = subtotal + taxAmt;
 
   async function handleSubmit() {
-    if (!form.lines.length) { toast.error("Minimal 1 baris"); return; }
-    if (!form.customer_name) { toast.error("Nama customer wajib diisi"); return; }
+    const problem = draftProblem(form, total);
+    if (problem) { toast.error(problem); return; }
     setSubmitting(true);
     try {
       await api.put(`/ar/invoices/${invoice.id}`, form);
-      toast.success("Invoice berhasil diperbarui");
+      toast.success(invoice.returned_at ? "Perubahan tersimpan. Pilih Ajukan lagi supaya manajer keuangan mengirimnya" : "Invoice berhasil diperbarui");
       onSaved();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memperbarui invoice");
@@ -840,6 +871,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
           <DialogTitle className="flex items-center gap-2"><Edit2 className="h-4 w-4" /> Edit Invoice (Draft)</DialogTitle>
           <DialogDescription>
             {invoice.invoice_no} <Badge variant="secondary" className="ml-1">Draft</Badge>
+            {losesSend && <span className="block mt-1" data-testid="invoice-edit-sender-note">Bila Anda menyimpan perubahan, draf ini harus dikirim manajer keuangan lain.</span>}
           </DialogDescription>
         </DialogHeader>
 
@@ -920,17 +952,17 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
                     ) },
                   { key: "qty", label: "Qty", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.qty} onChange={e => updateLine(ln._idx, "qty", parseFloat(e.target.value) || 1)}
+                      <QtyInput value={ln.qty} onValueChange={(v) => updateLine(ln._idx, "qty", v === "" ? "" : Number(v))}
                         className="text-sm text-right tabular-nums w-16" aria-label={`Qty baris ${ln._idx + 1}`} data-testid={`edit-line-qty-${ln._idx}`} />
                     ) },
                   { key: "unit_price", label: "Harga", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.unit_price} onChange={e => updateLine(ln._idx, "unit_price", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.unit_price} onValueChange={(v) => updateLine(ln._idx, "unit_price", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-28" aria-label={`Harga baris ${ln._idx + 1}`} data-testid={`edit-line-price-${ln._idx}`} />
                     ) },
                   { key: "discount", label: "Diskon", numeric: true,
                     render: (ln) => (
-                      <Input type="number" value={ln.discount} onChange={e => updateLine(ln._idx, "discount", parseFloat(e.target.value) || 0)}
+                      <MoneyInput value={ln.discount} onValueChange={(v) => updateLine(ln._idx, "discount", parseFloat(v) || 0)}
                         className="text-sm text-right tabular-nums w-24" aria-label={`Diskon baris ${ln._idx + 1}`} data-testid={`edit-line-discount-${ln._idx}`} />
                     ) },
                   { key: "include_ppn", label: "PPN", align: "center",

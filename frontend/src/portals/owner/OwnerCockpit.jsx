@@ -15,6 +15,8 @@ import api, { unwrap } from "@/lib/api";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
+import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
+import OpnameNote from "@/components/shared/OpnameNote";
 import CashPositionWidget from "@/components/shared/CashPositionWidget";
 import LoadingState from "@/components/shared/LoadingState";
 import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector";
@@ -29,8 +31,8 @@ import { useAuth } from "@/lib/auth";
 import { approvalDocPath } from "@/lib/unifiedNav";
 import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { confirmQueueItem } from "@/components/shared/approvalDecision";
-import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
+import { approveBody, confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
 const PRESET_SECTIONS = {
@@ -58,29 +60,30 @@ function PendingApprovalsWidget() {
   async function quickAction(item, action) {
     const ok = action !== "approve" || await confirmQueueItem(item, itemTitle(item));      // M-100: ringkasan dulu
     if (!ok) return;
-    const body = { entity_type: item.entity_type, entity_id: item.entity_id, action };
+    const body = { entity_type: item.entity_type, entity_id: item.entity_id, action, ...seenVersion(item) };
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
       const reason = await promptDialog({
-        title: "Tolak pengajuan",
+        title: item.reject_label ? "Kembalikan ke pembuatnya" : "Tolak pengajuan",
         description: `${item.label || "Dokumen"} — ${itemTitle(item)}`,
-        label: "Alasan penolakan",
-        placeholder: "Jelaskan alasan penolakan…",
+        label: "Alasan",
+        placeholder: "Jelaskan alasannya…",
         multiline: true,
         destructive: true,
-        confirmText: "Tolak",
+        confirmText: item.reject_label || "Tolak",
       });
       if (!reason) return;
       body.reason = reason;
     }
     setBusy(`${item.entity_id}-${action}`);
     try {
-      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
-      const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
+      if (!(await postMoneyOut("/approvals/quick-action", action === "approve" ? approveBody(item, ok, body) : body))) return;
+      const done = action === "reject" ? (item.reject_label ? "Dikembalikan" : "Ditolak") : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} \u2014 ${itemTitle(item)}`);
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
+      if (isStale(e)) load();
     } finally { setBusy(null); }
   }
 
@@ -134,8 +137,8 @@ function PendingApprovalsWidget() {
               <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
                       onClick={() => quickAction(it, "reject")}
                       className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
-                      aria-label={`Tolak ${itemTitle(it)}`}
-                      title="Tolak"
+                      aria-label={`${it.reject_label || "Tolak"} ${itemTitle(it)}`}
+                      title={it.reject_label || "Tolak"}
                       data-testid={`cockpit-reject-${it.entity_id}`}>
                 <X />
               </Button>
@@ -254,12 +257,12 @@ export default function OwnerCockpit() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="owner-kpi-row">
           <CompactStatCard
             testId="owner-kpi-cash"
-            label="Cash Position"
+            label="Saldo kas & bank"
             value={fmtRp(cash.net_liquid_cash || 0)}
             icon={Wallet}
             color={cash.health === "red" ? "aurora-6" : cash.health === "amber" ? "aurora-5" : "aurora-4"}
             tone={cash.health === "red" ? "danger" : cash.health === "amber" ? "warning" : "default"}
-            sub={cash.days_runway ? `${cash.days_runway} hari runway` : "Sehat"}
+            sub={cash.days_runway ? `Pembukuan · cukup ${cash.days_runway} hari tanpa penjualan` : "Menurut pembukuan"}
             onClick={() => navigate("/owner/cash")}
           />
           <CompactStatCard
@@ -268,7 +271,7 @@ export default function OwnerCockpit() {
             value={fmtRp(digest.mtd_revenue || 0)}
             icon={TrendingUp}
             color="aurora-2"
-            sub={`Periode ${digest.mtd_period || "-"}`}
+            sub={digest.opname?.final === false ? digest.opname.badge : `Periode ${digest.mtd_period || "-"}`}
           />
           <CompactStatCard
             testId="owner-kpi-ap"
@@ -289,6 +292,9 @@ export default function OwnerCockpit() {
             onClick={anomalyPath ? () => navigate(anomalyPath) : undefined}
           />
         </div>
+        {/* Uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {!sections.cashWidget && <HeldMoneyAlert rows={cash.held_money?.rows} className="mt-3" />}
+        <OpnameNote opname={digest.opname} className="mt-3" />
       </CollapsibleSection>
       )}
 

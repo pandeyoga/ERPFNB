@@ -332,11 +332,13 @@ async def erase_subject(payload, *, user: dict) -> dict:
                 await get_db().notification_queue.update_many(
                     {"reservation_id": {"$in": res["reservation_ids"]}},
                     {"$set": {"recipient": None, "message": "[dihapus — UU PDP]"}})
+            from services.site_message_service import anonymize_contact
+            contacts = await anonymize_contact(phone=ident.get("phone"), email=ident.get("email"), erased_by=uid)
             done = await anonymize_customer(get_db(), subject_id, erased_by=uid)
             if not done:
                 raise ConflictError("Data subjek ini sudah dihapus", code="ALREADY_ERASED")
             summary = {"fields": done["fields"], "reservations": {k: v for k, v in res.items()
-                                                                  if k != "reservation_ids"}}
+                                                                  if k != "reservation_ids"}, "site_messages": contacts}
         else:
             from services.job_application_service import anonymize_application
             done = await anonymize_application(subject_id, erased_by=uid)

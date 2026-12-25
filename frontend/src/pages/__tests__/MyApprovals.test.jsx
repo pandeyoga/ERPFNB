@@ -91,19 +91,17 @@ test("geser kanan tidak menyetujui: hanya membuka ringkasan nominal, pihak, jeni
   expect(screen.getByTestId("queue-row-po1")).toBeInTheDocument();
 });
 
-test("draf invoice pelanggan (M-473): tombolnya Kirim invoice, tanpa Tolak, geser kiri tidak membuka penolakan", async () => {
+test("draf invoice pelanggan (M-473): Kirim invoice menyebut versi & total yang dilihat, atau Kembalikan dengan alasan", async () => {
   mockItem = { entity_type: "ar_invoice_send", entity_id: "inv1", label: "Kirim AR Invoice", title: "INV-2026-00001 · PT Katering Uji",
-    status: "submitted", amount: 2500000, approve_label: "Kirim invoice", can_reject: false, created_at: "2026-12-14T03:00:00+00:00" };
+    status: "submitted", amount: 2500000, approve_label: "Kirim invoice", reject_label: "Kembalikan", version: 2, created_at: "2026-12-14T03:00:00+00:00" };
   mockPerms = ["finance.ar.send"];
   render(<><MyApprovals /><ConfirmDialogHost /></>);
   expect(await screen.findByTestId("quick-approve-inv1")).toHaveTextContent("Kirim invoice");
-  expect(screen.queryByTestId("quick-reject-inv1")).toBeNull();
-  await act(async () => { mockDrag(null, { offset: { x: -110 } }); });
-  expect(screen.queryByTestId("reject-reason-input")).toBeNull();
+  expect(screen.getByTestId("quick-reject-inv1")).toHaveTextContent("Kembalikan");
   await act(async () => { fireEvent.click(screen.getByTestId("quick-approve-inv1")); });
   expect(await screen.findByTestId("approve-confirm-dialog")).toHaveTextContent("Kirim invoice?");
   await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
-  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action", expect.objectContaining({ entity_type: "ar_invoice_send", action: "approve" }));
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action", expect.objectContaining({ entity_type: "ar_invoice_send", action: "approve", version: 2, total_amount: 2500000 }));
 });
 
 test("penyetuju tanpa akses modul membuka dokumennya lewat Pusat Persetujuan; tombol HP punya nama", async () => {
@@ -113,4 +111,37 @@ test("penyetuju tanpa akses modul membuka dokumennya lewat Pusat Persetujuan; to
   expect(await screen.findByTestId("queue-row-po1")).toHaveAttribute("href", "/my-approvals/po/po1");
   expect(screen.getByTestId("quick-approve-po1")).toHaveAccessibleName("Setujui PO-2612-0007");
   expect(screen.getByTestId("quick-reject-po1")).toHaveAccessibleName("Tolak PO-2612-0007");
+});
+
+test("selisih harga barang datang (M-160): catatan wajib, terkirim sebagai note, tanpa tombol Tolak", async () => {
+  mockItem = { entity_type: "gr_price_variance", entity_id: "gr1", label: "Selisih Harga Barang Datang", title: "GR-2612-0004", status: "variance",
+    amount: 30000, amount_label: "Selisih", link: "/procurement/gr/gr1", party: "Pemasok Uji", approve_label: "Setujui selisih", can_reject: false,
+    note_label: "Catatan persetujuan", summary: "Beras 10 kg: harga PO Rp 12.000, harga invoice Rp 15.000. Invoice INV-7", created_at: "2026-12-14T03:00:00+00:00" };
+  mockPerms = ["procurement.gr.match_approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  expect(await screen.findByTestId("queue-summary-gr1")).toHaveTextContent("harga PO Rp 12.000, harga invoice Rp 15.000");
+  expect(screen.queryByTestId("quick-reject-gr1")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId("quick-approve-gr1")); });
+  const dialog = await screen.findByTestId("approve-confirm-dialog");
+  expect(dialog).toHaveTextContent("tetap sebesar harga PO");
+  expect(screen.getByTestId("approve-confirm-dialog-confirm")).toBeDisabled();
+  await act(async () => { fireEvent.change(dialog.querySelector("textarea"), { target: { value: "Harga pasar naik" } }); });
+  await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action",
+    { entity_type: "gr_price_variance", entity_id: "gr1", action: "approve", note: "Harga pasar naik" });
+});
+
+test("klik ganda Konfirmasi Tolak: ditolak sekali, tanpa galat; status memakai sebutan layar modulnya", async () => {
+  mockItem = { ...PO, entity_type: "stock_waste", entity_id: "w1", label: "Bahan Terbuang", title: "ADJ-1", status: "submitted", status_label: "Menunggu disahkan" };
+  mockPerms = ["outlet.waste.approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  await screen.findByTestId("queue-row-w1");
+  expect(screen.getByText("Menunggu disahkan")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByTestId("quick-reject-w1")); });
+  fireEvent.change(screen.getByTestId("reject-reason-input"), { target: { value: "salah jumlah" } });
+  const tombol = screen.getByTestId("reject-confirm-btn");
+  await act(async () => { fireEvent.click(tombol); });
+  await act(async () => { fireEvent.click(tombol); });                       // dialognya sudah menutup
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action", expect.objectContaining({ entity_id: "w1", action: "reject", reason: "salah jumlah" }));
 });

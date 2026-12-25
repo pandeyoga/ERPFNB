@@ -1,9 +1,10 @@
 /** Sales Validation Queue — Finance approves submitted DS → generates JE; manajer keuangan bisa membukanya kembali (M-462). */
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight, FileImage, RotateCcw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
@@ -11,8 +12,11 @@ import {
 } from "@/components/ui/dialog";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
+import { cashDiffNote } from "@/components/shared/CashCountSummary";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
+import ListToolbar from "@/components/shared/ListToolbar";
 import PageHeader from "@/components/shared/PageHeader";
+import { StoreFilter } from "@/components/shared/ScopeControls";
 import { REOPEN_PERM, isReopened, reopenSales, salesPillStatus } from "@/components/shared/salesReopen";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import StatusPill from "@/components/shared/StatusPill";
@@ -21,6 +25,7 @@ import { toast } from "sonner";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
+import useOutletScope from "@/hooks/useOutletScope";
 
 const STATUSES = ["submitted", "validated", "rejected"];
 
@@ -39,17 +44,28 @@ export default function ValidationQueue() {
   const [detail, setDetail] = useState(null);   // baris yang rinciannya dibuka di dalam layar ini (M-235)
   const { user, can } = useAuth();
   const linkedId = params.get("id");
+  const { outletId, setOutletId, storeFilter } = useOutletScope();
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const pickedStore = storeFilter.options.length ? outletId : "";   // konteks satu toko = bukan filter lokal
+  const filtered = !!(dateFrom || dateTo || pickedStore);
+  const clearFilters = () => { setDateFrom(""); setDateTo(""); setOutletId(""); setPage(1); };
+  useEffect(() => { setPage(1); }, [outletId]);
 
+  const request = useRef(0);   // jawaban lama yang datang terlambat tidak menimpa hasil filter terbaru
   const load = useCallback(async () => {
+    const mine = ++request.current;
     setLoading(true);
     try {
-      const res = await api.get("/finance/validation-queue", { params: { page, per_page: 50, status } });
+      const res = await api.get("/finance/validation-queue", { params: { page, per_page: 50, status,
+        ...(outletId && { outlet_id: outletId }), ...(dateFrom && { date_from: dateFrom }), ...(dateTo && { date_to: dateTo }) } });
+      if (mine !== request.current) return;
       setItems(unwrap(res) || []);
       setMeta(res.data?.meta || {});
     } catch (e) {
-      toast.error("Gagal memuat antrian validasi");
-    } finally { setLoading(false); }
-  }, [page, status]);
+      if (mine === request.current) toast.error("Gagal memuat antrian validasi");
+    } finally { if (mine === request.current) setLoading(false); }
+  }, [page, status, outletId, dateFrom, dateTo]);
   useEffect(() => { load(); }, [load]);
 
   /** Rincian dibuka di layar ini: pemeriksa Finance tidak punya menu Outlet, jadi tautan ke sana berakhir /no-access. */
@@ -131,27 +147,39 @@ export default function ValidationQueue() {
         />
       </div>
 
-      <SegmentedFilter
-        value={status}
-        onChange={(v) => { setStatus(v); setPage(1); }}
-        ariaLabel="Status validasi"
-        testId="vq-status-filter"
-        options={[
-          { value: "submitted", label: "Menunggu validasi", testId: "vq-status-submitted" },
-          { value: "validated", label: "Tervalidasi", testId: "vq-status-validated" },
-          { value: "rejected", label: "Ditolak", testId: "vq-status-rejected" },
-        ]}
-      />
-
       <div data-testid="vq-table-card" className="glass-card overflow-hidden">
+        <ListToolbar testId="vq-toolbar">
+          <SegmentedFilter
+            value={status}
+            onChange={(v) => { setStatus(v); setPage(1); }}
+            ariaLabel="Status validasi"
+            testId="vq-status-filter"
+            options={[
+              { value: "submitted", label: "Menunggu validasi", testId: "vq-status-submitted" },
+              { value: "validated", label: "Tervalidasi", testId: "vq-status-validated" },
+              { value: "rejected", label: "Ditolak", testId: "vq-status-rejected" },
+            ]}
+          />
+          <StoreFilter filter={storeFilter} bare testId="vq-store-filter" />
+          <div className="flex items-center gap-1.5">
+            <Input type="date" value={dateFrom} max={dateTo || undefined} aria-label="Dari tanggal" className="glass-input w-[150px]"
+              onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} data-testid="vq-date-from" />
+            <span className="text-xs text-muted-foreground">sampai</span>
+            <Input type="date" value={dateTo} min={dateFrom || undefined} aria-label="Sampai tanggal" className="glass-input w-[150px]"
+              onChange={(e) => { setDateTo(e.target.value); setPage(1); }} data-testid="vq-date-to" />
+          </div>
+          {filtered && (
+            <Button variant="ghost" onClick={clearFilters} data-testid="vq-filter-clear">Hapus filter</Button>
+          )}
+        </ListToolbar>
         <DataTable
           rows={items}
           keyField="id"
           loading={loading}
           rowTestIdPrefix="vq-row"
           empty={<div className="p-6"><EmptyState icon={ClipboardCheck}
-            title={status === "submitted" ? "Inbox kosong" : "Belum ada data"}
-            description={status === "submitted" ? "Tidak ada daily sales yang menunggu validasi." : "Tidak ada daily sales dengan status ini."} /></div>}
+            title={filtered ? "Tidak ada yang cocok" : status === "submitted" ? "Inbox kosong" : "Belum ada data"}
+            description={filtered ? "Ubah tanggal atau tokonya, atau hapus filter." : status === "submitted" ? "Tidak ada daily sales yang menunggu validasi." : "Tidak ada daily sales dengan status ini."} /></div>}
           columns={[
             { key: "sales_date", label: "Tanggal", sortable: true, primary: true,
               render: (ds) => <span className="font-medium">{fmtDate(ds.sales_date)}</span> },
@@ -162,12 +190,15 @@ export default function ValidationQueue() {
                   {ds.status === "rejected" && ds.rejected_reason && (
                     <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>{isReopened(ds) ? "Dibuka kembali: " : "Alasan: "}{ds.rejected_reason}</div>
                   )}
+                  {cashDiffNote(ds) && (
+                    <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-cash-${ds.id}`}>{cashDiffNote(ds)}</div>
+                  )}
                   {ds.no_sales && (
                     <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-no-sales-${ds.id}`}>Tidak ada penjualan: {ds.no_sales_reason}</div>
                   )}
                 </div>
               ) },
-            { key: "grand_total", label: "Grand Total", numeric: true, sortable: true,
+            { key: "grand_total", label: "Total diterima", numeric: true, sortable: true,
               render: (ds) => <span className="font-semibold">{fmtRp(ds.grand_total || 0)}</span> },
             { key: "transaction_count", label: "Trx", numeric: true,
               render: (ds) => <span className="text-muted-foreground">{ds.transaction_count || 0}</span> },
@@ -220,7 +251,7 @@ export default function ValidationQueue() {
           <DialogHeader>
             <DialogTitle>{detail?.sales_date ? `Penjualan ${detail.outlet_name || "toko"} · ${fmtDate(detail.sales_date)}` : "Memuat rincian penjualan…"}</DialogTitle>
             <DialogDescription>
-              {detail?.sales_date ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
+              {detail?.sales_date ? `Total diterima ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
             </DialogDescription>
           </DialogHeader>
           {detail && <div className="nested-cards"><DailySalesBreakdown ds={detail} loading={detail.loading} /></div>}

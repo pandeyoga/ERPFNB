@@ -58,6 +58,7 @@ const MfaEnrollRequired = lazyWithRetry(() => import("@/pages/MfaEnrollRequired"
 // Loyalty Pages
 const LoyaltyRegister = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyRegister"), "LoyaltyRegister");
 const LoyaltyLogin = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyLogin"), "LoyaltyLogin");
+const LoyaltyPassword = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyPassword"), "LoyaltyPassword");
 const LoyaltyDashboard = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyDashboard"), "LoyaltyDashboard");
 const LoyaltyCard = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyCard"), "LoyaltyCard");
 const LoyaltyRewards = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyRewards"), "LoyaltyRewards");
@@ -231,6 +232,10 @@ export default function App() {
                         <LoyaltyAuthProvider>{fullPage(<LoyaltyLogin />)}</LoyaltyAuthProvider>
                       </ErrorBoundary>
                     }
+                  />
+                  <Route
+                    path="/loyalty/password"
+                    element={<ErrorBoundary scope="Loyalty Password">{fullPage(<LoyaltyPassword />)}</ErrorBoundary>}
                   />
                   <Route
                     path="/loyalty"

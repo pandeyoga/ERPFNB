@@ -90,6 +90,23 @@ UNIT_TOKENS = {"price", "harga", "unit", "avg", "rata2", "rate"}
 EXTENDED_TOKENS = {"total", "amount", "value", "nominal", "subtotal", "sum"}
 
 
+def kids(n) -> tuple:
+    """`ast.iter_child_nodes`, disimpan di simpulnya: pohon yang sama ditelusuri belasan kali oleh gerbang G1..G19."""
+    try:
+        return n._kids
+    except AttributeError:
+        n._kids = out = tuple(ast.iter_child_nodes(n))
+        return out
+
+
+def walk(n):
+    """`ast.walk` (urutan sama) di atas `kids`."""
+    todo = [n]
+    for x in todo:              # daftar bertambah selama ditelusuri = antrean BFS
+        todo.extend(kids(x))
+        yield x
+
+
 def _leaf(path: str) -> str:
     return path.replace("[]", "").split(".")[-1].lstrip("$")
 
@@ -261,7 +278,7 @@ class Scope:
         self.updates: dict[str, list] = defaultdict(list)
         self.appends: dict[str, list] = defaultdict(list)
         for root in nodes:
-            for n in ast.walk(root):
+            for n in walk(root):
                 if isinstance(n, ast.Assign):
                     for t in n.targets:
                         self._target(t, n.value)
@@ -353,7 +370,7 @@ class FileScan:
         # situs panggil fungsi modul: nama → [(Call, scope pemanggil)] (parameter dokumen diselesaikan dari argumennya)
         self.calls_to: dict[str, list] = defaultdict(list)
         for fn, sc in self.scopes:
-            for n in ast.walk(fn):
+            for n in walk(fn):
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in self.funcs:
                     self.calls_to[n.func.id].append((n, sc))
 
@@ -421,7 +438,7 @@ class FileScan:
     def _returns(self, fn, call, sc, env, prefix, depth, seen):
         fsc = self._fscope.get(id(fn), sc)
         benv = self._bind(fn, call, sc, env)
-        for r in (n for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None):
+        for r in (n for n in walk(fn) if isinstance(n, ast.Return) and n.value is not None):
             yield from self.fields(r.value, fsc, prefix, depth + 1, seen, benv)
 
     def _tuple_elts(self, item: TupleItem, sc, env):
@@ -430,7 +447,7 @@ class FileScan:
             return
         fsc = self._fscope.get(id(fn), sc)
         benv = self._bind(fn, item.call, sc, env)
-        for r in (n for n in ast.walk(fn) if isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple)):
+        for r in (n for n in walk(fn) if isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple)):
             if len(r.value.elts) > item.index:
                 yield r.value.elts[item.index], fsc, benv
 
@@ -572,7 +589,7 @@ class FileScan:
         out = [e]
         if depth > 3:
             return out
-        for n in ast.walk(e):
+        for n in walk(e):
             if isinstance(n, ast.Name):
                 for a in sc.lookup("assigns", n.id) + [x for _k, x in sc.lookup("appends", n.id)] + \
                         [x for _k, x in sc.lookup("subkeys", n.id)] + sc.lookup("updates", n.id):
@@ -593,7 +610,7 @@ def _arg(call: ast.Call, idx: int, kw: str):
 def _refs(node) -> set[str]:
     """Referensi field `"$x.y"` di dalam ekspresi agregasi (nilai, bukan kunci operator)."""
     out = set()
-    for n in ast.walk(node):
+    for n in walk(node):
         s = _str(n)
         if s and s.startswith("$") and not s.startswith("$$") and re.match(r"^\$[A-Za-z_][\w.]*$", s):
             out.add(norm_path(s))
@@ -610,7 +627,7 @@ def analyze(files):
     for fs in files:
         for fn, sc in fs.scopes:
             bulk_colls = set()
-            calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+            calls = [n for n in walk(fn) if isinstance(n, ast.Call)]
             for c in calls:
                 if not isinstance(c.func, ast.Attribute):
                     continue
@@ -641,7 +658,7 @@ def analyze(files):
                     bulk_colls.add(coll)
                 elif op == "aggregate":
                     for part in fs.resolve(_arg(c, 0, "pipeline") or c, sc):
-                        for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+                        for d in (n for n in walk(part) if isinstance(n, ast.Dict)):
                             for k, v in zip(d.keys, d.values):
                                 if _str(k) == "$sum":
                                     refs = _refs(v)
@@ -725,7 +742,7 @@ def ai_datasets() -> dict:
     if not os.path.exists(path):
         return out
     tree = ast.parse(open(path, encoding="utf-8").read())
-    for n in ast.walk(tree):
+    for n in walk(tree):
         if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "Dataset" and len(n.args) >= 5):
             continue
         ds, coll, spec = _str(n.args[0]), _str(n.args[2]), n.args[4]
@@ -767,7 +784,7 @@ def ok_lines(src: str, tree=None) -> set[int]:
             out.add(j)
             above.add(j)
     if above and tree is not None:
-        for n in ast.walk(tree):
+        for n in walk(tree):
             if isinstance(n, ast.stmt) and n.lineno in above:
                 body = getattr(n, "body", None)
                 end = (body[0].lineno - 1) if isinstance(body, list) and body and isinstance(body[0], ast.AST) \
@@ -783,8 +800,8 @@ def _excused(node, ok: set[int]) -> bool:
 
 def _parents(tree) -> dict:
     parent = {}
-    for p in ast.walk(tree):
-        for ch in ast.iter_child_nodes(p):
+    for p in walk(tree):
+        for ch in kids(p):
             parent[id(ch)] = p
     return parent
 
@@ -796,7 +813,7 @@ def _money_ref(node) -> bool:
 
 def _names(node):
     """Nama field/variabel yang disentuh ekspresi: `x`, `o.x`, `d["x"]`, `d.get("x")`."""
-    for n in ast.walk(node):
+    for n in walk(node):
         s = None
         if isinstance(n, ast.Subscript):
             s = _str(n.slice)
@@ -833,7 +850,7 @@ def g16_sites(files) -> list[str]:
             continue
         parent: dict | None = None
         ok = ok_lines(fs.src, fs.tree) if "money-ok" in fs.src else set()
-        for n in ast.walk(fs.tree):
+        for n in walk(fs.tree):
             if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)):
                 continue
             is_float = n.func.id == "float" and len(n.args) == 1
@@ -1043,7 +1060,7 @@ def _np(path: str) -> str:
 def _money_imports(tree) -> tuple[set[str], set[str]]:
     """Nama yang diimpor dari `core.money` / `services._money*` (fungsi) dan alias modulnya."""
     funcs, mods = set(), set()
-    for n in ast.walk(tree):
+    for n in walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module and not n.level:
             if n.module == "core.money" or n.module.startswith("services._money"):
                 funcs |= {a.asname or a.name for a in n.names}
@@ -1325,7 +1342,7 @@ class SenScan:
         """G18: `$sum`/perbandingan `$gt/$gte/$lt/$lte` pada `$<cermin>`. G19 (bila `g19`): referensi `$<cermin>` lain
         di ekspresi yang sama (`$eq`, `$cond`, `$in`, ...)."""
         paths = self.spec[coll]
-        for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+        for d in (n for n in walk(part) if isinstance(n, ast.Dict)):
             for k, v in zip(d.keys, d.values):
                 key = _str(k)
                 if key in _CMP and isinstance(v, (ast.List, ast.Tuple)):
@@ -1341,12 +1358,12 @@ class SenScan:
         """G19: `"$<cermin>"` di luar konteks G18 (`$sum`, `$gt/$gte/$lt/$lte` — sudah dihitung G18)."""
         paths = self.spec[coll]
         skip: set[int] = set()
-        for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+        for d in (n for n in walk(part) if isinstance(n, ast.Dict)):
             for k, v in zip(d.keys, d.values):
                 key = _str(k)
                 if (key in _CMP and isinstance(v, (ast.List, ast.Tuple))) or key == "$sum":
-                    skip |= {id(x) for x in ast.walk(v)}
-        for n in ast.walk(part):
+                    skip |= {id(x) for x in walk(v)}
+        for n in walk(part):
             if isinstance(n, ast.Constant) and id(n) not in skip:
                 for x in sorted((_refs(n) & paths) - shadow):
                     self._add(self.g19, sf, node, coll, f"referensi ${x} di {where} (pakai {x}_sen)")
@@ -1358,7 +1375,7 @@ class SenScan:
                 self._stages(sf, node, coll, part.elts)
             elif isinstance(part, ast.Dict):
                 self._stages(sf, node, coll, [part])
-            for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+            for d in (n for n in walk(part) if isinstance(n, ast.Dict)):
                 for k, v in zip(d.keys, d.values):
                     if _str(k) == "$match":
                         self.filter_site(sf, sc, node, coll, v)
@@ -1464,7 +1481,7 @@ class SenScan:
             return
         sf = _SenFile(fs)
         for fn, sc in fs.scopes:
-            calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+            calls = [n for n in walk(fn) if isinstance(n, ast.Call)]
             bulk = set()
             for c in calls:
                 if not isinstance(c.func, ast.Attribute):
@@ -1539,7 +1556,7 @@ def sen_arith_sites(files) -> list[str]:
             continue
         parent: dict | None = None
         ok = ok_lines(fs.src, fs.tree) if "money-ok" in fs.src else set()
-        for n in ast.walk(fs.tree):
+        for n in walk(fs.tree):
             why = None
             if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Mult, ast.Div, ast.FloorDiv)):
                 other = n.left if _is_100(n.right) else (n.right if isinstance(n.op, ast.Mult) and _is_100(n.left)
@@ -1553,7 +1570,7 @@ def sen_arith_sites(files) -> list[str]:
                     isinstance(n.args[0], ast.Call) and _callee(n.args[0].func) == "round":
                 inner = n.args[0]
                 if any(isinstance(x, ast.BinOp) and isinstance(x.op, ast.Mult) and (_is_100(x.left) or _is_100(x.right))
-                       for x in ast.walk(inner)) and _money_ref(inner):
+                       for x in walk(inner)) and _money_ref(inner):
                     why = "int(round(uang * 100)) (pakai money.to_cents)"
             if why and not _excused(n, ok):
                 out.setdefault(f"{fs.rel}:{n.lineno}", why)

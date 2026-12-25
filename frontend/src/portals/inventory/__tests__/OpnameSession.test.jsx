@@ -193,3 +193,28 @@ test("ditolak: alasannya tampil dan hitungan bisa dibetulkan lagi", async () => 
   expect(await screen.findByTestId("opn-rejected-note")).toHaveTextContent("Hitung ulang beras");
   expect(screen.getByTestId("opn-submit")).toBeEnabled();
 });
+
+test("belum ada yang dihitung: tidak bisa diajukan dan alasannya tertulis", async () => {
+  mockGet.mockImplementation(() => Promise.resolve(bungkus({ ...SESS, counted_items: 0, lines: [line("Beras", 20.9), line("Gula", 0.125)] })));
+  await buka();
+  expect(screen.getByTestId("opn-submit")).toBeDisabled();
+  expect(screen.getByTestId("form-action-bar-status")).toHaveTextContent("Isi kolom Fisik minimal satu barang");
+  isi("Beras", "0");                                    // nol = sudah dihitung, barangnya habis
+  expect(screen.getByTestId("opn-submit")).toBeEnabled();
+});
+
+test("sebagian dihitung: layar konfirmasi menyebut sisanya dianggap sama dengan catatan", async () => {
+  preview = { ...preview, large: [], counted_items: 2, total_items: 13 };
+  await buka();
+  await klik("opn-submit");
+  expect(await screen.findByTestId("opn-submit-dialog")).toHaveTextContent("2 dari 13 barang dihitung");
+  expect(screen.getByTestId("opn-submit-uncounted")).toHaveTextContent("11 barang belum dihitung. Jumlahnya dianggap sama dengan catatan");
+});
+
+test("batas 0: tidak menulis 'di atas batas Rp 0'", async () => {
+  mockGet.mockImplementation(() => Promise.resolve(bungkus({ ...WAITING, approval_limit_idr: 0 })));
+  render(<OpnameSession />);
+  const panel = await screen.findByTestId("opn-outcome");
+  expect(panel).toHaveTextContent("manajer gudang atau keuangan, karena semua hasil opname harus disahkan");
+  expect(panel).toHaveTextContent("Barang dihitung");
+});

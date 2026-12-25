@@ -15,7 +15,7 @@ const fmtJt = (v) => (v ? (v / 1e6).toLocaleString("id-ID", { minimumFractionDig
 function valueColumns(columns) {
   return [
     ...columns.map((c) => ({
-      key: c.key, label: c.label, numeric: true,
+      key: c.key, label: c.opname_pending ? `${c.label} *` : c.label, numeric: true,
       render: (r) => <span className="tabular-nums">{fmtJt(r.values[c.key])}</span>,
     })),
     { key: "total", label: "Total", numeric: true, sortable: true,
@@ -65,6 +65,7 @@ export default function PlBreakdown({ period, by, params }) {
     <div className="space-y-3 lg:space-y-4" data-testid={`pl-breakdown-${by}`}>
       <p className="text-xs text-muted-foreground" data-testid="pl-breakdown-note">
         Nominal dalam juta Rupiah.{columns.some((c) => c.key === "__pusat__") && " Kolom Pusat = transaksi tanpa toko (mis. payroll pusat, payment run)."}
+        {columns.some((c) => c.opname_pending) && " Tanda * = opname belum ada atau belum lengkap, labanya belum final."}
       </p>
       {data.warning && (
         <p role="alert" className="text-sm text-amber-800 dark:text-amber-400" data-testid="pl-breakdown-warning">{data.warning}</p>

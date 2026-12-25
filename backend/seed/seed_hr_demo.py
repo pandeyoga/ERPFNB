@@ -45,12 +45,22 @@ ADVANCE_PLAN = (
 )
 
 
+async def _demo_users(db) -> dict:
+    """Pelaku demo: HR Officer (maker), HR Manager (checker), manajer keuangan (payer)."""
+    from core.security import load_active_user
+    users = {}
+    for key, email in (("maker", "hr.officer@fnbgroup.id"), ("checker", "hr.manager@fnbgroup.id"),
+                       ("payer", "finance@fnbgroup.id")):
+        u = await db.users.find_one({"email": email, "deleted_at": None}, {"id": 1})
+        users[key] = await load_active_user(u["id"]) if u else None
+    return users
+
+
 async def seed_advances(db) -> int:
     """Kasbon lewat produsen asli (L-53 / B-18, audit data 2026-12-12): dibuat HR Officer → diajukan → disetujui HR
     Manager → dicairkan staf keuangan (jurnal; M-357) → cicilan lunas lewat `mark_advance_installment_paid` (jurnal). Dulu dokumen
     `repaying`/`settled` ditulis langsung tanpa jurnal pencairan/pelunasan. Idempoten: dilewati bila kasbon sudah ada
     (seed ulang = `seed_reset.sh`, DB dikosongkan dulu)."""
-    from core.security import load_active_user
     from services._hr import advance_payout, advances as adv
 
     print("Seeding Employee Advances (kasbon)…")
@@ -58,11 +68,7 @@ async def seed_advances(db) -> int:
         print("  ! Kasbon sudah ada — dilewati.")
         return 0
     employees = await db.employees.find({"deleted_at": None, "status": "active"}).to_list(300)
-    users = {}
-    for key, email in (("maker", "hr.officer@fnbgroup.id"), ("checker", "hr.manager@fnbgroup.id"),
-                       ("payer", "finance@fnbgroup.id")):
-        u = await db.users.find_one({"email": email, "deleted_at": None}, {"id": 1})
-        users[key] = await load_active_user(u["id"]) if u else None
+    users = await _demo_users(db)
     bank = await db.bank_accounts.find_one({"code": "BCA-MAIN", "deleted_at": None}, {"id": 1})
     if not employees or not bank or not all(users.values()):
         print("  ! Karyawan / pengguna / rekening demo belum ada — run seed_demo first. Skipping advances.")
@@ -86,8 +92,11 @@ async def seed_advances(db) -> int:
             await adv.submit_advance_for_approval(a["id"], user=users["maker"])
         if status in ("repaying", "settled"):
             await adv.approve_advance(a["id"], user=users["checker"])
+            # kasbon demo dari bulan lampau: disetujui pada hari dibayarnya (tanggal bayar tidak boleh mendahului persetujuan)
+            paid_on = _months_ago_date(months_back)
+            await db.employee_advances.update_one({"id": a["id"]}, {"$set": {"approved_at": f"{paid_on}T05:00:00+00:00"}})
             await advance_payout.disburse_advance(
-                a["id"], {"bank_account_id": bank["id"], "payment_date": _months_ago_date(months_back),
+                a["id"], {"bank_account_id": bank["id"], "payment_date": paid_on,
                           "low_funds_reason": "Data demo"}, user=users["payer"])
             # repaying: 1..(terms-1) cicilan lunas → sisa outstanding realistis; settled: semua lunas
             paid_n = terms if status == "settled" else random.randint(1, max(1, terms - 1))
@@ -125,7 +134,8 @@ async def backfill_daily_sales_service_charge(db) -> int:
 
 
 async def seed_service_charge(db) -> int:
-    from services._hr import service_charge as sc_mod
+    """Lewat produsennya (M-362, M-364): hari kerja diisi & dikirim, HR menghitung, keuangan menyetujui sebagian."""
+    from services._hr import service_charge as sc_mod, workdays
 
     print("Seeding Service Charge periods (calculated from validated daily_sales)…")
     await backfill_daily_sales_service_charge(db)
@@ -133,20 +143,24 @@ async def seed_service_charge(db) -> int:
     period = _period_now()
     await db.service_charge_periods.delete_many({"period": period})
 
-    sys_user = {"id": "system-seed", "outlet_ids": ["*"]}
+    await db.service_charge_workdays.delete_many({"period": period})
+    users = await _demo_users(db)
+    if not all(users.values()):
+        print("  ! Pengguna demo belum ada — run seed_demo first. Skipping service charge.")
+        return 0
     outlets = await db.outlets.find({"deleted_at": None}).to_list(100)
     count = 0
     for o in outlets:
         try:
-            res = await sc_mod.calculate_service_charge(
-                {"period": period, "outlet_id": o["id"]}, user=sys_user,
-            )
+            rows = (await workdays.get_sheet(period, o["id"]))["rows"]
+            if rows:
+                await workdays.save_sheet(period, o["id"], [
+                    {"employee_id": r["employee_id"], "days": min(random.randint(18, 26), r["max_days"])} for r in rows],
+                    submit=True, user=users["maker"], by_hr=False)
+            res = await sc_mod.calculate_service_charge({"period": period, "outlet_id": o["id"]}, user=users["maker"])
             # Approve roughly half so the demo shows both "calculated" and "approved".
-            if random.random() < 0.5 and res.get("id"):
-                try:
-                    await sc_mod.approve_service_charge(res["id"], user=sys_user)
-                except Exception:
-                    pass
+            if random.random() < 0.5 and not res["approve_blocked"]:
+                await sc_mod.approve_service_charge(res["id"], user=users["payer"])
             count += 1
         except Exception as e:  # noqa: BLE001
             print(f"  ! {o.get('code')}: {e}")

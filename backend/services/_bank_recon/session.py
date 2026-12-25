@@ -22,7 +22,7 @@ from core.audit import log as audit_log
 from core.claims import claimed
 from core.clock import date_label
 from core.db import get_db, serialize
-from core.enums import PayStatus
+from core.enums import PayCancelStatus, PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
@@ -84,6 +84,38 @@ _LEFTOVER = ("leftover_reason", "leftover_by")
 _CHANGED = "Sesi rekonsiliasi berubah (diproses pengguna lain) atau sudah di-commit — muat ulang halaman"
 
 
+def _closing_balance(rows: list[dict]) -> Optional[tuple[str, int]]:
+    """(tanggal, saldo sen) sesudah mutasi paling akhir di rekening koran; None bila berkasnya tidak memuat kolom saldo.
+    Urutan baris satu tanggal dibaca dari kecocokan saldo berjalan: ada bank yang menulis mutasi terbaru di atas."""
+    known = []
+    for r in rows:
+        try:
+            known.append((str(r["date"])[:10], to_cents(r["balance"], rounding=HALF_UP), to_cents(r["amount"], rounding=HALF_UP)))
+        except (KeyError, TypeError, ValueError):      # tanpa saldo / tidak terbaca (MoneyError ⊂ ValueError)
+            continue
+    if not known:
+        return None
+    pairs = list(zip(known, known[1:]))
+    newest_first = known[0][0] > known[-1][0] or (known[0][0] == known[-1][0] and
+                                                  sum(a[1] == b[1] + a[2] for a, b in pairs) >
+                                                  sum(b[1] == a[1] + b[2] for a, b in pairs))
+    last = max(d for d, _, _ in known)
+    same_day = [(d, bal) for d, bal, _ in known if d == last]
+    return same_day[0] if newest_first else same_day[-1]
+
+
+async def latest_statement_balances(bank_account_ids: list[str]) -> dict[str, dict]:
+    """{rekening: `{"balance_sen", "date", "session_id"}`} = saldo akhir mutasi bank terakhir yang diunggah (M-005)."""
+    out: dict[str, dict] = {}
+    async for s in get_db().bank_recon_sessions.find(
+            {"bank_account_id": {"$in": list(set(bank_account_ids))}, "deleted_at": None, "rows.balance": {"$ne": None}},
+            {"_id": 0, "id": 1, "bank_account_id": 1, "rows.date": 1, "rows.balance": 1, "rows.amount": 1}
+    ).sort([("end_date", -1), ("created_at", -1)]):
+        if s["bank_account_id"] not in out and (closing := _closing_balance(s.get("rows") or [])):
+            out[s["bank_account_id"]] = {"date": closing[0], "balance_sen": closing[1], "session_id": s["id"]}
+    return out
+
+
 async def save_rows(session: dict) -> None:
     """Tulis `rows` (+ `matched_count`) hanya bila sesi masih `pending` dan belum diubah sejak dibaca (`rev` sama).
 
@@ -107,8 +139,9 @@ def _live_target_filter(target_type: str) -> dict:
     """Target yang sah untuk dicocokkan: belum dihapus; JE juga harus terposting dan belum dibalik (A1-12)."""
     if target_type == "journal_entry":
         return {"deleted_at": None, "status": "posted", "reversed": {"$ne": True}}
-    if target_type == "payment_request":       # M-467: Payment yang dibatalkan setelah dibayar bukan uang keluar lagi
-        return {"deleted_at": None, "status": {"$nin": [PayStatus.CANCELLING, PayStatus.CANCELLED]}}
+    if target_type == "payment_request":       # M-467: batal sesudah dibayar = uangnya pernah keluar; batal sebelum dibayar tidak
+        return {"deleted_at": None, "$nor": [{"status": PayStatus.CANCELLING},
+                                             {"status": PayStatus.CANCELLED, "cancellation_status": {"$ne": PayCancelStatus.APPROVED}}]}
     return {"deleted_at": None}
 
 

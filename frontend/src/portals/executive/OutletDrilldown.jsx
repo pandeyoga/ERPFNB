@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { usePeriodParam, withPeriod } from "./usePeriodParam";
+import OpnameNote, { marginText } from "@/components/shared/OpnameNote";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
@@ -20,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from "@/components/ui/tabs";
-import { fmtRp, fmtNumber, fmtPct, fmtDate } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtDate } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
@@ -111,15 +112,17 @@ export default function OutletDrilldown() {
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="outlet-kpi-strip">
-        <CompactStatCard testIdPrefix="kpi" label="Revenue Period" value={fmtRp(pl.revenue)}
+        <CompactStatCard testIdPrefix="kpi" label="Revenue" value={fmtRp(pl.revenue)}
           sub={`${fmtNumber(pl.transaction_count)} trx · ${pl.days_active} hari`} icon={Receipt} color="aurora-1" />
-        <CompactStatCard testIdPrefix="kpi" label="GP %" value={`${pl.gp_pct?.toFixed?.(1) ?? "0"}%`}
+        <CompactStatCard testIdPrefix="kpi" label="GP %" value={marginText(pl.gp_pct)}
           sub={`COGS ${fmtRp(pl.cogs)}`} icon={TrendingUp} color="aurora-2" />
         <CompactStatCard testIdPrefix="kpi" label="Net" value={fmtRp(pl.net)}
-          sub={`Margin ${pl.net_margin_pct?.toFixed?.(1) ?? "0"}%`} icon={Wallet} color="aurora-4" />
+          sub={pl.opname?.final === false ? pl.opname.badge : `Margin ${marginText(pl.net_margin_pct)}`} icon={Wallet} color="aurora-4" />
         <CompactStatCard testIdPrefix="kpi" label="Rata-rata/Hari" value={fmtRp(pl.avg_daily_sales)}
           sub="Rata-rata sales harian" icon={TrendingUp} color="aurora-5" />
       </div>
+
+      <OpnameNote opname={pl.opname} />
 
       <Tabs defaultValue="daily" className="w-full">
         <TabsList>
@@ -133,8 +136,10 @@ export default function OutletDrilldown() {
         <TabsContent value="daily" className="space-y-3 lg:space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3" data-testid="outlet-daily-ops">
             <CompactStatCard size="sm" testId="outlet-ops-today-sales" icon={ClipboardCheck} color="aurora-1"
-              label="Daily Sales hari ini" value={fmtRp(ops.today_grand_total)}
-              sub={ops.today_sales_status ? <StatusPill status={ops.today_sales_status} /> : "Belum input"} />
+              label="Revenue hari ini" value={fmtRp(ops.today_sales)}
+              sub={ops.today_sales_status
+                ? <span className="inline-flex flex-wrap items-center gap-1"><StatusPill status={ops.today_sales_status} /> diterima {fmtRp(ops.today_received)}</span>
+                : "Belum input"} />
             <CompactStatCard size="sm" testId="outlet-ops-petty-cash" icon={Wallet} color="aurora-4"
               label="Petty Cash" value={fmtRp(ops.petty_cash_balance)}
               sub={ops.petty_cash_pending > 0 ? `${ops.petty_cash_pending} draft pending` : undefined}
@@ -225,8 +230,8 @@ export function PLBreakdown({ pl }) {
           <div>Tax: <span className="text-foreground tabular-nums">{fmtRp(pl.tax)}</span></div>
         </div>
         <div>
-          <div>Net Margin: <span className="text-foreground font-semibold">{fmtPct(pl.net_margin_pct)}</span></div>
-          <div>GP %: <span className="text-foreground font-semibold">{fmtPct(pl.gp_pct)}</span></div>
+          <div>Net Margin: <span className="text-foreground font-semibold">{marginText(pl.net_margin_pct)}</span></div>
+          <div>GP %: <span className="text-foreground font-semibold">{marginText(pl.gp_pct)}</span></div>
         </div>
       </div>
       <p className="text-xs text-muted-foreground" data-testid="outlet-pl-note">

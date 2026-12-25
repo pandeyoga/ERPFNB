@@ -196,7 +196,7 @@ function BatchView({ batchId, onBack }) {
     { key: "outlet", label: "Toko", primary: true },
     { key: "transaksi", label: "Transaksi", numeric: true },
     { key: "duplikat", label: "Duplikat", numeric: true },
-    { key: "grand_total", label: "Grand total", numeric: true, render: (d) => rp(d.grand_total) },
+    { key: "grand_total", label: "Total diterima", numeric: true, render: (d) => rp(d.grand_total) },
     { key: "verdict", label: "Status", render: (d) => <StatusPill status={d.verdict} /> },
     { key: "alasan", label: "Keterangan", hideOnMobile: true, render: (d) => <span className="text-xs text-muted-foreground">{d.alasan}</span> },
     { key: "action", label: "Aksi", render: (d) => (draft ? (

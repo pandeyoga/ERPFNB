@@ -7,6 +7,7 @@ import { usePaginatedList } from "@/hooks/useListQuery";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -270,6 +271,7 @@ function AdvanceSchedule({ it }) {
             </div>
             <div className="font-semibold tabular-nums">{fmtRp(s.amount)}</div>
             <div className="text-muted-foreground">jatuh tempo {fmtDate(s.due_date)}</div>
+            {s.note && <div className="text-muted-foreground">{s.note}</div>}
           </div>
         ))}
       </div>
@@ -355,8 +357,8 @@ function AdvanceFormDialog({ open, onOpenChange, employees, outlets, onCreated }
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-adv-principal">Principal (Rp) *</Label>
-              <Input id="hr-adv-principal" type="number" min="0" step="1000" value={form.principal}
-                     onChange={(e) => setForm(f => ({ ...f, principal: e.target.value }))}
+              <MoneyInput id="hr-adv-principal" value={form.principal}
+                     onValueChange={(v) => setForm(f => ({ ...f, principal: v }))}
                      placeholder="2000000"
                      data-testid="hr-adv-principal" />
             </div>

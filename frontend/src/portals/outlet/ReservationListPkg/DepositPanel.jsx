@@ -12,10 +12,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import api from "@/lib/api";
+import { sendMoneyOut } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
@@ -63,7 +65,8 @@ function DepositPanel({ reservation, onUpdated }) {
     try {
       // Idempotency-Key otomatis (route uang, lib/api.js → lib/idempotency.js)
       const body = canPartialRefund ? { ...form, refund_amount: refundSen / 100 } : form;
-      const res = await api.patch(`/reservations/${reservation.id}/deposit`, body);
+      const res = await sendMoneyOut((b) => api.patch(`/reservations/${reservation.id}/deposit`, b), body);
+      if (!res) return;                                      // batal menulis alasan saldo kurang → formulir tetap terbuka
       toast.success("Informasi DP diperbarui");
       onUpdated(res.data?.data);
       setOpen(false);
@@ -140,6 +143,12 @@ function DepositPanel({ reservation, onUpdated }) {
               <p className="font-medium">{fmtRp(retainedDoneSen / 100, { decimals: 2 })}</p>
             </div>
           )}
+          {(reservation.low_funds_notes || []).map((n) => (
+            <div key={n.at} className="col-span-2" data-testid="dp-low-funds">
+              <p className="text-xs text-muted-foreground">Saldo kurang, dilanjutkan {n.by_name}</p>
+              <p className="font-medium text-xs break-words">{n.reason}</p>
+            </div>
+          ))}
         </div>
 
         {/* Quick "Tandai Lunas" button */}
@@ -184,9 +193,9 @@ function DepositPanel({ reservation, onUpdated }) {
             {refunding && (canPartialRefund ? (
               <div className="space-y-1">
                 <Label htmlFor="dp-refund-amount" className="text-xs md:text-sm font-medium">Nominal dikembalikan (Rp)</Label>
-                <Input id="dp-refund-amount" type="number" inputMode="decimal" min="0" step="0.01"
-                  max={heldSen / 100} value={refundAmount}
-                  onChange={e => setRefundAmount(e.target.value)} data-testid="dp-refund-amount-input" />
+                <MoneyInput id="dp-refund-amount"
+                  value={refundAmount}
+                  onValueChange={setRefundAmount} data-testid="dp-refund-amount-input" />
                 {!refundValid ? (
                   <p className="text-xs text-red-700 dark:text-red-400" data-testid="dp-refund-amount-error">
                     Nominal harus lebih dari 0 dan tidak melebihi DP {fmtRp(heldSen / 100, { decimals: 2 })}.
@@ -207,8 +216,8 @@ function DepositPanel({ reservation, onUpdated }) {
             ))}
             <div className="space-y-1">
               <Label htmlFor="dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
-              <Input id="dp-amount" type="number" value={form.deposit_amount}
-                onChange={e => setForm(f => ({ ...f, deposit_amount: parseFloat(e.target.value) || 0 }))} />
+              <MoneyInput id="dp-amount" value={form.deposit_amount}
+                onValueChange={(v) => setForm(f => ({ ...f, deposit_amount: parseFloat(v) || 0 }))} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran{receiving ? " *" : ""}</Label>

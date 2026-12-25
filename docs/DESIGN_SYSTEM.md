@@ -43,7 +43,7 @@ light + dark. Semua angka di bawah adalah ukuran terhitung (computed) pada lebar
 - Angka: `tabular-nums`; kolom uang rata kanan. `font-mono` dipetakan ke Inter tabular (bukan font lain).
 - Format angka (`lib/format.js`): uang `fmtRp`; jumlah stok/bahan `fmtQty` (sampai 3 desimal tanpa nol berlebih: 2,5 · 12);
   hitungan dokumen/baris `fmtNumber` (tanpa desimal). Isian jumlah: `QtyInput` + `parseQty` (koma atau titik), bukan
-  `type="number"` yang membuang koma.
+  `type="number"` yang membuang koma. "1.500" di kotak jumlah meragukan (1500 atau 1,5): ditanyakan, tidak ditebak.
 - Daftar panjang menyebut jumlahnya ("Menampilkan 1–50 dari 268"): `DataTable pageSize` bila semua baris sudah dimuat,
   `TablePager` bila halaman diminta ke server.
 - Bobot: isi **400** (default, tanpa kelas), label/kontrol **500** (`font-medium`), judul & nilai KPI **600**

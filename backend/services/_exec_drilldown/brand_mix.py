@@ -4,8 +4,10 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float, read_cents
-from services._exec_drilldown._common import _resolve_period, _period_to_range
+from core.clock import month_bounds
+from core.money import cents_to_float
+from services._exec_drilldown._common import _period_to_range, _resolve_period
+from services._finance import store_results
 from services import outlet_reads
 
 
@@ -15,10 +17,12 @@ async def brand_mix(
     brand_ids: Optional[list[str]] = None,
     outlet_ids: Optional[list[str]] = None,
 ) -> dict:
-    """Revenue % per brand for the given period (validated daily sales)."""
+    """Revenue per brand sebulan = pendapatan Laba Rugi brand itu (M-042); jumlah transaksi dari penjualan harian. Pendapatan
+    tanpa toko & brand (Pusat, mis. invoice pelanggan) punya baris sendiri supaya totalnya sama dengan Laba Rugi."""
     db = get_db()
     period = _resolve_period(period)
-    period_start, next_start = _period_to_range(period)
+    _period_to_range(period)      # format salah → ValidationError
+    period_start, period_end = month_bounds(period)
 
     brands_by_id: dict[str, dict] = {}
     async for b in db.brands.find({"deleted_at": None}):
@@ -27,27 +31,26 @@ async def brand_mix(
     async for o in db.outlets.find({"deleted_at": None}):
         outlets_by_id[o["id"]] = {"id": o["id"], "name": o.get("name", o["id"]), "brand_id": o.get("brand_id")}
 
-
-    by_brand: dict[str, dict] = {}
+    shown = list(outlet_ids) if outlet_ids else None
+    if brand_ids:
+        shown = [o for o, d in outlets_by_id.items() if d["brand_id"] in brand_ids and (shown is None or o in shown)]
+    by_brand: dict[Optional[str], dict] = {}
     grand_total = 0      # P3/F7a (ADR-0012): Σ integer sen
-    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_start,
-                                            date_before=next_start, outlet=list(outlet_ids) if outlet_ids else None,
-                                            brand=list(brand_ids) if brand_ids else None):
-        outlet = outlets_by_id.get(ds.get("outlet_id"))
-        brand_id = (outlet or {}).get("brand_id") or ds.get("brand_id")
-        if not brand_id:
-            continue
-        if brand_ids and brand_id not in brand_ids:
-            continue
-        amount = read_cents(ds, "grand_total")
-        if amount <= 0:
-            continue
-        b = brands_by_id.get(brand_id, {"id": brand_id, "name": brand_id, "code": ""})
-        row = by_brand.setdefault(brand_id, {"brand_id": brand_id, "brand_name": b.get("name", brand_id), "code": b.get("code", ""), "color": b.get("color"), "total": 0, "trx": 0, "outlets": set()})
-        row["total"] += amount
-        row["trx"] += int(ds.get("transaction_count", 0) or 0)
-        row["outlets"].add(ds.get("outlet_id"))
-        grand_total += amount
+    for r in await store_results.pl_rows(period_start, period_end, scope=store_results.outlets_scope(shown),
+                                         sections=("revenue",)):
+        brand_id = (outlets_by_id.get(r["outlet_id"]) or {}).get("brand_id") or r["brand_id"]
+        b = brands_by_id.get(brand_id) or {"name": brand_id or "Pusat"}
+        row = by_brand.setdefault(brand_id, {"brand_id": brand_id, "brand_name": b.get("name"), "code": b.get("code", ""),
+                                             "color": b.get("color"), "total": 0, "trx": 0, "outlets": set()})
+        row["total"] += r["amount"]
+        grand_total += r["amount"]
+    for d in await outlet_reads.sales_totals(group_by="outlet_id", status=outlet_reads.SALES_VALIDATED, outlet=shown,
+                                             date_from=period_start, date_to=period_end):
+        row = by_brand.get((outlets_by_id.get(d["_id"]) or {}).get("brand_id"))
+        if row:
+            row["trx"] += int(d["trx"] or 0)
+            row["outlets"].add(d["_id"])
+    by_brand = {k: v for k, v in by_brand.items() if v["total"]}
 
     result_rows = []
     for r in sorted(by_brand.values(), key=lambda x: x["total"], reverse=True):

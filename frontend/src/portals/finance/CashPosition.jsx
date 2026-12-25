@@ -1,16 +1,15 @@
 /**
- * Phase 11B — Cash Position Dashboard
- * Single page that shows: net liquid cash, breakdown by type, projection 30/60/90,
- * per-account table with update / reconcile / history actions, CSV bulk uploader.
+ * Cash Position — saldo kas & bank menurut PEMBUKUAN (M-005) per jenis akun, di sampingnya saldo menurut bank + selisih;
+ * uang toko yang tertahan (M-006); ramalan 30/60/90 hari dengan & tanpa perkiraan penjualan (M-002).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Wallet, Banknote, CreditCard, Smartphone, Building2,
+  Wallet, Banknote, Coins, CreditCard, Smartphone, Building2, Link2,
   TrendingUp, TrendingDown, RefreshCw, FileSpreadsheet, Plus, History,
   AlertTriangle, CheckCircle2, AlertCircle,
 } from "lucide-react";
 import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid,
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid, Legend,
 } from "recharts";
 import api, { unwrap } from "@/lib/api";
 import PageHeader from "@/components/shared/PageHeader";
@@ -20,15 +19,16 @@ import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { GlassTooltip } from "@/components/shared/charts/chartKit";
-import UpdateBalanceModal from "@/components/shared/UpdateBalanceModal";
+import UpdateBalanceModal, { LinkAccountDialog } from "@/components/shared/UpdateBalanceModal";
 import CashCsvUploader from "@/components/shared/CashCsvUploader";
+import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
 import { Button } from "@/components/ui/button";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { fmtRp, fmtDateTime, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
@@ -36,9 +36,9 @@ import useOutletScope from "@/hooks/useOutletScope";
 
 const TYPE_META = {
   bank:        { label: "Bank",       icon: Building2,  tone: "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 dark:text-indigo-300" },
+  cash:        { label: "Kas di tangan", icon: Coins, tone: "text-sky-700 bg-sky-50 dark:bg-sky-950/40 dark:text-sky-300" },
   petty_cash:  { label: "Petty Cash", icon: Banknote,   tone: "text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300" },
   ewallet:     { label: "E-Wallet",   icon: Smartphone, tone: "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300" },
-  other:       { label: "Lainnya",    icon: CreditCard, tone: "text-foreground bg-muted/40 dark:bg-slate-900/40 dark:text-slate-300" },
 };
 
 const HEALTH_TONE = {
@@ -49,6 +49,29 @@ const HEALTH_TONE = {
 
 const HEALTH_ICON = { green: CheckCircle2, amber: AlertCircle, red: AlertTriangle };
 
+/** Saldo menurut bank di bawah saldo pembukuan: tanggal, sumber, dan selisihnya. */
+function BankLine({ bank, code }) {
+  if (!bank) return <div className="text-xs text-muted-foreground" data-testid={`cash-bank-${code}`}>Belum ada saldo dari bank</div>;
+  const source = bank.source === "statement" ? "mutasi bank" : "diketik";
+  return (
+    <div className="text-xs text-muted-foreground" data-testid={`cash-bank-${code}`}>
+      <div>Menurut bank {fmtRp(bank.balance)}{bank.date ? ` per ${fmtDate(bank.date)}` : ""} ({source})</div>
+      {bank.difference
+        ? <div className="font-medium text-amber-800 dark:text-amber-400">Selisih {fmtRp(bank.difference)}</div>
+        : <div className="text-emerald-700 dark:text-emerald-400">Cocok dengan pembukuan</div>}
+    </div>
+  );
+}
+
+/** Keterangan ramalan: apa yang dihitung dan dari data tanggal berapa. */
+function estimateText(est) {
+  if (!est) return null;
+  if (est.available) {
+    return `Perkiraan penjualan ${fmtRp(est.daily)}/hari = rata-rata ${fmtDate(est.date_from)} s.d. ${fmtDate(est.date_to)} (${est.days} hari), tanpa service charge & pajak. Ini perkiraan, bukan uang yang sudah pasti.`;
+  }
+  return `Penjualan belum diperkirakan: baru ${est.reported_days} hari yang laporannya lengkap, minimal ${est.min_days} hari. Sementara ini hanya uang keluar yang dihitung.`;
+}
+
 /**
  * Dipakai di /finance/cash-position, /owner/cash, dan tab "Cash position" Payments hub.
  * `embedded` → tanpa PageHeader (hub sudah punya <h1>), aksi pindah ke toolbar ringkas.
@@ -57,12 +80,12 @@ export default function CashPosition({ embedded = false }) {
   const { can } = useAuth();
   const canUpdate = can("finance.cash.update");
   const { belowGroup } = useOutletScope();
-  const [accounts, setAccounts] = useState([]);
   const [position, setPosition] = useState(null);
   const [projection, setProjection] = useState(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
   const [selected, setSelected] = useState(null);
+  const [linking, setLinking] = useState(null);
   const [showCsv, setShowCsv] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [historyAcc, setHistoryAcc] = useState(null);
@@ -71,12 +94,10 @@ export default function CashPosition({ embedded = false }) {
   async function load() {
     setLoading(true);
     try {
-      const [accRes, posRes, projRes] = await Promise.all([
-        api.get("/finance/cash/accounts"),
+      const [posRes, projRes] = await Promise.all([
         api.get("/finance/cash/position"),
         api.get("/finance/cash/position/projection", { params: { days } }),
       ]);
-      setAccounts(unwrap(accRes) || []);
       setPosition(unwrap(posRes));
       setProjection(unwrap(projRes));
     } catch (e) {
@@ -104,15 +125,9 @@ export default function CashPosition({ embedded = false }) {
     }
   }
 
-  const grouped = useMemo(() => {
-    const out = { bank: [], petty_cash: [], ewallet: [], other: [] };
-    for (const a of accounts) (out[a.type] ||= []).push(a);
-    return out;
-  }, [accounts]);
-
   const HealthIcon = position?.health ? HEALTH_ICON[position.health] : CheckCircle2;
 
-  const subtitle = "Saldo kas & bank real-time, eksposur AP, runway, dan proyeksi kas 30/60/90 hari.";
+  const subtitle = "Saldo kas & bank menurut pembukuan, dibanding saldo bank, plus hutang, runway, dan ramalan kas 30/60/90 hari.";
   const actions = (
     <>
       <Button variant="outline" onClick={load} data-testid="cash-refresh-btn">
@@ -121,10 +136,10 @@ export default function CashPosition({ embedded = false }) {
       {canUpdate && (
         <>
           <Button variant="outline" onClick={() => setShowCsv(true)} data-testid="cash-csv-btn">
-            <FileSpreadsheet className="h-4 w-4" /> Unggah CSV
+            <FileSpreadsheet className="h-4 w-4" /> Unggah saldo bank
           </Button>
           <Button onClick={() => setShowCreate(true)} data-testid="cash-create-btn">
-            <Plus className="h-4 w-4" /> Tambah Akun
+            <Plus className="h-4 w-4" /> Tambah saldo bank
           </Button>
         </>
       )}
@@ -157,7 +172,7 @@ export default function CashPosition({ embedded = false }) {
             value={fmtRp(position?.net_liquid_cash || 0)}
             icon={Wallet}
             color="aurora-1"
-            sub={`${position?.account_count || 0} akun aktif`}
+            sub={`Menurut pembukuan · ${position?.account_count || 0} saldo`}
           />
         </div>
         <div data-testid="cash-kpi-ap">
@@ -181,7 +196,7 @@ export default function CashPosition({ embedded = false }) {
         </div>
         <div data-testid="cash-kpi-runway">
           <CompactStatCard
-            label="Runway (hari)"
+            label="Runway tanpa penjualan"
             value={position?.days_runway ? `${position.days_runway} hari` : "—"}
             icon={HealthIcon}
             color={runwayTone === "danger" ? "aurora-6" : runwayTone === "warning" ? "aurora-5" : "aurora-4"}
@@ -204,24 +219,27 @@ export default function CashPosition({ embedded = false }) {
               {position.health === "amber" && "Watch — cash runway antara 14–45 hari. "}
               {position.health === "green" && "Sehat — cash runway > 45 hari. "}
             </span>
-            Total cash sekarang Rp {fmtNumber(position.net_liquid_cash)} → {position.days_runway} hari ke depan.
+            Saldo pembukuan {fmtRp(position.net_liquid_cash)} cukup untuk {position.days_runway} hari beban bila tidak ada penjualan.
           </div>
         </div>
       )}
 
+      <HeldMoneyAlert rows={position?.held_money?.rows} max={20} />
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3" data-testid="cash-toolbar">
-        <h2 className="text-base md:text-lg font-semibold">Akun likuid</h2>
-        <span className="text-xs text-muted-foreground">Klik ikon riwayat untuk melihat mutasi saldo 60 hari.</span>
+        <h2 className="text-base md:text-lg font-semibold">Saldo per akun</h2>
+        <span className="text-xs text-muted-foreground">
+          Angka tebal = pembukuan. Saldo menurut bank diambil dari mutasi yang diunggah di Rekonsiliasi Bank.
+        </span>
       </div>
 
       {/* By type breakdown */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-4" data-testid="cash-by-type">
-        {["bank", "petty_cash", "ewallet"].map((type) => {
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-4" data-testid="cash-by-type">
+        {Object.keys(TYPE_META).map((type) => {
           const meta = TYPE_META[type];
           const Icon = meta.icon;
-          const list = grouped[type] || [];
-          const total = list.reduce((s, a) => s + (a.current_balance || 0), 0);
+          const { accounts: list = [], total = 0 } = position?.by_type?.[type] || {};
           return (
             <div key={type} className="glass-card p-4" data-testid={`cash-type-${type}`}>
               <div className="flex items-center justify-between mb-3">
@@ -231,7 +249,7 @@ export default function CashPosition({ embedded = false }) {
                   </span>
                   <div>
                     <div className="text-sm font-semibold">{meta.label}</div>
-                    <div className="text-xs text-muted-foreground">{list.length} akun</div>
+                    <div className="text-xs text-muted-foreground">{list.length} saldo</div>
                   </div>
                 </div>
                 <div className="text-right tabular-nums">
@@ -243,31 +261,33 @@ export default function CashPosition({ embedded = false }) {
                   <li className="text-xs text-muted-foreground italic" data-testid={`cash-empty-${type}`}>Belum ada akun</li>
                 )}
                 {list.map((a) => (
-                  <li key={a.id}
-                      className="flex items-center justify-between gap-2 text-sm py-1.5 px-2 rounded hover:bg-muted/50"
-                      data-testid={`cash-account-${a.code}`}>
+                  <li key={a.key}
+                      className="flex items-start justify-between gap-2 text-sm py-1.5 px-2 rounded hover:bg-muted/50"
+                      data-testid={`cash-account-${a.key}`}>
                     <div className="flex flex-col min-w-0">
                       <span className="font-medium line-clamp-2 break-words" title={a.name}>{a.name}</span>
                       <span className="text-xs text-muted-foreground truncate">
-                        {a.outlet_name || a.brand_name || `Pusat${a.bank_name ? ` · ${a.bank_name}` : ""}`}
+                        {[a.outlet_name || "Pusat", a.gl_code].filter(Boolean).join(" · ")}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-start gap-1">
                       <div className="text-right tabular-nums">
-                        <div className="font-semibold whitespace-nowrap" data-testid={`cash-balance-${a.code}`}>{fmtRp(a.current_balance)}</div>
-                        {canUpdate && (
-                          <Button variant="link" size="sm" onClick={() => setSelected(a)}
-                            className="h-auto p-0 text-xs"
-                            data-testid={`cash-update-${a.code}`}>
-                            Update saldo
+                        <div className="font-semibold whitespace-nowrap" data-testid={`cash-balance-${a.key}`}>{fmtRp(a.balance)}</div>
+                        {(a.bank || type === "bank" || type === "ewallet") && <BankLine bank={a.bank} code={a.key} />}
+                        {canUpdate && a.bank?.source !== "statement" && (a.manual_account_id || type === "bank" || type === "ewallet") && (
+                          <Button variant="link" size="sm" onClick={() => setSelected(a)} className="px-0"
+                            data-testid={`cash-update-${a.key}`}>
+                            Isi saldo menurut bank
                           </Button>
                         )}
                       </div>
-                      <Button variant="ghost" size="icon-sm" onClick={() => loadHistory(a)}
-                        aria-label={`Riwayat saldo ${a.name}`} title="Riwayat saldo"
-                        data-testid={`cash-history-${a.code}`}>
-                        <History className="h-4 w-4" />
-                      </Button>
+                      {a.manual_account_id && (
+                        <Button variant="ghost" size="icon-sm" onClick={() => loadHistory({ id: a.manual_account_id, name: a.name })}
+                          aria-label={`Riwayat saldo menurut bank ${a.name}`} title="Riwayat saldo menurut bank"
+                          data-testid={`cash-history-${a.key}`}>
+                          <History className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -277,14 +297,44 @@ export default function CashPosition({ embedded = false }) {
         })}
       </div>
 
+      {/* Saldo ketikan tanpa akun di pembukuan: ditampilkan, tidak dijumlahkan */}
+      {position?.unlinked?.length > 0 && (
+        <div className="glass-card p-4" data-testid="cash-unlinked">
+          <h3 className="text-sm md:text-base font-semibold">Belum dihubungkan ke akun</h3>
+          <p className="mb-2 text-xs text-muted-foreground">
+            Saldo ini diketik tangan dan belum punya akun di pembukuan, jadi tidak ikut dijumlahkan. Hubungkan ke akun kas atau bank
+            supaya bisa dibandingkan.
+          </p>
+          <ul className="divide-y divide-border/40">
+            {position.unlinked.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-testid={`cash-unlinked-${a.code}`}>
+                <div className="min-w-0">
+                  <div className="font-medium">{a.name}</div>
+                  <div className="text-xs text-muted-foreground">{a.outlet_name || "Pusat"} · diketik {fmtDateTime(a.last_updated_at)}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums text-muted-foreground">{fmtRp(a.current_balance)}</span>
+                  {canUpdate && (
+                    <Button variant="outline" size="sm" onClick={() => setLinking(a)} data-testid={`cash-link-${a.code}`}>
+                      <Link2 /> Hubungkan
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Projection chart */}
       <div className="glass-card p-4" data-testid="cash-projection-card">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h3 className="text-sm md:text-base font-semibold">Proyeksi {days} hari</h3>
-            <p className="text-xs text-muted-foreground">
-              Hutang (AP) dipotong pada tanggal jatuh temponya; yang sudah lewat jatuh tempo dianggap keluar hari ini. Beban
-              harian = rata-rata 30 hari terakhir. Penjualan &amp; piutang yang akan masuk belum dihitung.
+            <h3 className="text-sm md:text-base font-semibold">Ramalan kas {days} hari</h3>
+            <p className="text-xs text-muted-foreground" data-testid="cash-projection-note">
+              {estimateText(projection?.sales_estimate)} Hutang (AP) dipotong pada tanggal jatuh temponya; yang sudah lewat dianggap
+              keluar hari ini. Beban harian = rata-rata 30 hari terakhir. Hutang, beban, dan penjualan dihitung untuk seluruh Group.
+              Belanja bahan yang belum ditagih dan piutang pelanggan belum dihitung.
             </p>
           </div>
           <SegmentedFilter
@@ -306,7 +356,13 @@ export default function CashPosition({ embedded = false }) {
                 <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${(v / 1_000_000).toFixed(0)}M`} />
                 <Tooltip content={<GlassTooltip valueFormatter={fmtRp} labelFormatter={(d) => `Tanggal: ${d}`} />} />
                 <ReferenceLine y={0} stroke="hsl(var(--destructive))" strokeDasharray="3 3" />
-                <Line type="monotone" dataKey="balance" name="Saldo" stroke="hsl(var(--aurora-1))" strokeWidth={2.5} dot={false} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                {projection.sales_estimate?.available && (
+                  <Line type="monotone" dataKey="balance" name="Dengan perkiraan penjualan" stroke="hsl(var(--aurora-1))"
+                    strokeWidth={2.5} dot={false} />
+                )}
+                <Line type="monotone" dataKey="balance_no_sales" name="Tanpa penjualan" stroke="hsl(var(--muted-foreground))"
+                  strokeWidth={2} strokeDasharray="6 4" dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -315,21 +371,26 @@ export default function CashPosition({ embedded = false }) {
         )}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-4" data-testid="cash-projection-summary">
           <div className="text-xs space-y-0.5">
-            <div className="text-muted-foreground">Start balance</div>
+            <div className="text-muted-foreground">Saldo hari ini</div>
             <div className="font-semibold" data-testid="cash-proj-start">{fmtRp(projection?.start_balance || 0)}</div>
           </div>
           <div className="text-xs space-y-0.5">
-            <div className="text-muted-foreground">Akhir periode</div>
+            <div className="text-muted-foreground">Akhir periode{projection?.sales_estimate?.available ? " (perkiraan)" : ""}</div>
             <div className="font-semibold" data-testid="cash-proj-end">{fmtRp(projection?.end_balance || 0)}</div>
+            {projection?.sales_estimate?.available && (
+              <div className="text-muted-foreground" data-testid="cash-proj-end-no-sales">
+                tanpa penjualan {fmtRp(projection.end_balance_no_sales)}
+              </div>
+            )}
           </div>
           <div className="text-xs space-y-0.5">
-            <div className="text-muted-foreground">Net change</div>
+            <div className="text-muted-foreground">Naik/turun</div>
             <div className={cn("font-semibold", (projection?.end_change || 0) < 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")} data-testid="cash-proj-change">
               {(projection?.end_change || 0) >= 0 ? "+" : ""}{fmtRp(projection?.end_change || 0)}
             </div>
           </div>
           <div className="text-xs space-y-0.5">
-            <div className="text-muted-foreground">Total AP {days}d</div>
+            <div className="text-muted-foreground">Total AP {days} hari</div>
             <div className="font-semibold" data-testid="cash-proj-ap">{fmtRp(projection?.ap_total || 0)}</div>
             {projection?.ap_overdue > 0 && (
               <div className="text-red-700 dark:text-red-400" data-testid="cash-proj-ap-overdue">
@@ -342,10 +403,15 @@ export default function CashPosition({ embedded = false }) {
 
       {selected && (
         <UpdateBalanceModal
-          account={selected}
+          createMode={!selected.manual_account_id}
+          account={{ ...selected, id: selected.manual_account_id }}
           onClose={() => setSelected(null)}
           onSaved={() => { setSelected(null); load(); }}
         />
+      )}
+      {linking && (
+        <LinkAccountDialog account={linking} position={position} onClose={() => setLinking(null)}
+          onSaved={() => { setLinking(null); load(); }} />
       )}
       {showCsv && (
         <CashCsvUploader
@@ -366,7 +432,7 @@ export default function CashPosition({ embedded = false }) {
         <DialogContent className="max-w-2xl" data-testid="cash-history-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <History className="h-4 w-4" /> Riwayat saldo — {historyAcc?.name}
+              <History className="h-4 w-4" /> Riwayat saldo menurut bank — {historyAcc?.name}
             </DialogTitle>
           </DialogHeader>
           {historyRows.length === 0 ? (

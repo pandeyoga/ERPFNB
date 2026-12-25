@@ -24,8 +24,8 @@ import { useVisibleTabs } from "@/lib/portalGate";
 // perm = izin route lama tab tersebut (route lama kini redirect ke tab ini)
 const TABS = [
   { id: "payroll",        name: "Payroll",        icon: DollarSign, desc: "Penggajian bulanan & salary master karyawan", render: () => <PayrollList embedded />, perm: ["hr.read", "hr.write"] },
-  { id: "service-charge", name: "Service Charge", icon: Receipt,    desc: "Distribusi service charge per outlet & periode", render: () => <ServiceChargeList embedded />, perm: "hr.service_charge" },
-  { id: "incentive",      name: "Incentive",      icon: Gift,       desc: "Program insentif & bonus karyawan", render: () => <IncentiveList embedded />, perm: "hr.incentive" },
+  { id: "service-charge", name: "Service Charge", icon: Receipt,    desc: "Dibagi ke karyawan toko menurut hari kerjanya", render: () => <ServiceChargeList />, perm: "hr.service_charge" },
+  { id: "incentive",      name: "Incentive",      icon: Gift,       desc: "Skema insentif karyawan dan hitungannya per bulan", render: () => <IncentiveList />, perm: "hr.incentive" },
   { id: "advances",       name: "Advances",       icon: Wallet,     desc: "Kasbon karyawan & jadwal cicilan", render: () => <AdvancesList embedded />, perm: "hr.advance" },
 ];
 

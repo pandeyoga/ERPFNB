@@ -1,6 +1,6 @@
 /**
  * Compact Cash Position widget for embedding on Executive Home + Owner Cockpit.
- * Shows: net liquid cash, breakdown chips, days_runway pill.
+ * Saldo menurut pembukuan (M-005), rincian jenis, runway tanpa penjualan, dan uang toko yang tertahan (M-006).
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -8,8 +8,11 @@ import {
   Wallet, ArrowRight, CheckCircle2, AlertCircle, AlertTriangle,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
 import { fmtRp, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+const TYPES = [["bank", "Bank"], ["cash", "Kas"], ["petty_cash", "Petty"], ["ewallet", "E-Wallet"]];
 
 const HEALTH_PILL = {
   green: { tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300", icon: CheckCircle2, label: "Sehat" },
@@ -53,34 +56,35 @@ export default function CashPositionWidget({ to = "/finance/cash-bank?tab=cash-p
           <div>
             <div className="text-sm font-semibold">Cash Position</div>
             <div className="text-xs text-muted-foreground">
-              {position.account_count} akun likuid
+              Saldo menurut pembukuan
             </div>
           </div>
         </div>
-        <span className={cn("px-2 py-1 rounded-full text-xs font-semibold flex items-center gap-1", health.tone)}>
+        <span title="Lama kas cukup bila tidak ada penjualan" className={cn("px-2 py-1 rounded-full text-xs font-semibold flex items-center gap-1", health.tone)}>
           <HealthIcon className="h-3 w-3" />
           {health.label}
-          {position.days_runway && ` • ${position.days_runway}d`}
+          {position.days_runway && ` • ${position.days_runway} hari`}
         </span>
       </div>
       <div className="text-2xl font-bold tracking-tight mb-4">
         {fmtRp(position.net_liquid_cash)}
       </div>
-      <div className="grid grid-cols-3 gap-2 text-center">
-        {["bank", "petty_cash", "ewallet"].map((t) => (
+      <div className="grid grid-cols-2 gap-2 text-center">
+        {TYPES.map(([t, label]) => (
           <div key={t} className="rounded-lg bg-muted/40 p-2">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              {t === "petty_cash" ? "Petty" : t === "ewallet" ? "E-Wallet" : "Bank"}
+              {label}
             </div>
             <div className="text-xs font-bold mt-0.5">
               Rp {fmtNumber((types[t]?.total || 0) / 1_000_000, 1)} jt
             </div>
             <div className="text-xs text-muted-foreground">
-              {types[t]?.count || 0} akun
+              {types[t]?.count || 0} saldo
             </div>
           </div>
         ))}
       </div>
+      <HeldMoneyAlert rows={position.held_money?.rows} max={2} className="mt-3" />
       {showLink && (
         <Link
           to={to}

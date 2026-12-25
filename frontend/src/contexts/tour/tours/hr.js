@@ -185,26 +185,26 @@ const hrJobListingsTour = {
 // ─── Service Charge ───────────────────────────────────────────────
 const hrServiceChargeTour = {
   name: "Service Charge Distribution",
-  description: "Distribusi service charge dari penjualan ke karyawan.",
+  description: "Service charge toko dibagi ke karyawan menurut hari kerjanya.",
   steps: [
     {
       target: "[data-testid='hr-service-charge-page']",
       title: "Service Charge Distribution",
-      content: "Distribusi **service charge** dari daily sales ke karyawan berdasarkan kehadiran dan level jabatan.",
+      content: "**Service charge** dari penjualan toko dibagi ke karyawan toko itu menurut **hari kerja** yang diisi manajer tokonya.",
       placement: "top",
       disableBeacon: true,
       variant: "hero",
     },
     {
       target: "[data-testid='hr-sc-calc-btn']",
-      title: "Cara Distribusi",
-      content: "SC dihitung otomatis:\n\n\u2022 **Rate SC** — sesuai policy per outlet (misal: 5% dari sales)\n\u2022 **Kehadiran** — hanya karyawan hadir yang dapat\n\u2022 **Level multiplier** — supervisor dapat lebih banyak\n\u2022 **Outlet** — SC dari outlet yang bersangkutan",
+      title: "Cara menghitung",
+      content: "\u2022 Periksa dulu **Hari Kerja** kiriman toko; yang belum lengkap menahan hitungan\n\u2022 Potongan L&B dan L&D mengikuti aturan admin\n\u2022 Sisanya dibagi menurut hari kerja tiap orang",
       placement: "bottom",
     },
     {
       target: "[data-testid='hr-sc-period-filter']",
-      title: "Proses & Submit",
-      content: "Filter periode → hitung SC → review distribusi → submit ke payroll bulan ini. SC ter-journal otomatis ke akun beban SC.",
+      title: "Sesudah dihitung",
+      content: "Manajer keuangan menyetujui dan memposting di **Keuangan › Uang Karyawan**. Selesaikan sebelum membuat payroll bulan itu supaya ikut terbayar.",
       placement: "bottom",
       variant: "tip",
     },
@@ -219,21 +219,21 @@ const hrIncentiveTour = {
     {
       target: "[data-testid='hr-incentive-page']",
       title: "Incentive Management",
-      content: "Kelola **bonus dan insentif** kinerja karyawan. Insentif dihitung berdasarkan formula yang ditetapkan di Incentive Scheme.",
+      content: "Kelola **insentif** karyawan. Nilainya dihitung dari penjualan menurut skema di tab Schemes.",
       placement: "top",
       disableBeacon: true,
       variant: "hero",
     },
     {
       target: "[data-testid='hr-inc-tab-schemes']",
-      title: "Jenis Insentif",
-      content: "\u2022 **Sales Achievement** — bonus jika target sales tercapai\n\u2022 **Upselling Bonus** — insentif per upsell item\n\u2022 **Attendance Bonus** — bonus kehadiran penuh\n\u2022 **Performance Bonus** — berdasarkan KPI evaluasi",
+      title: "Skema insentif",
+      content: "\u2022 **% of sales** — persen dari penjualan\n\u2022 **Flat per target** — nominal tetap bila target tercapai\n\nTiap skema wajib punya penerima. Persen di atas batas yang diatur pemilik ditolak.",
       placement: "bottom",
     },
     {
       target: "[data-testid='hr-inc-calc-btn']",
       title: "Workflow Insentif",
-      content: "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di **Admin > Configuration > Incentive Schemes**.",
+      content: "HR menghitung per bulan → manajer keuangan menyetujui dan memposting di **Keuangan › Uang Karyawan** → ikut payroll bulan itu. Rumusnya diatur di tab **Schemes** di halaman ini.",
       placement: "bottom",
       variant: "tip",
     },
@@ -262,7 +262,7 @@ const hrCompensationHubTour = {
     {
       target: "[data-testid='comp-content-payroll']",
       title: "Alur Payroll Bulan Ini",
-      content: "Urutan bulanan yang direkomendasikan:\n\n1. **Payroll** — generate penggajian\n2. **Service Charge** — distribusikan SC\n3. **Incentive** — hitung bonus\n4. **Deductions** — rekap potongan\n5. Submit ke Finance untuk payment",
+      content: "Urutan bulanan yang direkomendasikan:\n\n1. **Service Charge** dan **Incentive** — hitung, lalu disetujui dan diposting manajer keuangan\n2. **Payroll** — buat setelah keduanya diposting, supaya ikut terbayar\n3. Periksa peringatan dan potongan di detail payroll\n4. Setujui, lalu posting",
       placement: "top",
       variant: "tip",
     },
@@ -272,9 +272,9 @@ const hrCompensationHubTour = {
 // ─── HR Voucher ───────────────────────────────────────────────────────
 const hrVoucherTour = {
   name: "HR Voucher",
-  description: "Terbitkan & kelola voucher karyawan (mis. meal/benefit).",
+  description: "Terbitkan & kelola voucher perusahaan; berlaku di semua toko, sekali pakai.",
   steps: [
-    { target: "[data-testid='hr-voucher-page']", title: "HR Voucher", content: "Kelola **voucher karyawan** — penerbitan, penggunaan, dan posting jurnal terkait.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='hr-voucher-page']", title: "HR Voucher", content: "Kelola **voucher terbitan perusahaan**: penerbitan, pemakaian, dan jurnalnya. Semua toko menerimanya di layar **Voucher Redemption**, sekali pakai.", placement: "center", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='hr-voucher-filter-status']", title: "Filter & Cari", content: "Saring per status dan cari voucher tertentu dengan cepat.", placement: "bottom" },
     { target: "[data-testid='hr-voucher-issue-btn']", title: "Terbitkan Voucher", content: "Buat voucher baru: tentukan jumlah, nilai, tujuan, dan opsi posting jurnal.", placement: "left", variant: "tip" },
   ],

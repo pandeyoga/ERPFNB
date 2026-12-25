@@ -94,6 +94,7 @@ class _PrecheckLineIn(_LooseIn):
     unit: Optional[Short] = None                 # M-126: harga terakhir dikonversi ke satuan ini
     unit_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
     est_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
+    price_source: Optional[Short] = None         # harga perkiraan (bukan ketikan) dihitung ulang, sama seperti saat disimpan
 
 
 class PrecheckPrIn(_LooseIn):
@@ -101,6 +102,7 @@ class PrecheckPrIn(_LooseIn):
     outlet_id: Optional[Id] = None
     source: Optional[Short] = None
     request_date: OptDate = None
+    needed_by: OptDate = None
     lines: list[_PrecheckLineIn] = Field(default_factory=list, max_length=500)
 
 

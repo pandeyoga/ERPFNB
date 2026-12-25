@@ -26,6 +26,10 @@ let mockQuery = "";
 const mockSetParams = jest.fn();
 jest.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(mockQuery), (...a) => mockSetParams(...a)], Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a> }), { virtual: true });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title }) => <h1>{title}</h1> }));
+const mockSetOutlet = jest.fn();
+let mockOutlet = "";
+jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({ outletId: mockOutlet, setOutletId: mockSetOutlet,
+  storeFilter: { storeId: mockOutlet, setStoreId: mockSetOutlet, options: [{ id: "o1", name: "Toko 1" }, { id: "o2", name: "Toko 2" }], allLabel: "Semua toko (2)" } }) }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
 const buka = async (row = ROW) => {
@@ -35,7 +39,7 @@ const buka = async (row = ROW) => {
 };
 const klik = async (testId) => { await act(async () => { fireEvent.click(screen.getAllByTestId(testId)[0]); }); };
 
-beforeEach(() => { mockQuery = ""; mockPerms = ["finance.sales.validate"]; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
+beforeEach(() => { mockQuery = ""; mockOutlet = ""; mockPerms = ["finance.sales.validate"]; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
 
 test("Detail membuka rincian channel & pembayaran di layar yang sama", async () => {
   await buka();
@@ -83,6 +87,22 @@ test("tautan notifikasi tutup harian: tab Tervalidasi, rincian terbuka, slip set
   expect(mockSetParams).toHaveBeenCalled();
 });
 
+test("filter tanggal dan toko diteruskan ke server, kembali ke halaman pertama, dan bisa dihapus", async () => {
+  const terakhir = () => mockGet.mock.calls.filter(([u]) => u === "/finance/validation-queue").at(-1)[1].params;
+  mockGet.mockImplementation((url) => jawab(url).then((r) => { r.data.meta.total = 420; return r; }));
+  mockQuery = "status=validated";
+  mockOutlet = "o2";
+  await buka({ ...ROW, status: "validated" });
+  await klik("vq-page-next");
+  expect(terakhir()).toEqual({ page: 2, per_page: 50, status: "validated", outlet_id: "o2" });
+  await act(async () => { fireEvent.change(screen.getByTestId("vq-date-from"), { target: { value: "2026-12-24" } }); });
+  await act(async () => { fireEvent.change(screen.getByTestId("vq-date-to"), { target: { value: "2026-12-25" } }); });
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", outlet_id: "o2", date_from: "2026-12-24", date_to: "2026-12-25" });
+  await klik("vq-filter-clear");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", outlet_id: "o2" });
+  expect(mockSetOutlet).toHaveBeenCalledWith("");
+});
+
 describe("M-462 buka kembali penjualan", () => {
   const SAH = { ...ROW, status: "validated", journal_entry_id: "je-1", reopen_history: [
     { at: "2026-12-20T03:00:00+00:00", by_name: "Manajer Keuangan", reason: "Total kartu salah", grand_total: 8000000 }] };
@@ -124,5 +144,34 @@ describe("M-462 buka kembali penjualan", () => {
     await buka({ ...ROW, status: "rejected", rejected_reason: "Total kartu salah", reopened_reason: "Total kartu salah" });
     expect(screen.getAllByTestId("vq-reason-d1")[0]).toHaveTextContent("Dibuka kembali: Total kartu salah");
     expect(screen.getByTestId("vq-table-card")).toHaveTextContent("Dibuka Ulang");
+  });
+});
+
+describe("M-228 uang tunai di laci", () => {
+  const laci = { counted: 7890000, expected: 7900000, difference: -10000, reason: "Salah kembalian", counted_by_name: "Manajer Toko", counted_at: null,
+    breakdown: [{ key: "sales", label: "Penjualan tunai", amount: 7900000 }], history: [] };
+
+  test("selisihnya terlihat di daftar, di rincian, dan di dialog validasi", async () => {
+    await buka({ ...ROW, cash_count: laci });
+    expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 10.000: Salah kembalian");
+    await klik("fin-vq-view-d1");
+    expect(await screen.findByTestId("cash-count-summary")).toHaveTextContent("Alasan: Salah kembalian");
+    await klik("vq-detail-validate");
+    expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 10.000");
+  });
+
+  test("daftar dan dialog memakai selisih terbaru dari server, bukan angka saat menghitung", async () => {
+    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: { ...laci, difference: -150000, reason: null } });
+    expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    await klik("fin-vq-validate-d1");
+    expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    expect(document.body).not.toHaveTextContent("Salah kembalian");
+  });
+
+  test("belum dihitung: dikatakan apa adanya, tanpa angka", async () => {
+    await buka();
+    expect(screen.queryByTestId("vq-cash-d1")).toBeNull();
+    await klik("fin-vq-view-d1");
+    expect(await screen.findByTestId("ds-cash-count")).toHaveTextContent("Belum dihitung toko");
   });
 });

@@ -57,6 +57,12 @@ def _pesan(r) -> str:
     return r.json()["errors"][0]["message"]
 
 
+async def _hitung(c, h, nominal, *, day, alasan=None, outlet="o-1", **baris):
+    """Hitungan uang laci lewat route asli (M-228) — syarat menutup hari."""
+    return await c.post("/api/outlet/daily-close/cash-count", headers=h, json={
+        "outlet_id": outlet, "date": day, "cash_counts": [{"counted_cash": nominal, **baris}], "reason": alasan})
+
+
 # ───────────────────────────── M-460 ─────────────────────────────
 
 def test_m460_ajukan_menolak_nominal_yang_berbeda_dengan_layar(db):
@@ -203,12 +209,13 @@ async def _unggah(c, h, *, category, source_type=None, source_id=None) -> dict:
 
 
 async def _hari_siap_tutup(c, db, toko, fin) -> str:
-    """Penjualan hari ini (WIB) tervalidasi → tinggal slip setoran. Slip harus diunggah pada/after tanggal itu."""
+    """Penjualan hari ini (WIB) tervalidasi dan uang laci dihitung → tinggal slip setoran. Slip harus diunggah pada/after tanggal itu."""
     from core.clock import today_str
     day = today_str()
     ds = await _draf(c, toko, db, 100_000, day=day)
     assert (await c.post(f"/api/outlet/daily-sales/{ds['id']}/submit", headers=toko)).status_code == 200
     assert (await c.post(f"/api/outlet/daily-sales/{ds['id']}/validate", headers=fin)).status_code == 200
+    assert (await _hitung(c, toko, 100_000, day=day)).status_code == 200
     return day
 
 

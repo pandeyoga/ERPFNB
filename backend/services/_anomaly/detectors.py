@@ -46,7 +46,7 @@ async def detect_sales_deviation(
                                            date_to=end):
         if d.get("no_sales"):                   # hari tutup bukan patokan penjualan normal
             continue
-        hist.append(cents_to_float(read_cents(d, "grand_total")))   # ADR-0012: dibaca dari sen (statistik)
+        hist.append(cents_to_float(outlet_reads.net_sales_sen(d)))   # sama dengan angka Penjualan di layar lain (M-042)
 
     stats = _rolling_stats(hist)
     if stats["count"] < min_points or stats["stddev"] <= 0:

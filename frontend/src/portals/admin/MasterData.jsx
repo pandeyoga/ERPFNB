@@ -7,6 +7,7 @@ import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
@@ -224,7 +225,7 @@ const SCHEMA = {
     fields: [
       { key: "code", label: "Kode", required: true },
       { key: "name", label: "Nama", required: true },
-      { key: "rate", label: "Tarif (mis. 0.11 = 11%)", type: "number" },
+      { key: "rate", label: "Tarif (mis. 0,11 = 11%)", type: "number", decimals: 4 },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
     columns: ["code", "name", "rate", "active"],
@@ -773,6 +774,15 @@ function FieldRender({ field, value, onChange, isNew, uniq, baseUnit, record }) 
           ariaLabel={field.label}
           testId={id}
         />
+      </div>
+    );
+  }
+  if (field.decimals) {       // desimal: koma dan titik sama artinya (kotak angka peramban membuang koma, 0,11 → 11)
+    return (
+      <div className="space-y-1.5">
+        <FieldLabel field={field} htmlFor={id} />
+        <QtyInput id={id} value={value ?? ""} decimals={field.decimals} disabled={disabled} required={field.required}
+          placeholder={field.placeholder || "0"} onValueChange={onChange} className="glass-input" data-testid={id} />
       </div>
     );
   }

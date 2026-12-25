@@ -7,7 +7,7 @@ import { useEffect, useState, useCallback } from "react";
 import {
   ClipboardCheck, CheckCircle2, AlertTriangle, FileImage, Send,
   Lock, RefreshCw, Calendar as CalendarIcon, Receipt, Wallet,
-  ChefHat, ArrowRight, Info, Store,
+  ChefHat, ArrowRight, Info, Store, Banknote,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import api, { unwrap } from "@/lib/api";
@@ -28,16 +28,19 @@ import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { dailyOrderKind } from "./dailyOrderKinds";
 import DailyOrderDialog from "./DailyOrderDialog";
+import CashCountCard from "./CashCountCard";
+import { cashDiffText } from "@/components/shared/CashCountSummary";
 
 const CHECKLIST_ICONS = {
   sales: Receipt,
   petty_cash: Wallet,
   kdo_bdo: ChefHat,
   deposit_slip: FileImage,
+  cash_count: Banknote,
 };
 
 /** `date`/`onDateChange`: tanggal dari halaman End of Day (satu pemilih tanggal untuk semua langkah); `onClosed` dipanggil
- *  setelah hari berhasil ditutup, `onOrdersChanged` setelah draf pesanan diajukan/dibatalkan dari checklist. */
+ *  setelah hari berhasil ditutup, `onOrdersChanged` setelah isi checklist berubah (draf pesanan diajukan/dibatalkan, uang laci dihitung). */
 export default function DailyClose({ embedded = false, date: dateProp, onDateChange, onClosed, onOrdersChanged }) {
   const { outletId, scopedOutlets: outlets, currentOutlet } = useOutletScopeCtx();
   const [ownDate, setOwnDate] = useState(todayJakartaISO());
@@ -128,6 +131,14 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
   // Hari yang penjualannya tervalidasi "tidak ada penjualan" tidak punya setoran (server: required = false)
   const slipRequired = items.find(i => i.key === "deposit_slip")?.required !== false;
   const okCount = items.filter(i => i.ok).length;
+  const cash = items.find(i => i.key === "cash_count");
+  const cashCounted = (next) => {
+    setStatus(prev => {
+      const list = (prev?.items || []).map(i => (i.key === "cash_count" ? { ...i, ...next } : i));
+      return { ...prev, items: list, can_close: list.every(i => i.ok) };
+    });
+    onOrdersChanged?.();
+  };
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="daily-close-page">
@@ -136,7 +147,7 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
           <PageHeader
             icon={ClipboardCheck}
             title="Daily Close"
-            subtitle="Tutup hari operasional outlet. Pastikan checklist hijau & slip setoran terlampir."
+            subtitle="Tutup hari operasional outlet. Hitung uang laci, lampirkan slip setoran, dan pastikan checklist hijau."
             className="mb-0 md:mb-0"
           />
           <div className="glass-card p-3 flex items-start gap-2 text-sm border-l-4 border-l-sky-500" data-testid="dc-deprecated-banner">
@@ -338,6 +349,10 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
         </div>
       )}
 
+      {!loading && status && !closed && cash?.required && cash.status !== "not_ready" && (
+        <CashCountCard key={`cash_${slipKey}`} item={cash} outletId={outletId} date={date} onSaved={cashCounted} onStale={loadStatus} />
+      )}
+
       {/* Submit form (only when not closed) */}
       {!loading && status && !closed && (
         <div className="glass-card p-4" data-testid="dc-submit-form">
@@ -420,6 +435,19 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
             {
               key: "pc_balance", label: "Saldo Petty Cash", numeric: true,
               render: r => fmtRp(r.petty_cash_balance || 0),
+            },
+            {
+              key: "cash_counted", label: "Uang laci", numeric: true,
+              render: r => (r.cash_counted == null ? "-" : (
+                <span>
+                  {fmtRp(r.cash_counted, { decimals: 2 })}
+                  {!!r.cash_difference && (
+                    <span className="block text-xs text-amber-800 dark:text-amber-400" data-testid={`dc-history-cash-${r.id}`}>
+                      {cashDiffText(r.cash_difference)}{r.cash_difference_reason ? `: ${r.cash_difference_reason}` : ""}
+                    </span>
+                  )}
+                </span>
+              )),
             },
             {
               key: "closed_by", label: "Ditutup oleh",

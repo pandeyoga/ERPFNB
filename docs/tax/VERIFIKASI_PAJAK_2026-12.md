@@ -45,8 +45,8 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 |---|---|
 | sesuai | 15 |
 | diperbaiki | 6 |
-| belum pasti | 8 |
-| **total butir** | **29** |
+| belum pasti | 10 |
+| **total butir** | **31** |
 
 ## Tabel verifikasi
 
@@ -81,11 +81,13 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 | 27 | Tarif 120% tanpa NPWP | Faktor 1,2 bila tanpa NPWP/NIK valid | UUPPh Pasal 21 ayat (5a): "lebih tinggi 20%"; UUHPP Pasal 2 ayat (1a): NIK sebagai NPWP OP penduduk | sesuai | Rumus terverifikasi |
 | 28 | NIK yang belum diaktivasi = ber-NPWP? | NIK 16 digit valid dianggap ber-NPWP | PMK112 Pasal 2 ayat (4): NIK diaktivasi sebagai NPWP atas permohonan atau jabatan | belum pasti | Apakah NIK belum aktif tetap bebas faktor 1,2: konsultan |
 | 29 | Lembur PP 35/2021 (1,5×/2×, 1/173, 4 jam/hari, 18 jam/minggu) | `_hr_payroll/overtime.py` | PP 35/2021: naskah resmi **tidak terjangkau** (peraturan.go.id memutus koneksi, peraturan.bpk.go.id tantangan Cloudflare, JDIH Kemnaker diblokir proxy; dicoba ulang 12 Des 2026) | belum pasti | Tetap "perlu verifikasi konsultan ketenagakerjaan". Lembur hari libur belum didukung |
+| 30 | Iuran BPJS karyawan yang masuk atau keluar di tengah bulan | Iuran sebulan penuh dari upah sebulan (gaji pokok + tunjangan tetap), walau gajinya dihitung per hari. Aplikasi tidak mengubahnya sendiri. HR bisa mengisi "Iuran BPJS mulai" dan "Iuran BPJS terakhir" di Salary Master; di luar bulan itu tidak ada potongan maupun iuran perusahaan (`_hr_payroll/net_pay.py`). Bila potongannya melebihi gaji, payroll tidak bisa disetujui | Aturan BPJS Kesehatan dan BPJS Ketenagakerjaan: naskah resmi **belum dibaca** | belum pasti | Contoh: masuk 31 Jan, gaji Rp 5.000.000, dibayar Rp 161.290, iuran karyawan Rp 200.000. Konsultan: apakah bulan masuk/keluar wajib iuran penuh, dasar upahnya sebulan atau yang dibayar, dan siapa menanggung bila gajinya tidak cukup |
+| 31 | Batas potongan gaji (kasbon, iuran, pajak) | Cicilan kasbon dipotong paling banyak sampai gaji bersih Rp 0; sisanya pindah ke bulan berikutnya. Tidak ada batas persen | PP 36/2021 tentang Pengupahan: naskah resmi **belum dibaca**; setahu kami ada batas jumlah potongan 50% dari upah | belum pasti | Bila batas itu berlaku untuk cicilan kasbon, potongannya harus berhenti lebih awal daripada Rp 0. Konsultan ketenagakerjaan memastikan |
 
 Pembagian status:
 - **sesuai (15):** 1, 2, 4, 7, 8, 9, 10, 11, 14, 16, 21, 22, 23, 26, 27
 - **diperbaiki (6):** 3, 5, 6, 13, 18, 19
-- **belum pasti (8):** 12, 15, 17, 20, 24, 25, 28, 29
+- **belum pasti (10):** 12, 15, 17, 20, 24, 25, 28, 29, 30, 31
 
 Butir 27 (rumus 20% lebih tinggi) terverifikasi; pertanyaan apakah NIK yang belum diaktivasi dianggap ber-NPWP dipisah
 sebagai butir 28.
@@ -105,3 +107,4 @@ sebagai butir 28.
 8. Lembur PP 35/2021 (butir 29), perlu naskah resmi.
 9. Lampiran A PER-11 (KOP) diganti PER-12/PJ/2026 per 1 Okt 2026: cocokkan `KOP_DEFAULTS` dengan converter BPPU
    terbaru setiap DJP merilis versi baru.
+10. Iuran BPJS di bulan masuk dan bulan keluar (butir 30), serta batas potongan gaji untuk cicilan kasbon (butir 31).

@@ -1,5 +1,6 @@
-/** Incentive — schemes + runs (DataTable). Runs: row→detail, Post action. */
-import { useEffect, useState } from "react";
+/** Incentive — skema & hitungan (HR, tab Compensation); manajer keuangan menyetujui & membukukan hitungannya (tab Finance ›
+ *  Uang Karyawan, M-365). Tab Schemes, tombol buat, dan tombol hitung hanya untuk yang berizin menghitung. */
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Plus, Trophy, Calculator,
@@ -7,6 +8,7 @@ import {
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import {
   Tabs, TabsList, TabsTrigger, TabsContent,
@@ -24,21 +26,16 @@ import DataTable from "@/components/shared/DataTable";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, periodJakarta, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-import { WorkflowButton } from "./ServiceChargeList";
+import { StaffPayActions, StaffPayCancel, StaffPayStatus, WorkflowButton } from "./ServiceChargeList";
 
 import { fetchAll } from "@/lib/api";
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
 
-/** @param {{ embedded?: boolean }} props — embedded=true saat dirender sebagai tab di CompensationHub (tanpa PageHeader). */
-export default function IncentiveList({ embedded = false }) {
-  const { user } = useAuth();
+export default function IncentiveList() {
+  const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState("runs");
   const [schemes, setSchemes] = useState([]);
@@ -51,26 +48,25 @@ export default function IncentiveList({ embedded = false }) {
   // Bug fix 2026-05-26: useOutletScope was imported but never invoked.
   const { scopedOutlets: outlets } = useOutletScope("", { form: true }); // dropdown form: semua toko dalam akses
 
-  const canApprove = (user?.permissions || []).includes("hr.incentive.approve")
-    || (user?.permissions || []).includes("*");
+  const canCalc = can("hr.incentive.calculate");
 
   useEffect(() => {
-    if (searchParams.get("new") === "1") {
+    if (canCalc && searchParams.get("new") === "1") {
       setShowCalc(true);
       const next = new URLSearchParams(searchParams);
       next.delete("new");
       setSearchParams(next, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, canCalc]);
 
   const load = async () => {
     setLoading(true);
     try {
       const [s, r] = await Promise.all([
-        api.get("/hr/incentive-schemes"),
+        canCalc ? api.get("/hr/incentive-schemes") : null,
         api.get("/hr/incentive-runs"),
       ]);
-      setSchemes(unwrap(s) || []);
+      setSchemes((s && unwrap(s)) || []);
       setRuns(unwrap(r) || []);
     } finally {
       setLoading(false);
@@ -78,13 +74,16 @@ export default function IncentiveList({ embedded = false }) {
   };
 
   useEffect(() => {
-    fetchAll("/master/employees")
-      .then((e) => setEmployees((unwrap(e) || []).filter(x => x.status === "active")))
-      .catch(() => {});
+    if (canCalc) {
+      fetchAll("/master/employees")
+        .then((e) => setEmployees((unwrap(e) || []).filter(x => x.status === "active")))
+        .catch(() => {});
+    }
     load();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- sekali saat dibuka; izin tidak berubah selama halaman terbuka
   }, []);
 
-  const primaryAction = tab === "schemes" ? (
+  const primaryAction = !canCalc ? undefined : tab === "schemes" ? (
     <Button onClick={() => setShowSchemeForm(true)} data-testid="hr-inc-scheme-create">
       <Plus /> Tambah Scheme
     </Button>
@@ -97,14 +96,14 @@ export default function IncentiveList({ embedded = false }) {
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="hr-incentive-page">
       <PageHeader icon={Trophy} title="Incentive"
-          subtitle="Program insentif & bonus karyawan berbasis scheme"
+          subtitle={canCalc ? "Skema insentif karyawan dan hitungannya per bulan" : "Hitungan HR yang menunggu persetujuan dan pembukuan"}
           actions={primaryAction} />
       <Tabs value={tab} onValueChange={setTab}>
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <TabsList>
               <TabsTrigger value="runs" data-testid="hr-inc-tab-runs">Runs</TabsTrigger>
-              <TabsTrigger value="schemes" data-testid="hr-inc-tab-schemes">Schemes</TabsTrigger>
+              {canCalc && <TabsTrigger value="schemes" data-testid="hr-inc-tab-schemes">Schemes</TabsTrigger>}
             </TabsList>
             {tab === "runs" && <InlineHelp id="hr-incentive-runs" size="sm" />}
             {tab === "schemes" && <InlineHelp id="hr-incentive-schemes" size="sm" />}
@@ -115,21 +114,22 @@ export default function IncentiveList({ embedded = false }) {
             <DataTable
               columns={[
                 { key: "doc_no", label: "Doc No", primary: true, sortable: true, render: r => <span className="font-mono text-xs">{r.doc_no}</span> },
-                { key: "period", label: "Period", sortable: true, render: r => <span className="font-mono">{r.period}</span> },
+                { key: "period", label: "Periode", sortable: true, render: r => <span className="font-mono">{r.period}</span> },
                 { key: "scheme_name", label: "Scheme", sortable: true },
-                { key: "base_sales", label: "Base Sales", numeric: true, sortable: true, render: r => <span className="whitespace-nowrap">{fmtRp(r.base_sales)}</span> },
+                { key: "base_sales", label: "Dasar Penjualan", numeric: true, sortable: true, render: r => <span className="whitespace-nowrap">{fmtRp(r.base_sales)}</span> },
                 { key: "total_amount", label: "Total", numeric: true, sortable: true, render: r => <span className="font-semibold whitespace-nowrap">{fmtRp(r.total_amount)}</span> },
-                { key: "status", label: "Status", align: "center", sortable: true, render: r => <StatusPill status={r.status} /> },
+                { key: "status", label: "Status", align: "center", sortable: true, render: r => <StaffPayStatus item={r} /> },
               ]}
               rows={runs}
               loading={loading}
               defaultSort={{ key: "period", dir: "desc" }}
               onRowClick={(r) => setDetailRunId(r.id)}
               empty={<EmptyState icon={Trophy} title="Belum ada incentive run"
-                description="Tekan Hitung Insentif untuk men-generate insentif berdasarkan scheme." />}
-              rowAction={(r) => canApprove && r.total_amount > 0 ? (
-                <WorkflowButton base="/hr/incentive-runs" item={r} testPrefix="hr-inc" onDone={load} />
-              ) : null}
+                description={canCalc ? "Buat skema di tab Schemes, lalu tekan Hitung Insentif." : "Hitungan HR yang menunggu persetujuan muncul di sini."} />}
+              rowAction={(r) => (
+                <WorkflowButton base="/hr/incentive-runs" item={r} name="insentif" testPrefix="hr-inc" onDone={load}
+                  outletName={outlets.find(o => o.id === r.outlet_id)?.name} />
+              )}
               rowTestIdPrefix="hr-inc-run-row"
             />
           </div>
@@ -168,8 +168,7 @@ export default function IncentiveList({ embedded = false }) {
         onCalculated={async () => { setShowCalc(false); await load(); }} />
       <RunDetailDialog runId={detailRunId} open={!!detailRunId}
         onOpenChange={(v) => !v && setDetailRunId(null)}
-        canApprove={canApprove}
-        onPosted={async () => { setDetailRunId(null); await load(); }} />
+        onChanged={load} />
     </div>
   );
 }
@@ -183,7 +182,9 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
-    if (!form.code || !form.name) return toast.error("Code & name wajib");
+    if (!form.code || !form.name) return toast.error("Isi kode dan nama skema");
+    if (form.scope_type === "outlet" && !form.scope_id) return toast.error("Pilih outlet");
+    if (!form.employee_ids.length) return toast.error("Pilih paling sedikit satu karyawan penerima");
     let rule_data = {};
     if (form.rule_type === "pct_of_sales") rule_data = { pct: Number(form.pct) || 0 };
     if (form.rule_type === "flat_per_target") rule_data = {
@@ -223,7 +224,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
       <DialogContent className="max-w-xl flex flex-col gap-0 p-0 overflow-hidden" data-testid="hr-inc-scheme-dialog">
         <DialogHeader className="px-5 pt-5 pb-3">
           <DialogTitle>Incentive Scheme Baru</DialogTitle>
-          <DialogDescription>Tetapkan rule + daftar karyawan target.</DialogDescription>
+          <DialogDescription>Tentukan cara menghitung dan karyawan penerimanya. Total insentif per bulan dibatasi persen dari penjualan yang diatur pemilik.</DialogDescription>
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -274,8 +275,8 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
           {form.rule_type === "pct_of_sales" && (
             <div className="space-y-1">
               <Label htmlFor="hr-inc-scheme-pct">Persentase (desimal, mis. 0.01 = 1%)</Label>
-              <Input id="hr-inc-scheme-pct" type="number" min="0" max="1" step="0.001" value={form.pct}
-                      onChange={(e) => setForm(f => ({ ...f, pct: e.target.value }))}
+              <QtyInput decimals={4} placeholder="0" id="hr-inc-scheme-pct" value={form.pct}
+                      onValueChange={(v) => setForm(f => ({ ...f, pct: v }))}
                       data-testid="hr-inc-scheme-pct" />
             </div>
           )}
@@ -283,20 +284,20 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="hr-inc-scheme-target">Target Sales</Label>
-                <Input id="hr-inc-scheme-target" type="number" value={form.target_sales}
-                        onChange={(e) => setForm(f => ({ ...f, target_sales: e.target.value }))}
+                <MoneyInput id="hr-inc-scheme-target" value={form.target_sales}
+                        onValueChange={(v) => setForm(f => ({ ...f, target_sales: v }))}
                         data-testid="hr-inc-scheme-target" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="hr-inc-scheme-flat">Nominal Flat (Rp)</Label>
-                <Input id="hr-inc-scheme-flat" type="number" value={form.flat_amount}
-                        onChange={(e) => setForm(f => ({ ...f, flat_amount: e.target.value }))}
+                <MoneyInput id="hr-inc-scheme-flat" value={form.flat_amount}
+                        onValueChange={(v) => setForm(f => ({ ...f, flat_amount: v }))}
                         data-testid="hr-inc-scheme-flat" />
               </div>
             </div>
           )}
           <div className="space-y-1">
-            <Label id="hr-inc-scheme-emp-label">Karyawan ({form.employee_ids.length} dipilih)</Label>
+            <Label id="hr-inc-scheme-emp-label">Penerima * ({form.employee_ids.length} dipilih)</Label>
             <div className="rounded-md border border-input p-2 max-h-48 overflow-y-auto space-y-1"
                   role="group" aria-labelledby="hr-inc-scheme-emp-label"
                   data-testid="hr-inc-scheme-emp-picker">
@@ -323,7 +324,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
 }
 
 function RunCalcDialog({ open, onOpenChange, schemes, onCalculated }) {
-  const [form, setForm] = useState({ scheme_id: "", period: currentPeriod() });
+  const [form, setForm] = useState({ scheme_id: "", period: periodJakarta() });
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
@@ -378,32 +379,14 @@ function RunCalcDialog({ open, onOpenChange, schemes, onCalculated }) {
   );
 }
 
-function RunDetailDialog({ runId, open, onOpenChange, canApprove, onPosted }) {
+function RunDetailDialog({ runId, open, onOpenChange, onChanged }) {
   const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!runId) { setData(null); return; }
-    api.get(`/hr/incentive-runs/${runId}`).then(r => setData(unwrap(r))).catch(() => {});
+    try { setData(unwrap(await api.get(`/hr/incentive-runs/${runId}`))); } catch (e) { toast.error(unwrapError(e)); }
   }, [runId]);
-
-  const handleAction = async (action) => {
-    setBusy(true);
-    try {
-      const r = await api.post(`/hr/incentive-runs/${runId}/${action}`);
-      if (action === "post") {
-        toast.success("Posted ke jurnal");
-        await onPosted();
-      } else {
-        setData(unwrap(r));
-        toast.success("Insentif di-approve — siap di-post");
-      }
-    } catch (e) {
-      toast.error(unwrapError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  useEffect(() => { load(); }, [load]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -412,16 +395,31 @@ function RunDetailDialog({ runId, open, onOpenChange, canApprove, onPosted }) {
           <DialogTitle>Detail Incentive Run</DialogTitle>
           {data && (
             <DialogDescription>
-              {data.scheme_name} · Period <span className="font-mono">{data.period}</span> · <StatusPill status={data.status} />
+              {data.scheme_name} · {periodLabel(data.period)}{data.outlet_name ? ` · ${data.outlet_name}` : ""} · <StaffPayStatus item={data} />
             </DialogDescription>
           )}
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {!data ? (<LoadingState rows={5} />) : (
           <div className="space-y-3">
+            {data.approve_blocked && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-held">
+                {data.approve_blocked}
+              </p>
+            )}
+            {data.cancel_reason && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-cancelled">
+                Dibatalkan sesudah diposting: {data.cancel_reason}
+              </p>
+            )}
+            {data.reject_reason && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-rejected">
+                Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
-              <CompactStatCard size="sm" label="Base Sales" value={fmtRp(data.base_sales)} testId="hr-inc-detail-base" />
-              <CompactStatCard size="sm" label="Total Incentive" value={fmtRp(data.total_amount)} tone="success" testId="hr-inc-detail-total" />
+              <CompactStatCard size="sm" label="Dasar penjualan" value={fmtRp(data.base_sales)} testId="hr-inc-detail-base" />
+              <CompactStatCard size="sm" label="Total insentif" value={fmtRp(data.total_amount)} tone="success" testId="hr-inc-detail-total" />
             </div>
             <div className="glass-card overflow-hidden">
               <table className="w-full text-sm">
@@ -429,7 +427,7 @@ function RunDetailDialog({ runId, open, onOpenChange, canApprove, onPosted }) {
                   <tr>
                     <th className="text-left px-3 py-2">Karyawan</th>
                     <th className="text-left px-3 py-2">Formula</th>
-                    <th className="text-right px-3 py-2">Amount</th>
+                    <th className="text-right px-3 py-2">Nominal</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -448,18 +446,11 @@ function RunDetailDialog({ runId, open, onOpenChange, canApprove, onPosted }) {
         </div>
         <DialogFooter className="px-5 py-3 border-t border-border/60">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Tutup</Button>
-          {canApprove && data?.status === "calculated" && data.total_amount > 0 && (
-            <Button onClick={() => handleAction("approve")} disabled={busy}
-                    data-testid="hr-inc-detail-approve">
-              {busy ? "Memproses…" : "Setujui"}
-            </Button>
-          )}
-          {canApprove && data?.status === "approved" && data.total_amount > 0 && (
-            <Button onClick={() => handleAction("post")} disabled={busy}
-                    data-testid="hr-inc-detail-post">
-              {busy ? "Memposting…" : "Posting ke Jurnal"}
-            </Button>
-          )}
+          <StaffPayActions base="/hr/incentive-runs" item={data} name="insentif" outletName={data?.outlet_name} testPrefix="hr-inc-detail"
+            blocked={data && !data.allocations?.length ? "Tidak ada nilai yang bisa dibayar" : data?.approve_blocked}
+            onDone={async () => { await load(); await onChanged(); }} />
+          <StaffPayCancel base="/hr/incentive-runs" item={data} name="insentif" testPrefix="hr-inc" effect="Jurnalnya dibalik."
+            placeholder="Mis. penjualan bulan itu perlu dibetulkan" onDone={async () => { await load(); await onChanged(); }} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

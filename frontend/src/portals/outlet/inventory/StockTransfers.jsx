@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
@@ -22,9 +22,11 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtRp, fmtDate, fmtNumber, fmtQty } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { ReceiveDialog } from "@/portals/inventory/TransferReceive";
+import { transferLineProblem } from "@/portals/inventory/transferLines";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // Label tab filter = label kamus StatusPill (satu kamus status untuk seluruh aplikasi).
@@ -279,11 +281,12 @@ function CreateTransferDialog({ open, onClose, outlets, destinations, onCreated 
   const [items, setItems] = useState([]);
   const [lines, setLines] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);                  // baris yang salah ditandai sesudah mencoba menyimpan
   const only = outlets.length === 1 ? outlets[0].id : "";     // manajer satu toko: tokonya sendiri yang mengirim
 
   useEffect(() => {
     if (!open) return;
-    setFromId(only); setToId(""); setLines([{ item_id: "", qty: 1, unit_cost: 0 }]);
+    setTried(false); setFromId(only); setToId(""); setLines([{ item_id: "", qty: 1, unit_cost: 0 }]);
     (async () => {
       try {
         const res = await api.get("/inventory/balance", { params: { per_page: 500 } });
@@ -300,16 +303,19 @@ function CreateTransferDialog({ open, onClose, outlets, destinations, onCreated 
   const addLine = () => setLines((ls) => [...ls, { item_id: "", qty: 1, unit_cost: 0 }]);
   const rmLine = (i) => setLines((ls) => ls.filter((_, idx) => idx !== i));
 
+  const problems = lines.map((l) => transferLineProblem(l, items.find((x) => x.id === l.item_id)?.name));
+
   async function submit() {
+    setTried(true);
     if (!fromId || !toId) return toast.error("Pilih outlet asal & tujuan");
     if (fromId === toId) return toast.error("Outlet asal & tujuan harus berbeda");
-    const valid = lines.filter((l) => l.item_id && Number(l.qty) > 0);
-    if (!valid.length) return toast.error("Tambahkan minimal 1 item");
+    const wrong = problems.findIndex(Boolean);
+    if (wrong >= 0) return toast.error(`Baris ${wrong + 1} belum benar. ${problems[wrong]}`);
     setBusy(true);
     try {
       const payload = {
         from_outlet_id: fromId, to_outlet_id: toId,
-        lines: valid.map((l) => {
+        lines: lines.map((l) => {
           const it = items.find((x) => x.id === l.item_id);
           return { item_id: l.item_id, item_name: it?.name, qty: Number(l.qty), unit: it?.unit }; // nilai = rata-rata server
         }),
@@ -352,18 +358,21 @@ function CreateTransferDialog({ open, onClose, outlets, destinations, onCreated 
               <Button type="button" variant="outline" size="sm" onClick={addLine} data-testid="transfer-add-line"><Plus className="h-3.5 w-3.5" /> Tambah</Button>
             </div>
             {lines.map((l, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <Select value={l.item_id} onValueChange={(v) => setLine(i, { item_id: v })}>
-                  <SelectTrigger className="glass-input flex-1" aria-label={`Item ${i + 1}`} data-testid={`transfer-item-${i}`}><SelectValue placeholder="Pilih item…" /></SelectTrigger>
-                  <SelectContent>{items.map((it) => <SelectItem key={it.id} value={it.id}>{it.name}</SelectItem>)}</SelectContent>
-                </Select>
-                <Input type="number" min="1" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })}
-                  className="glass-input w-20" aria-label={`Qty item ${i + 1}`} data-testid={`transfer-qty-${i}`} />
-                {lines.length > 1 && (
-                  <Button type="button" variant="ghost" size="icon" className="shrink-0" onClick={() => rmLine(i)} aria-label={`Hapus item ${i + 1}`}>
-                    <Trash2 className="h-4 w-4 text-rose-700 dark:text-rose-400" />
-                  </Button>
-                )}
+              <div key={i}>
+                <div className="flex items-center gap-2">
+                  <Select value={l.item_id} onValueChange={(v) => setLine(i, { item_id: v })}>
+                    <SelectTrigger className={cn("glass-input flex-1", tried && !l.item_id && "border-destructive")} aria-label={`Item ${i + 1}`} aria-invalid={tried && !l.item_id} data-testid={`transfer-item-${i}`}><SelectValue placeholder="Pilih item…" /></SelectTrigger>
+                    <SelectContent>{items.map((it) => <SelectItem key={it.id} value={it.id}>{it.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <QtyInput value={l.qty} onValueChange={(qty) => setLine(i, { qty })}
+                    className={cn("glass-input w-20 shrink-0", tried && !(Number(l.qty) > 0) && "border-destructive")} aria-label={`Qty item ${i + 1}`} aria-invalid={tried && !(Number(l.qty) > 0)} data-testid={`transfer-qty-${i}`} />
+                  {lines.length > 1 && (
+                    <Button type="button" variant="ghost" size="icon" className="shrink-0" onClick={() => rmLine(i)} aria-label={`Hapus item ${i + 1}`}>
+                      <Trash2 className="h-4 w-4 text-rose-700 dark:text-rose-400" />
+                    </Button>
+                  )}
+                </div>
+                {tried && problems[i] && <p className="text-xs text-destructive mt-1" data-testid={`transfer-line-error-${i}`}>{problems[i]}</p>}
               </div>
             ))}
           </div>

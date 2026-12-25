@@ -16,11 +16,12 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core import perms_registry
 from core.db import get_db
 from core.exceptions import ForbiddenError
 from core.security import get_user_permissions, outlet_in_scope
 
-from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_STATUS_FIELD, entity_view
+from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_PENDING, ENTITY_STATUS_FIELD, entity_view
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
 from services._approval.permissions import FINANCE_SOD_TYPES, _user_matches_step, enforce_sod, involved_in
@@ -28,6 +29,10 @@ from services._approval.permissions import FINANCE_SOD_TYPES, _user_matches_step
 PENDING_STATUSES = ("submitted", "awaiting_approval", "pending_approval")
 # Izin menyetujuinya bergantung nominal (`cash_bank_service.approval_denied`: ambang `VOUCHER_APPROVAL_THRESHOLD`)
 _AMOUNT_LIMITED = {"cash_voucher": "total", "fund_transfer": "amount", "credit_note": "total"}
+
+
+def pending_statuses(entity_type: str) -> tuple[str, ...]:
+    return ENTITY_PENDING.get(entity_type, PENDING_STATUSES)
 
 
 async def viewer_context(user: dict) -> dict:
@@ -63,7 +68,8 @@ async def _denied_by_type(entity_type: str, entity: dict, user: dict, ctx: dict)
     if (required and ctx["delegated"] and entity_type in ENTITY_COLLECTIONS
             and await _check_delegation(user["id"], required, entity_type=entity_type)):
         return None
-    return {"code": "APPROVAL_PERM_MISSING", "reason": f"Butuh izin: {', '.join(required) or '(tidak terdefinisi)'}"}
+    return {"code": "APPROVAL_PERM_MISSING", "reason": "Anda tidak berwenang memutus dokumen ini. "
+            f"Butuh izin {perms_registry.names(required) or '(belum diatur)'}."}
 
 
 async def _others_for(step: dict, entity: dict, user: dict, ctx: dict) -> int:
@@ -105,7 +111,7 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
     status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     state = state or await evaluate(entity_type, entity)
     steps, idx = state.get("steps") or [], state.get("current_step_idx")
-    if status not in PENDING_STATUSES or idx is None or idx >= len(steps):
+    if status not in pending_statuses(entity_type) or idx is None or idx >= len(steps):
         return _verdict(code="NOT_PENDING", reason="Dokumen ini tidak sedang menunggu persetujuan")
     step = steps[idx]
     base = {"step_idx": idx, "step_label": step_label(step, idx), "steps_total": len(steps),
@@ -156,8 +162,8 @@ def _step_message(step: dict, label: str) -> str:
         return f"Tahap {label} hanya bisa disetujui pengguna yang ditunjuk di matriks persetujuan — Anda tidak termasuk"
     if mode == "role":
         return f"Tahap {label} hanya bisa disetujui peran yang ditunjuk di matriks persetujuan — peran Anda tidak termasuk"
-    return (f"Anda tidak berwenang di tahap {label}. Diperlukan salah satu izin: "
-            f"{', '.join(step.get('any_of_perms') or []) or '(tidak terdefinisi)'}")
+    return (f"Anda tidak berwenang di tahap {label}. Butuh izin "
+            f"{perms_registry.names(step.get('any_of_perms') or []) or '(belum diatur)'}.")
 
 
 async def with_viewer(entity_type: str, entity: dict, user: Optional[dict]) -> dict:
@@ -171,7 +177,7 @@ async def with_viewer(entity_type: str, entity: dict, user: Optional[dict]) -> d
 async def attach_viewer(entity_type: str, rows: list[dict], user: dict) -> list[dict]:
     """Isi `viewer` pada baris daftar yang menunggu keputusan: tombol Setujui di baris memakai aturan yang sama."""
     field = ENTITY_STATUS_FIELD.get(entity_type, "status")
-    pending = [r for r in rows if r.get(field) in PENDING_STATUSES]
+    pending = [r for r in rows if r.get(field) in pending_statuses(entity_type)]
     if pending:
         ctx = await viewer_context(user)
         for r in pending:

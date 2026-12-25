@@ -90,7 +90,8 @@ async def _build_candidates(
     d_to = (datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=7)).strftime("%Y-%m-%d")
 
     # ── 1. Payment Requests ────────────────────────────────────────────────
-    # M-467: Payment yang dibatalkan setelah dibayar tidak ditawarkan sendiri, tetapi transfer payment run-nya tetap ada
+    # M-467: Payment yang dibatalkan setelah dibayar tetap ditawarkan: uangnya memang pernah keluar (kembalinya = jurnal
+    # pembalik di bagian 3). Ditaruh paling akhir, jadi pada nilai & tanggal yang sama Payment yang berlaku didahulukan
     q: dict = {"deleted_at": None, "payment_date": {"$gte": d_from, "$lte": d_to}, "$or": [
         {"status": "paid"}, {"status": "cancelled", "cancellation_status": PayCancelStatus.APPROVED}]}
     if bank_account_id:
@@ -99,6 +100,7 @@ async def _build_candidates(
     async for v in db.vendors.find({}):
         vendors[v["id"]] = v
     cands: list[dict] = []
+    cancelled: list[dict] = []
     pays: dict[str, dict] = {}
     pay_je_ids: set[str] = set()
     async for p in db.payment_requests.find(q).sort("payment_date", 1):
@@ -120,6 +122,8 @@ async def _build_candidates(
         }
         if p["status"] == "paid":
             cands.append(pays[p["id"]])
+        else:
+            cancelled.append({**pays[p["id"]], "description": f"Dibatalkan sesudah dibayar. {p.get('description') or ''}".strip()})
 
     # ── 2. Payment run yang dibayar bank dengan satu transfer ──────────────
     from services._finance.payment_runs import bank_transfers
@@ -163,4 +167,4 @@ async def _build_candidates(
                 "reconciled": bool(je.get("reconciled_at")),
             })
 
-    return cands
+    return cands + cancelled

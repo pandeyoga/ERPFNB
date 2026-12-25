@@ -39,6 +39,14 @@ test("tak satu pun toko menerima reservasi online → formulir tidak ditawarkan"
   expect(screen.queryByText(/otomatis terdaftar di program/)).toBeNull();
 });
 
+test.each([[true, "Konfirmasi reservasi dikirim ke WhatsApp"], [false, "Dipakai tim toko untuk menghubungi Anda"]])(
+  "janji WhatsApp di formulir mengikuti layanannya (M-258): aktif=%s", async (active, text) => {
+    global.fetch = jest.fn((url) => Promise.resolve({ json: () => Promise.resolve({ success: true,
+      data: url.endsWith("contact-channels") ? { whatsapp_active: active } : outlets }) }));
+    render(<Reservation />);
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+  });
+
 test("waLink: nomor telepon rumah tidak dijadikan WhatsApp; format nomor dinormalkan", () => {
   expect(waLink({ phone: "+62-22-250-7890" }, "x")).toBe("");
   expect(waLink({ phone: "0812 3456 7890" })).toBe("https://wa.me/6281234567890");

@@ -25,6 +25,7 @@ from services._hr.service_charge import (  # noqa: F401
     get_service_charge,
     calculate_service_charge,
     approve_service_charge,
+    reject_service_charge,
     post_service_charge,
     cancel_service_charge,
     service_charge_policy,
@@ -36,7 +37,9 @@ from services._hr.incentive import (  # noqa: F401
     get_run,
     calculate_incentive,
     approve_incentive,
+    reject_incentive,
     post_incentive,
+    cancel_incentive,
 )
 from services._hr.voucher import (  # noqa: F401
     list_vouchers,

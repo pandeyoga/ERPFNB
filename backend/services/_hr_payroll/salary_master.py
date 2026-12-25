@@ -19,6 +19,8 @@ STANDARD_COMPONENTS = [
     {"code": "TUNJ_TRANSPORT", "name": "Tunjangan Transport",  "amount": 0.0},
     {"code": "TUNJ_KESEHATAN", "name": "Tunjangan Kesehatan",  "amount": 0.0},
 ]
+# Bulan pertama & terakhir iuran BPJS (YYYY-MM, kosong = ikut terus): diisi HR, tidak pernah ditebak dari tanggal masuk/keluar
+BPJS_MONTHS = ("bpjs_start_period", "bpjs_end_period")
 PTKP_OPTIONS = list(PTKP_BY_STATUS.keys())
 LEGACY_EMPLOYEE_SALARY_FIELDS = ("basic_salary", "gross_salary", "salary")
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
@@ -95,7 +97,11 @@ def _clean_payload(payload: dict, prev: dict) -> dict:
     ptkp = str(payload.get("ptkp_status", prev.get("ptkp_status", "TK/0")) or "TK/0").upper()
     if ptkp not in PTKP_BY_STATUS:
         raise ValidationError(f"Status PTKP tidak valid: {ptkp}", field="ptkp_status")
-    return {**dual("basic_salary", basic), "components": comps,
+    months = {k: (payload[k] if k in payload else prev.get(k)) or None for k in BPJS_MONTHS}
+    start, end = months["bpjs_start_period"], months["bpjs_end_period"]
+    if start and end and start > end:
+        raise ValidationError("Iuran BPJS terakhir harus sesudah atau sama dengan bulan mulainya", field="bpjs_end_period")
+    return {**dual("basic_salary", basic), "components": comps, **months,
             "bpjs_enrolled": bool(payload.get("bpjs_enrolled", prev.get("bpjs_enrolled", True))),
             "ptkp_status": ptkp, "notes": payload.get("notes", prev.get("notes", "")) or ""}
 
@@ -118,9 +124,9 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
     updated = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None})
     await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=updated["id"],
                     action="update" if prev else "create",
-                    before=serialize({k: prev.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")})
+                    before=serialize({k: prev.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)})
                     if prev else None,
-                    after=serialize({k: doc.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")}))
+                    after=serialize({k: doc.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)}))
     return serialize(updated)
 
 

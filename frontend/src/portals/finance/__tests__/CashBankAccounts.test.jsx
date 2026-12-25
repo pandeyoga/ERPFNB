@@ -69,3 +69,17 @@ test("COA dengan pengkodean lain tetap menawarkan semua akun aset; akun yang sud
     { id: "r", code: "1120", name: "Piutang Usaha", type: "asset", parent_id: "p" }]).map((c) => c.id)).toEqual(["k", "e"]);
   expect(cashLikeCoas(COAS, "c1301").map((c) => c.id)).toEqual(["c1110", "c1111", "c1130", "c1301"]);
 });
+
+test("nama bank tampil di samping angka menurut bank, dan tidak hilang saat isian lain diubah (M-005)", async () => {
+  mockAccounts = [acc("BRI-1", { bank: "BRI", bank_compare: { balance: 19000000, date: "2026-12-22", difference: 1000000 } }),
+    acc("BNI-1", { bank: "BNI", bank_compare: null, gl_account_id: "c1130", gl_account_code: "1130" })];
+  render(<CashBankAccounts />);
+  expect((await screen.findAllByText("BRI · 1")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("BNI · 1").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Rp 19.000.000").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Selisih Rp 1.000.000").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getAllByTestId("cb-account-edit-BRI-1")[0]);
+  expect(await screen.findByLabelText(/^Bank/)).toHaveValue("BRI");
+  fireEvent.click(screen.getByTestId("cb-account-save"));
+  await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/finance/cash-bank/accounts/BRI-1", expect.objectContaining({ bank: "BRI" })));
+});

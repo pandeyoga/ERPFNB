@@ -326,10 +326,12 @@ def test_pencairan_kasbon_bertanggal_wib(db, frozen, payment_date):
         await db.employee_advances.insert_one({
             "id": "ea1", "doc_no": "EA-1", "employee_id": "e-1", "outlet_id": "o-1", "principal": 100_000.0,
             "principal_sen": 10_000_000, "terms_months": 1, "advance_date": "2026-11-29", "status": "approved",
-            "approved_by": "u-hr", "created_by": "u-staf", "deleted_at": None})
+            "approved_by": "u-hr", "created_by": "u-staf", "deleted_at": None,
+            "approved_at": "2026-11-30T17:10:00+00:00"})                       # disetujui 00:10 WIB 1 Des, bukan 30 Nov UTC
         body = {"bank_account_id": bank["id"], "payment_date": payment_date, "low_funds_reason": "Saldo awal belum diisi"}
-        with pytest.raises(ValidationError):
-            await disburse_advance("ea1", {**body, "payment_date": "2026-12-02"}, user=user)
+        for bad in ("2026-12-02", "2026-11-30"):                               # besok; sehari sebelum disetujui
+            with pytest.raises(ValidationError):
+                await disburse_advance("ea1", {**body, "payment_date": bad}, user=user)
         adv = await disburse_advance("ea1", body, user=user)
         je = await db.journal_entries.find_one({"source_type": "employee_advance", "source_id": "ea1"})
         assert adv["payment_date"] == je["entry_date"] == "2026-12-01" and je["period"] == "2026-12"

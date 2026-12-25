@@ -15,8 +15,12 @@ beforeEach(() => mockPost.mockReset().mockResolvedValue({ data: {} }));
 
 const buka = () => { const onDone = jest.fn(); render(<ReceiveDialog transfer={TRF} open onClose={() => {}} onDone={onDone} />); return onDone; };
 
-test("diterima lengkap: tanpa alasan", async () => {
+test("diterima lengkap: jumlahnya dihitung sendiri (mulai kosong), tanpa alasan", async () => {
   const onDone = buka();
+  expect(screen.getByTestId("trf-receive-qty-0")).toHaveValue("");
+  expect(screen.getByTestId("trf-receive-dialog")).toHaveTextContent("Dikirim 10 kg");
+  expect(screen.getByTestId("trf-receive-confirm")).toBeDisabled();
+  isi("trf-receive-qty-0", "10");
   expect(screen.queryByTestId("trf-short-reason")).toBeNull();
   await klik("trf-receive-confirm");
   expect(mockPost).toHaveBeenCalledWith("/inventory/transfers/t1/receive", { lines: [{ line_index: 0, qty_received: 10 }] });

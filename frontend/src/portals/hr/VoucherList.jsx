@@ -5,6 +5,7 @@ import { Plus, Ticket, Search, BadgeCheck } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -194,8 +195,8 @@ function IssueVoucherDialog({ open, onOpenChange, outlets, onIssued }) {
             </div>
             <div className="space-y-1">
               <Label htmlFor="hr-voucher-value">Nilai (Rp) *</Label>
-              <Input id="hr-voucher-value" type="number" min="0" step="1000" value={form.value}
-                      onChange={(e) => setForm(f => ({ ...f, value: e.target.value }))}
+              <MoneyInput id="hr-voucher-value" value={form.value}
+                      onValueChange={(v) => setForm(f => ({ ...f, value: v }))}
                       data-testid="hr-voucher-value" />
             </div>
           </div>
@@ -227,14 +228,15 @@ function IssueVoucherDialog({ open, onOpenChange, outlets, onIssued }) {
                       data-testid="hr-voucher-expire" />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="hr-voucher-outlet">Outlet</Label>
+              <Label htmlFor="hr-voucher-outlet">Beban dicatat di</Label>
               <Select value={form.outlet_id || "none"} onValueChange={(v) => setForm(f => ({ ...f, outlet_id: v === "none" ? "" : v }))}>
-                <SelectTrigger id="hr-voucher-outlet" data-testid="hr-voucher-outlet"><SelectValue placeholder="— semua outlet —" /></SelectTrigger>
+                <SelectTrigger id="hr-voucher-outlet" data-testid="hr-voucher-outlet"><SelectValue placeholder="Group" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">— semua outlet —</SelectItem>
+                  <SelectItem value="none">Group</SelectItem>
                   {outlets.map(o => (<SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>))}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">Voucher tetap bisa dipakai di semua toko, sekali pakai.</p>
             </div>
           </div>
           <label className="flex items-start gap-2 text-sm">
@@ -306,9 +308,9 @@ function RedeemDialog({ voucher, open, onOpenChange, outlets, onRedeemed }) {
         <div className="space-y-3">
           <div className="space-y-1">
             <Label htmlFor="hr-voucher-redeem-amount">Nominal (Rp) *</Label>
-            <Input id="hr-voucher-redeem-amount" type="number" min="0" max={voucher.value} step="1000"
+            <MoneyInput id="hr-voucher-redeem-amount"
                     value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
+                    onValueChange={setAmount}
                     data-testid="hr-voucher-redeem-amount" />
           </div>
           <div className="space-y-1">

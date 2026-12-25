@@ -2308,7 +2308,7 @@ def q_r2_07(c: Ctx) -> R:
 
 # ── R2-08 claim-state macet ──────────────────────────────────────────────────────────────────────────────────────
 _TRANSIENT = [("payment_requests", ["paying"]), ("payment_runs", ["posting", "paying"]), ("transfers", ["sending", "receiving"]),
-              ("payroll_cycles", ["posting"]), ("service_charge_periods", ["posting", "reversing"]), ("incentive_runs", ["posting"]),
+              ("payroll_cycles", ["posting"]), ("service_charge_periods", ["posting", "reversing"]), ("incentive_runs", ["posting", "reversing"]),
               ("import_batches", ["committing"]), ("employee_advances", ["posting"]), ("adjustments", ["posting", "approving"])]
 
 

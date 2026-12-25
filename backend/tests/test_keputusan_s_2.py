@@ -4,9 +4,10 @@ import asyncio
 
 import pytest
 
+from core.clock import today_str
 from core.exceptions import AuroraException
 from tests.race import race, yield_db_ops
-from tests.test_keputusan_s import (SOD, app, buy, call, count, make_db, no, ok, person, queue, run, stock, submit,  # noqa: F401
+from tests.test_keputusan_s import (BOS, SOD, app, buy, call, count, make_db, no, ok, person, queue, run, stock, submit,  # noqa: F401
                                     told, transit, who)
 
 W = "/api/inventory/waste"
@@ -151,12 +152,26 @@ def test_m194_satuan_lain_dan_foto(app, db, monkeypatch):
 def test_m194_stok_tidak_cukup_catatannya_tetap_menunggu(app, db):
     async def go():
         await buy("o1", "beras", 3)
-        w = await report(app, qty=5)
+        w = await report(app, qty=5, confirmed_item_ids=["beras"])
         await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=400)
         assert (await ok(app, "GET", f"{W}/{w['id']}", by="manager"))["status"] == "submitted" and await stock("o1") == 3
         await buy("o1", "beras", 10)
         await ok(app, "POST", f"{W}/{w['id']}/approve", by="manager")
         assert await stock("o1") == 8
+    run(go())
+
+
+def test_m194_jumlah_melebihi_stok_diperingatkan_tetapi_tetap_bisa_dicatat(app, db):
+    async def go():
+        await buy("o1", "beras", 28)
+        body = {"outlet_id": "o1", "cause": "tumpah", "lines": [{"item_id": "beras", "qty": 9999}]}
+        msg = await no(app, "POST", W, body, by="dapur", status=409, code="WASTE_OVER_STOCK")
+        assert "Beras 9.999 kg" in msg and "28" not in msg                       # pencatat belum tentu boleh melihat angka stok
+        assert await db.adjustments.count_documents({"waste_report": True}) == 0
+        w = await ok(app, "POST", W, {**body, "confirmed_item_ids": ["beras"]}, by="dapur")
+        assert w["status"] == "submitted" and await stock("o1") == 28
+        await report(app, qty=28)                                                # tepat sebanyak stok: tanpa peringatan
+        await no(app, "POST", W, {**body, "outlet_id": "o2"}, by="dapur", status=403)
     run(go())
 
 
@@ -228,4 +243,74 @@ def test_m194_antrean_pusat_persetujuan_dan_terpisah_dari_penyesuaian(app, db):
         await ok(app, "POST", "/api/approvals/quick-action", {"entity_type": "stock_waste", "entity_id": w["id"],
                                                               "action": "approve"}, by="manager")
         assert await stock("o1") == 95 and not await queue("manager", "stock_waste")
+    run(go())
+
+
+# ───────────────────────── M-160 selisih harga barang datang di Pusat Persetujuan ─────────────────────────
+
+GR = "/api/procurement/grs"
+QUICK = "/api/approvals/quick-action"
+
+
+async def beda_harga(app, db, *, inv="INV-7", harga=15_000) -> dict:
+    """PO sungguhan 10 kg × Rp 12.000, lalu staf gudang mencatat barang datang dengan harga invoice `harga`."""
+    for key, code in (("pm", "PROCUREMENT_MANAGER"), ("fm", "FINANCE_MANAGER"), ("fm2", "FINANCE_MANAGER"), ("gdg", "INVENTORY_STAFF")):
+        if not await db.users.find_one({"id": f"u-{key}"}):
+            role = await db.roles.find_one({"code": code, "deleted_at": None})
+            await db.users.insert_one({"id": f"u-{key}", "email": f"{key}@contoh.com", "full_name": f"Orang {key}", "status": "active",
+                                       "outlet_ids": ["o1"] if key == "gdg" else ["*"], "role_ids": [role["id"]], "deleted_at": None})
+    P = "/api/procurement/pos"
+    po = await ok(app, "POST", P, {"vendor_id": "v1", "outlet_id": "o1", "expected_delivery_date": today_str(), "payment_terms_days": 14,
+                                   "lines": [{"item_id": "beras", "item_name": "Beras", "qty": 10, "unit": "kg", "unit_cost": 12_000}]}, by="bos")
+    await ok(app, "POST", f"{P}/{po['id']}/submit", by="bos")
+    await ok(app, "POST", f"{P}/{po['id']}/approve", {}, by="pm")
+    await ok(app, "POST", f"{P}/{po['id']}/send", by="pm")
+    return await ok(app, "POST", GR, {"vendor_id": "v1", "outlet_id": "o1", "po_id": po["id"], "invoice_no": inv, "lines": [
+        {"item_id": "beras", "po_line_index": 0, "qty_received": 10, "unit": "kg", "unit_cost": harga}]}, by="gdg")
+
+
+def test_m160_selisih_harga_diputus_dari_pusat_persetujuan(app, db):
+    async def go():
+        gr = await beda_harga(app, db)
+        assert gr["match_status"] == "variance"
+        row, = await queue("fm", "gr_price_variance")
+        assert (row["title"], row["amount"], row["party"], row["outlet_name"]) == (gr["doc_no"], 30_000, "Pemasok Uji", "Toko Satu")
+        assert row["summary"] == "Beras 10 kg: harga PO Rp 12.000, harga invoice Rp 15.000. Invoice INV-7"
+        assert row["can_reject"] is False and row["note_label"] and row["link"].endswith(gr["id"])
+        for orang in ("gdg", "gudang", "manager", "pm"):
+            assert await queue(orang, "gr_price_variance") == [], orang
+        body = {"entity_type": "gr_price_variance", "entity_id": gr["id"], "action": "approve", "note": "Harga pasar naik"}
+        await no(app, "POST", QUICK, body, by="gudang", status=403)
+        await no(app, "POST", QUICK, {**body, "note": " "}, by="fm", status=400)                      # catatannya wajib
+        assert "batalkan penerimaan" in await no(app, "POST", QUICK, {**body, "action": "reject", "reason": "x"}, by="fm", status=400)
+        await ok(app, "POST", QUICK, body, by="fm")
+        ap = await db.ap_ledgers.find_one({"gr_id": gr["id"]})
+        assert (ap["match_status"], ap["match_approved_by"], ap["match_approval_note"]) == ("variance_approved", "u-fm", "Harga pasar naik")
+        assert await queue("fm2", "gr_price_variance") == []
+        assert len(await told(db, "gdg", "disetujui")) == 1                                          # pencatatnya diberi tahu
+    run(go())
+
+
+def test_m160_gr_batal_atau_cocok_tidak_masuk_antrean_dan_wa_harus_lewat_aplikasi(app, db):
+    async def go():
+        from services import approval_service, procurement_service as ps
+        cocok = await beda_harga(app, db, inv="INV-8", harga=12_000)
+        assert cocok["match_status"] == "matched" and await queue("fm", "gr_price_variance") == []
+        gr = await beda_harga(app, db, inv="INV-9")
+        assert await approval_service.document_amount("gr_price_variance", gr["id"], await person("fm")) is None
+        await ps.reverse_gr(gr["id"], user=BOS, reason="Salah vendor")
+        assert await queue("fm", "gr_price_variance") == []
+    run(go())
+
+
+def test_m160_dua_penyetuju_bersamaan_hanya_satu_yang_tercatat(app, db, monkeypatch):
+    async def go():
+        gr = await beda_harga(app, db)
+        body = {"entity_type": "gr_price_variance", "entity_id": gr["id"], "action": "approve", "note": "Setuju"}
+        yield_db_ops(monkeypatch)
+        (a, b), _ = await race(call(app, "POST", "/api/approvals/quick-action", body, user=who("fm")),
+                               call(app, "POST", "/api/approvals/quick-action", body, user=who("fm2")))
+        assert sorted((a.status_code, b.status_code))[0] == 200 and max(a.status_code, b.status_code) >= 400, (a.text, b.text)
+        assert await db.audit_log.count_documents({"entity_id": gr["id"], "action": "approve_match_variance"}) == 1
+        assert len(await told(db, "gdg", "disetujui")) == 1
     run(go())

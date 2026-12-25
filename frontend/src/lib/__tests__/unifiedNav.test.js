@@ -55,7 +55,7 @@ describe("IA-7 Reservasi satu tempat", () => {
     const outlet = group(SUPER, "outlet");
     const crm = outlet.sections.find((s) => s.id === "crm-hub");
     expect(crm.name).toBe("CRM & Reservasi");
-    expect(crm.items.map((i) => i.path)).toEqual(["/outlet/crm", "/executive/reservations"]);
+    expect(crm.items.map((i) => i.path)).toEqual(["/outlet/crm", "/outlet/site-messages", "/executive/reservations"]);
     expect(paths(group(SUPER, "executive"))).not.toContain("/executive/reservations");
     expect(resolveNavContext("/executive/reservations").portal.name).toBe("Outlet");
   });

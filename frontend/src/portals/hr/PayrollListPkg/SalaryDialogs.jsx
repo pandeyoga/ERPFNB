@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -45,6 +46,7 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           basic_salary: d?.basic_salary ?? smData.basic_salary ?? 0,
           components: merged,
           bpjs_enrolled: d?.bpjs_enrolled ?? true,
+          bpjs_start_period: d?.bpjs_start_period ?? "", bpjs_end_period: d?.bpjs_end_period ?? "",
           ptkp_status: d?.ptkp_status ?? "TK/0",
           npwp: d?.npwp ?? "",
           notes: d?.notes ?? "",
@@ -55,6 +57,7 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           basic_salary: smData.basic_salary ?? 0,
           components: STD_COMPONENTS.map(s => ({ ...s })),
           bpjs_enrolled: smData.bpjs_enrolled ?? true,
+          bpjs_start_period: "", bpjs_end_period: "",
           ptkp_status: smData.ptkp_status ?? "TK/0",
           npwp: smData.npwp ?? "",
           notes: "",
@@ -97,8 +100,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           {/* Basic Salary */}
           <div className="space-y-1">
             <Label htmlFor="sm-basic-salary">Gaji Pokok (Rp) *</Label>
-            <Input id="sm-basic-salary" type="number" value={form.basic_salary}
-                   onChange={e => setForm(f => ({ ...f, basic_salary: parseFloat(e.target.value) || 0 }))}
+            <MoneyInput id="sm-basic-salary" value={form.basic_salary}
+                   onValueChange={(v) => setForm(f => ({ ...f, basic_salary: parseFloat(v) || 0 }))}
                    data-testid="basic-salary-input" />
           </div>
 
@@ -109,8 +112,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
               {form.components.map(comp => (
                 <div key={comp.code} className="space-y-1">
                   <Label htmlFor={`sm-comp-${comp.code}`}>{comp.name} (Rp)</Label>
-                  <Input id={`sm-comp-${comp.code}`} type="number" value={comp.amount}
-                         onChange={e => updateComp(comp.code, e.target.value)}
+                  <MoneyInput id={`sm-comp-${comp.code}`} value={comp.amount}
+                         onValueChange={(v) => updateComp(comp.code, v)}
                          data-testid={`comp-${comp.code}`} />
                 </div>
               ))}
@@ -163,6 +166,22 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
               </div>
             </div>
           </div>
+
+          {form.bpjs_enrolled && (
+            <div className="grid grid-cols-2 gap-3">
+              {[["bpjs_start_period", "Iuran BPJS mulai"], ["bpjs_end_period", "Iuran BPJS terakhir"]].map(([key, label]) => (
+                <div key={key} className="space-y-1">
+                  <Label htmlFor={`sm-${key}`}>{label}</Label>
+                  <Input id={`sm-${key}`} type="month" value={form[key]}
+                         onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                         data-testid={`sm-${key.replaceAll("_", "-")}`} />
+                </div>
+              ))}
+              <p className="col-span-2 text-xs text-muted-foreground">
+                Kosongkan bila iurannya ikut tiap bulan. Di luar bulan ini payroll tidak memotong dan tidak mencatat iuran perusahaan.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-1">
             <Label htmlFor="sm-notes">Catatan</Label>

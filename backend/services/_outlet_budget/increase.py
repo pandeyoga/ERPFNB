@@ -1,14 +1,21 @@
 """Budget increase requests: create / list / approve / reject."""
 import logging
 import uuid
+from datetime import date
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from core.claims import claim_transition, claimed
+from core.clock import period_label, today_local
+from core.exceptions import ConflictError
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, sen_ready, to_cents
+from models.outlet_budget import month_key, month_range
 from services._money.spec import mark
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS, BUDGET_LABELS,
 )
+from services._outlet_budget.crud import set_budget
 from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.outlet_budget")
@@ -26,9 +33,32 @@ def _label(bucket: str) -> str:
     return BUDGET_LABELS.get(bucket) or bucket.upper()
 
 
+async def _ask_first_budget(payload: dict) -> dict:
+    """Toko belum punya budget di bulan `period_key` → yang diminta budget gabungan untuk seluruh pembelian bulan itu.
+    Dulu toko seperti ini hanya disuruh "hubungi Executive". → isi `budget` untuk dokumen permintaannya."""
+    db, oid, key = get_db(), payload["outlet_id"], payload.get("period_key")
+    if not key:
+        raise ValidationError("Budget atau bulannya belum dipilih. Muat ulang halaman lalu coba lagi.", field="period_key")
+    if key < month_key(today_local()):
+        raise ValidationError(f"{period_label(key)} sudah lewat. Budget hanya bisa diminta untuk bulan ini atau sesudahnya.",
+                              field="period_key")
+    outlet = await db.outlets.find_one({"id": oid, "deleted_at": None}, {"_id": 0, "brand_id": 1})
+    if outlet is None:
+        raise NotFoundError("Outlet")
+    if await db.outlet_budgets.count_documents({"outlet_id": oid, "period_type": "monthly", "period_key": key, "deleted_at": None}, limit=1):
+        raise ConflictError(f"Budget {period_label(key)} sudah ditetapkan. Muat ulang halaman, lalu ajukan tambahan bila masih kurang.")
+    if waiting := await db.budget_increase_requests.find_one({"outlet_id": oid, "period_key": key, "new_budget": True, "deleted_at": None,
+                                                             "status": {"$in": ["pending", "approving"]}}):
+        raise ConflictError(f"Permintaan budget {period_label(key)} sebesar {rp(cents_to_float(read_cents(waiting, 'requested_amount')))} "
+                            "sudah dikirim dan menunggu keputusan Executive.")
+    return {"outlet_id": oid, "brand_id": outlet.get("brand_id"), "budget_mode": "combined", "period_key": key}
+
+
 async def create_increase_request(payload: dict, *, user: dict) -> dict:
     db = get_db()
-    budget = await db.outlet_budgets.find_one({"id": payload["budget_id"], "deleted_at": None})
+    first = not payload.get("budget_id")
+    budget = await _ask_first_budget(payload) if first else \
+        await db.outlet_budgets.find_one({"id": payload["budget_id"], "deleted_at": None})
     if not budget:
         raise NotFoundError("OutletBudget")
     if payload["outlet_id"] != budget["outlet_id"]:
@@ -49,7 +79,9 @@ async def create_increase_request(payload: dict, *, user: dict) -> dict:
         "id": str(uuid.uuid4()),
         "outlet_id": payload["outlet_id"],
         "brand_id": budget.get("brand_id"),
-        "budget_id": payload["budget_id"],
+        "budget_id": payload.get("budget_id"),
+        "period_key": budget.get("period_key"),
+        "new_budget": first,
         "bucket": bucket,
         "budget_mode": mode,
         **dual("requested_amount", requested),
@@ -92,7 +124,8 @@ async def _notify_approvers(req: dict) -> int:
                 continue
             await notification_service.push(
                 user_id=u["id"], type="warn",
-                title=f"Request Penambahan Budget {label} \u2014 {outlet_name}",
+                title=(f"Permintaan budget {period_label(req['period_key'])} \u2014 {outlet_name}" if req.get("new_budget")
+                       else f"Request Penambahan Budget {label} \u2014 {outlet_name}"),
                 body=f"{rp(cents_to_float(read_cents(req, 'requested_amount')))} \u2014 {(req.get('reason') or '')[:120]}",
                 link="/executive/budget-increase-requests",
                 source_type="budget_increase_request", source_id=req["id"])
@@ -100,6 +133,32 @@ async def _notify_approvers(req: dict) -> int:
         return sent
     except Exception:  # noqa: BLE001
         logger.exception("budget_increase_notify_failed")
+        return 0
+
+
+async def tell_store_held(outlet_id: str, *, title: str, body: str, key: str, user: dict) -> int:
+    """Pembelian atas nama toko (PO bagian pembelian) ditahan anggaran, dan pengajunya tidak boleh meminta tambahan → beri tahu
+    pemegang `outlet_budget.request_increase` toko itu. `key` = satu kabar per dokumen per hari, bukan per klik."""
+    from core.security import outlet_in_scope, users_with_any_perm
+    from services import notification_service
+    try:
+        holders = await users_with_any_perm(["outlet_budget.request_increase"],
+                                            projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
+        if any(u["id"] == user["id"] for u in holders):
+            return 0
+        sent = 0
+        for u in holders:
+            if not outlet_in_scope(u, outlet_id):
+                continue
+            try:
+                await notification_service.push(user_id=u["id"], type="warn", title=title, body=body, link="/outlet/budget",
+                                                source_type="outlet_budget", source_id=outlet_id, notif_id=f"budget-held:{key}:{u['id']}")
+                sent += 1
+            except DuplicateKeyError:
+                continue
+        return sent
+    except Exception:  # noqa: BLE001 — kabar tidak boleh mengganti pesan penolakannya
+        logger.exception("budget_held_notify_failed")
         return 0
 
 
@@ -129,6 +188,30 @@ async def list_increase_requests(
     return out
 
 
+async def _approve_first_budget(req: dict, amount_sen: int, *, user: dict, note: Optional[str]) -> dict:
+    """Permintaan budget pertama disetujui → budget gabungan bulan itu dibuat. Bila sudah ditetapkan orang lain sementara
+    permintaannya menunggu → 409, tidak ditimpa dan tidak ditambahkan di atasnya."""
+    db, key, amount = get_db(), req["period_key"], cents_to_float(amount_sen)
+    start, end = month_range(date.fromisoformat(f"{key}-01"))
+    done = {**dual("approved_amount", amount_sen), "decided_by": user["id"], "decided_at": _now(), "decision_note": note}
+    async with claimed("budget_increase_requests", req["id"], "pending", "approving", "approved", done_fields=done,
+                       message="Permintaan sudah diputuskan pengguna lain — muat ulang halaman"):
+        budget = await set_budget({"outlet_id": req["outlet_id"], "brand_id": req.get("brand_id"), "period_type": "monthly", "period_key": key,
+                                   "period_start": start.isoformat(), "period_end": end.isoformat(), "budget_mode": "combined",
+                                   "combined_budget": amount, "notes": req.get("reason")}, user=user, only_new=True)
+        done["budget_id"] = budget["id"]
+    await audit_log(user_id=user["id"], entity_type="budget_increase_request", entity_id=req["id"], action="approve")
+    try:
+        from services import notification_service
+        await notification_service.push(
+            user_id=req["requested_by"], type="success", title=f"Budget {period_label(key)} disetujui",
+            body=f"Budget toko {rp(amount)} untuk semua pembelian bulan itu. Pembelian yang ditahan bisa diajukan lagi.",
+            link="/outlet/budget", source_type="budget_increase_request", source_id=req["id"])
+    except Exception:  # noqa: BLE001 — kabar tidak menggagalkan keputusan
+        logger.exception("budget_first_notify_failed")
+    return serialize(await db.budget_increase_requests.find_one({"id": req["id"]}))
+
+
 async def approve_increase_request(
     req_id: str, *, user: dict, approved_amount: Optional[float] = None,
     note: Optional[str] = None,
@@ -142,7 +225,11 @@ async def approve_increase_request(
     # P3/F6 (ADR-0012): tambahan dalam integer sen
     add_sen = _sen(approved_amount, "approved_amount") if approved_amount is not None else \
         read_cents(req, "requested_amount")
+    if add_sen <= 0:
+        raise ValidationError("Nominal yang disetujui harus lebih dari 0", field="approved_amount")
     add_amount = cents_to_float(add_sen)
+    if req.get("new_budget"):
+        return await _approve_first_budget(req, add_sen, user=user, note=note)
     bucket = req["bucket"]
     # Top up the budget
     budget = await db.outlet_budgets.find_one({"id": req["budget_id"], "deleted_at": None})
@@ -206,12 +293,13 @@ async def reject_increase_request(
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=req_id, action="reject")
     try:
-        label = _label(req["bucket"])
+        what = f"Permintaan budget {period_label(req['period_key'])}" if req.get("new_budget") else \
+            f"Request Penambahan Budget {_label(req['bucket'])}"
         await db.notifications.insert_one({
             "id": str(uuid.uuid4()),
             "user_id": req["requested_by"],
             "kind": "budget_increase_rejected",
-            "title": f"Request Penambahan Budget {label} DITOLAK",
+            "title": f"{what} DITOLAK",
             "body": (note or "Tidak disetujui oleh Executive.")[:200],
             "link": "/outlet/budget",
             "created_at": _now(),

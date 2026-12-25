@@ -85,12 +85,15 @@ def test_petty_cash_tidak_overdraw_paralel(db, monkeypatch):
 
     async def go():
         await db.petty_cash_transactions.insert_one({
-            "id": "t0", "outlet_id": "o1", "type": "replenish", "amount": 100_000, "status": "posted", "deleted_at": None})
+            "id": "t0", "outlet_id": "o1", "type": "replenish", "amount": 100_000, "amount_sen": 10_000_000, "status": "posted",
+            "deleted_at": None})
+        await db.chart_of_accounts.insert_one({"id": "coa-x", "code": "5101", "type": "expense", "is_postable": True, "active": True,
+                                               "deleted_at": None})
         mk = lambda: outlet_service.add_petty_cash(
             {"outlet_id": "o1", "type": "purchase", "amount": 80_000, "txn_date": "2026-12-01",
-             "gl_account_id": "coa-x", "description": "x"}, user=ADMIN)
+             "category_id": "bahan", "description": "x"}, user=ADMIN)
         await asyncio.gather(mk(), mk(), return_exceptions=True)
-        assert await outlet_service.petty_cash_balance("o1") >= 0
+        assert await outlet_service.petty_cash_balance("o1") == 20_000
     run(go())
 
 
