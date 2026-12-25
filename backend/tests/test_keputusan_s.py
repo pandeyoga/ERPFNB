@@ -633,6 +633,53 @@ def test_opname_bulan_lalu_batch_tetap_sama_dengan_stok(app, db, jam):
     run(go())
 
 
+async def count_batches(app, period: str, item: str, counts: dict) -> str:
+    s = await ok(app, "POST", O + "/start", {"outlet_id": "o1", "period": period}, by="staff")
+    ids = {b["batch_no"]: b["batch_id"] for ln in s["lines"] if ln["item_id"] == item for b in ln["batches"]}
+    await ok(app, "PATCH", f"{O}/{s['id']}/lines", {"lines": [
+        {"item_id": item, "batch_id": ids[k], "counted_qty": v} for k, v in counts.items()]}, by="staff")
+    return s["id"]
+
+
+@pytest.mark.parametrize("hitung, nov, des", [
+    ({"N": 9, "D": 7}, -1, -3),              # batch D baru datang Desember: kurangnya tidak mungkin di November
+    ({"N": 11, "D": 7}, 0, -2),              # 1 liter tertukar label batch: bukan untung November dan rugi Desember
+    ({"N": 10, "D": 0}, 0, -10)])
+def test_opname_bulan_lalu_kekurangan_batch_bulan_ini_dicatat_bulan_ini(app, db, jam, hitung, nov, des):
+    async def go():
+        await limits(db, opname_approval_idr=5_000_000)
+        await buy("o1", "susu", 10, 10_000, batch_no="N", expiry_date="2027-02-01")
+        jam("2026-12-25")
+        await buy("o1", "susu", 10, 10_000, batch_no="D", expiry_date="2027-01-01")
+        sid = await count_batches(app, "2026-11", "susu", hitung)
+        pv = await ok(app, "GET", f"{O}/{sid}/submit-preview", by="staff")
+        assert (pv["late_items"], pv["late_value"]) == (1, -des * 10_000)
+        await submit(app, sid)
+        assert await at("2026-11-30", "susu") == (10 + nov, (10 + nov) * 10_000)
+        assert await at("2026-12-25", "susu") == (sum(hitung.values()), sum(hitung.values()) * 10_000)
+        assert {b["batch_no"]: b["qty_remaining"] async for b in db.inventory_batches.find({"item_id": "susu"})} == hitung
+        got = {d: v for d, v in (await journals(db, sid)).items() if v}
+        assert got == {d: -q * 10_000 for d, q in (("2026-11-30", nov), ("2026-12-25", des)) if q}
+        await same_as_books("2026-11-30", "2026-12-25")
+    run(go())
+
+
+def test_opname_bulan_lalu_stok_dari_sebelum_pelacakan_batch_tetap_bulan_lalu(app, db, jam):
+    """Batch tanpa nomor (stok yang sudah ada sebelum pelacakan dinyalakan) tidak punya riwayat mutasi per batch. Kekurangannya
+    tetap masuk bulan opnamenya, bukan disangka batch baru."""
+    from services._inventory import batches
+
+    async def go():
+        await buy("o1", "beras", 10)
+        jam("2026-12-10")
+        await db.items.update_one({"id": "beras"}, {"$set": {"track_expiry": True}})
+        await batches.sync_item("beras")
+        sid = await count_batches(app, "2026-11", "beras", {None: 7})
+        await submit(app, sid)
+        assert await journals(db, sid) == {"2026-11-30": 30_000} and await at("2026-11-30") == (7, 70_000)
+    run(go())
+
+
 def test_opname_hanya_bulan_ini_atau_bulan_lalu_yang_belum_ditutup(app, db, jam):
     async def go():
         await buy("o1", "beras", 100)

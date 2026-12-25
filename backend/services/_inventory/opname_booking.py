@@ -4,8 +4,9 @@
   hari TERAKHIR bulan itu (`opname_date`), supaya HPP-nya masuk Laba Rugi bulan itu dan tanda "Belum opname" (M-030) hilang.
   Hari menghitung yang sebenarnya disimpan terpisah (`counted_on`).
 - Selisih = hitungan − stok sistem SAAT DIHITUNG. Barang yang keluar-masuk sesudah itu (`reads.moved_after`) bukan selisih.
-- Kekurangan bulan lalu tidak mungkin melebihi stok yang ada per akhir bulan itu (`reads.lowest_stock_since`). Lebihnya
-  baru terjadi sesudahnya, jadi dicatat per hari dibukukan; tanpa ini stok per tanggal di kartu stok menjadi minus.
+- Kekurangan bulan lalu tidak mungkin melebihi stok yang ada per akhir bulan itu, juga per batch (`reads.lowest_stock_since`,
+  `batches.lowest_since`). Lebihnya baru terjadi sesudahnya, jadi dicatat per hari dibukukan; tanpa ini stok per tanggal di
+  kartu stok menjadi minus, dan kekurangan batch yang baru diterima masuk bulan yang salah.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Optional
 
 from core.clock import month_bounds, period_label, period_now, shift_period, today_str
 from core.exceptions import ValidationError
-from services._inventory import reads
+from services._inventory import batches, reads
 
 EPS = 1e-6
 PERIOD_CODE = "OPNAME_PERIOD"
@@ -123,23 +124,29 @@ async def moved_since_count(sess: dict) -> dict[str, dict]:
 # ───────────────────────────── selisih bertanggal mundur ─────────────────────────────
 
 async def place(outlet_id: str, specs: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
-    """Tanggal tiap mutasi selisih. Kekurangan yang melebihi stok terendah sejak tanggal pembukuan dipecah: sisanya
-    bertanggal hari ini (barangnya belum ada per tanggal itu, jadi pasti habis sesudahnya)."""
+    """Tanggal tiap mutasi selisih. Kekurangan yang melebihi stok terendah sejak tanggal pembukuan (barang itu, dan batch itu)
+    dipecah: sisanya bertanggal hari ini (barangnya belum ada per tanggal itu, jadi pasti habis sesudahnya). Kelebihan di batch
+    lain barang yang sama menutup kekurangan batch dulu: itu label batch yang tertukar, bukan barang hilang."""
     today = today_str()
     if not specs or specs[0][1]["movement_date"] >= today:
         return specs
     day = specs[0][1]["movement_date"]
     room = await reads.lowest_stock_since(outlet_id, {iid for iid, _ in specs}, day)
+    batch_room = await batches.lowest_since(outlet_id, [sp["batch_id"] for _, sp in specs if sp.get("batch_id")], day)
+    swap: dict[str, float] = {}
     for iid, sp in specs:
-        room[iid] = max(room.get(iid, 0.0), 0.0) + max(float(sp["qty"]), 0.0)
+        swap[iid] = swap.get(iid, 0.0) + max(float(sp["qty"]), 0.0)
+    room = {iid: max(room.get(iid, 0.0), 0.0) + extra for iid, extra in swap.items()}
     out = []
     for iid, sp in specs:
         qty = float(sp["qty"])
-        late = round(max(-qty - room[iid], 0.0), 6)
+        own = batch_room.get(sp.get("batch_id"), room[iid])
+        late = round(max(-qty - min(room[iid], own + swap[iid]), 0.0), 6)
         if late < 0.001:
             late = 0.0
         if qty < 0:
             room[iid] = max(room[iid] + qty + late, 0.0)
+            swap[iid] = max(swap[iid] - max(-qty - late - own, 0.0), 0.0)
         if abs(qty + late) > EPS:
             out.append((iid, {**sp, "qty": round(qty + late, 6), "at_past_cost": True}))
         if late:
