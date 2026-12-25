@@ -56,6 +56,12 @@ async def _estimate(item: dict, unit: Optional[str], *, own: dict, last: dict, o
     return 0.0, UNKNOWN
 
 
+async def estimate_prices(pairs: list[tuple[str, str]], *, outlet_id: Optional[str]) -> list[dict]:
+    """[(item_id, satuan)] → harga perkiraan tiap pasangan untuk ditampilkan di form, sebelum PR disimpan."""
+    lines = await fill_prices([{"item_id": i, "unit": u} for i, u in pairs], outlet_id=outlet_id)
+    return [{k: ln[k] for k in ("item_id", "unit", "unit_cost", "price_source")} for ln in lines]
+
+
 async def fill_prices(lines: list[dict], *, outlet_id: Optional[str]) -> list[dict]:
     """Baris dengan harga: yang diketik pembuat dipertahankan, yang kosong (atau perkiraan lama) diisi harga terakhir."""
     need = [ln for ln in lines if not typed_price(ln) or ln.get("price_source") in AUTO_SOURCES]

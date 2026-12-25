@@ -109,7 +109,8 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     if unknown := state.get("unknown_prices"):      # M-126: jangan menyebut nominal yang belum lengkap
         body_parts.append("harga belum diketahui: " + ", ".join(unknown[:3]) + (f" dan {len(unknown) - 3} lainnya" if len(unknown) > 3 else ""))
     elif state.get("amount"):
-        body_parts.append(f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
+        estimate = "perkiraan " if entity_type == "purchase_request" else ""       # harga PR belum dari supplier
+        body_parts.append(estimate + f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
     if triggered_by and triggered_by.get("full_name"):
         body_parts.append(f"oleh {triggered_by['full_name']}")
     body = " · ".join(body_parts)

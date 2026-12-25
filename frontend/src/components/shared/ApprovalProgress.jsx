@@ -2,12 +2,13 @@
  *  Props:
  *    state: { has_workflow, tier, amount, steps, current_step_idx, is_complete, is_rejected, executed_steps }
  *    compact?: boolean
+ *    amountLabel?: sama dengan `amount_label` antrean ("Total Estimasi" → ditandai perkiraan)
  */
 import { CheckCircle2, Circle, XCircle, Clock } from "lucide-react";
 import { fmtApprovalAmount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export default function ApprovalProgress({ state, compact = false }) {
+export default function ApprovalProgress({ state, compact = false, amountLabel }) {
   if (!state) return null;
   if (state.is_rejected) {
     return (
@@ -30,7 +31,7 @@ export default function ApprovalProgress({ state, compact = false }) {
     <div className={cn("space-y-2", compact && "space-y-1")}>
       <div className="flex items-center justify-between">
         <div className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">{state.tier?.label || "Tier"}</div>
-        <div className="text-xs tabular-nums">{fmtApprovalAmount({ amount: state.amount, amount_unknown: state.unknown_prices?.length > 0 })}</div>
+        <div className="text-xs tabular-nums">{fmtApprovalAmount({ amount: state.amount, amount_label: amountLabel, amount_unknown: state.unknown_prices?.length > 0 })}</div>
       </div>
       <div className="flex items-stretch gap-2">
         {steps.map((s, i) => {

@@ -135,6 +135,29 @@ def test_m126_po_terkirim_dihitung_pembelian_dan_harga_acuan_hanya_cadangan(app,
     run(go())
 
 
+def test_m126_harga_di_form_sama_dengan_yang_disimpan(app, db):
+    """Penguji mandiri R2: formulir memakai pembelian toko mana pun (60.800), server memakai toko itu sendiri (60.900)."""
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 1_000_000, "other_budget": 0})
+        await beli(app, u, 60_900, tgl=-4)
+        await beli(app, u, 60_800, tgl=-1, outlet="o-2")
+        for toko, harap in (("o-1", 60_900), ("o-2", 60_800)):
+            layar = await ok(app, "GET", f"/api/procurement/line-prices?outlet_id={toko}&item_ids=it-1,it-1,it-2&units=kg,karung,liter", user=u["staff"])
+            assert [(x["unit_cost"], x["price_source"]) for x in layar] == [(harap, "last_purchase"), (harap * 25, "last_purchase"), (0, "unknown")]
+            pr = await ok(app, "POST", PR, {"outlet_id": toko, "status": "draft", "lines": [
+                baris(1), baris(1, unit="karung"), {"item_id": "it-2", "item_name": "Susu", "qty": 1, "unit": "liter"}]}, user=u["staff"])
+            assert [ln["unit_cost"] for ln in pr["lines"]] == [x["unit_cost"] for x in layar]
+            [saran] = await ok(app, "GET", f"/api/ai/items/suggest?q=Beras&outlet_id={toko}", user=u["staff"])
+            assert saran["last_price"] == harap
+        assert (await call(app, "GET", "/api/procurement/line-prices?outlet_id=o-2&item_ids=it-1", user=u["gudang"])).status_code == 403
+        # tab lama masih memegang harga toko lain → dialog anggaran tetap memakai harga yang akan disimpan
+        lama = {"outlet_id": "o-1", "source": "manual", "lines": [baris(20, est_cost=60_800, price_source="last_purchase")]}
+        v = await ok(app, "POST", "/api/outlet-budget/precheck-pr", lama, user=u["staff"])
+        r = await call(app, "POST", PR, lama, user=u["staff"])
+        assert (v["pr_total"], r.status_code) == (1_218_000, 422) and "Rp 1.218.000" in pesan(r)
+    run(go())
+
+
 @pytest.mark.parametrize("nilai,tahap", [(999_999, 1), (1_000_000, 2), (9_999_999, 2), (10_000_000, 3), (None, 3)])
 def test_m126_harga_tidak_diketahui_naik_ke_jenjang_tertinggi(app, db, nilai, tahap):
     async def go():
@@ -217,6 +240,8 @@ def test_m126_antrean_notifikasi_dan_wa_menyebut_harga_belum_diketahui(app, db):
             v = await limits.assess(aksi, u["pm"])
             assert (v.money, v.amount) == (True, None), aksi
         tahu = await minta(app, u, baris(2, est_cost=5_000))
+        kabar = await db.notifications.find_one({"source_id": tahu["id"], "user_id": u["pm"]["id"]})
+        assert "perkiraan Rp 10.000" in kabar["body"]
         assert (await limits.assess({**usul, "path_params": {"id_": tahu["id"]}}, u["pm"])).amount == 10_000
     run(go())
 

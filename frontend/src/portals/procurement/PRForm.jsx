@@ -26,7 +26,8 @@ import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { isBlankLine, lineProblem } from "@/portals/outlet/dailyOrderKinds";
-import { confirmZeroPrice, priceSourceLabel } from "./zeroPrice";
+import { confirmZeroPrice, estimateTotal, hasPrice, priceSourceLabel } from "./zeroPrice";
+import { PRICE_PENDING, sentPriceSource, useLinePrices } from "./linePrices";
 import useBudgetBlock from "@/hooks/useBudgetBlock";
 
 const emptyLine = () => ({ item_name: "", item_id: null, qty: "", unit: "pcs", est_cost: "", notes: "" });
@@ -99,7 +100,7 @@ export default function PRForm() {
         item_name: l.item_name || "",
         qty: Number(l.qty || 1),
         unit: l.unit || "pcs",
-        est_cost: Number(l.unit_cost) || "",
+        est_cost: Number(l.unit_cost) || "", price_source: Number(l.unit_cost) ? null : PRICE_PENDING,
         notes: "",
       })),
       notes: data.note || f.notes,
@@ -131,9 +132,8 @@ export default function PRForm() {
   }, [outlets, user]);
 
   const itemUnits = useItemUnits(form.lines.map(l => l.item_id));
-  const totalEst = form.lines.reduce(
-    (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
-  );
+  const totalEst = estimateTotal(form.lines.filter(l => !isBlankLine({ ...l, name: l.item_name })));
+  useLinePrices(form.lines, form.outlet_id, (priced) => setForm(f => ({ ...f, lines: f.lines.map(priced) })));
 
   function setLine(i, key, val) {
     setForm(f => {
@@ -171,7 +171,7 @@ export default function PRForm() {
       lines: lines.map(l => ({
         item_id: l.item_id, item_name: l.item_name,
         qty: Number(l.qty), unit: l.unit,
-        est_cost: Number(l.est_cost || 0), price_source: l.price_source || null, notes: l.notes,
+        est_cost: Number(l.est_cost || 0), price_source: sentPriceSource(l), notes: l.notes,
       })),
       notes: form.notes,
       status: submit ? "submitted" : "draft",
@@ -289,7 +289,7 @@ export default function PRForm() {
             { key: "item", label: "Item", primary: true, nowrap: false,
               render: (ln) => (<>
                 <ItemAutocomplete
-                  value={ln.item_name}
+                  value={ln.item_name} outletId={form.outlet_id || undefined}
                   onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
                     // nama diketik ulang = barang lain: harga perkiraan barang sebelumnya tidak ikut
                     ? { ...l, item_name: v, item_id: null, ...(l.price_source ? { est_cost: "", price_source: null } : {}) } : l)) }))}
@@ -300,8 +300,7 @@ export default function PRForm() {
                         ...lines[ln._idx],
                         item_name: it.name, item_id: it.id,
                         unit: it.unit || lines[ln._idx].unit,
-                        // perkiraan saja: server memakai harga pembelian terakhir toko ini saat disimpan (M-126)
-                        est_cost: it.last_price || "", price_source: it.last_price ? "last_purchase" : null,
+                        est_cost: "", price_source: PRICE_PENDING,      // diisi useLinePrices, sama dengan yang disimpan server
                       };
                       return { ...f, lines };
                     });
@@ -338,15 +337,18 @@ export default function PRForm() {
                   <MoneyInput value={ln.est_cost}
                     aria-label={`Estimasi harga baris ${ln._idx + 1}`}
                     onValueChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, est_cost: v, price_source: null } : l)) }))}
+                    // dikosongkan lagi = kembali ke harga perkiraan
+                    onBlur={() => !Number(ln.est_cost) && ln.item_id && !ln.price_source && setLine(ln._idx, "price_source", PRICE_PENDING)}
                     placeholder="Otomatis"
                     className="glass-input w-32 ml-auto" data-testid={`pr-line-est-cost-${ln._idx}`} />
                   {priceSourceLabel(ln) && <p className="mt-1 text-xs text-muted-foreground text-right" data-testid={`pr-line-price-source-${ln._idx}`}>{priceSourceLabel(ln)}</p>}
+                  {!hasPrice(ln) && ln.price_source === "unknown" && <p className="mt-1 text-xs text-right text-amber-800 dark:text-amber-400" data-testid={`pr-line-price-unknown-${ln._idx}`}>Belum pernah dibeli</p>}
                 </div>
               ) },
             { key: "subtotal", label: "Subtotal", numeric: true,
               render: (ln) => {
                 const subtotal = Number(ln.qty || 0) * Number(ln.est_cost || 0);
-                return <span className="font-medium" data-testid={`pr-line-subtotal-${ln._idx}`}>{fmtRp(subtotal)}</span>;
+                return <span className="font-medium" data-testid={`pr-line-subtotal-${ln._idx}`}>{hasPrice(ln) ? fmtRp(subtotal) : "—"}</span>;
               } },
             { key: "notes", label: "Catatan",
               render: (ln) => (
@@ -378,7 +380,10 @@ export default function PRForm() {
           footer={
             <tr className="font-semibold" data-testid="pr-totals-row">
               <td colSpan={4} className="px-4 py-3 text-right">Total Estimasi</td>
-              <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">{fmtRp(totalEst)}</td>
+              <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">
+                {totalEst.text}
+                {totalEst.note && <span className="block text-xs font-normal text-amber-800 dark:text-amber-400">{totalEst.note}</span>}
+              </td>
               <td colSpan={2} />
             </tr>
           }

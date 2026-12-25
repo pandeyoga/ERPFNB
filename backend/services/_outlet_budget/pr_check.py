@@ -40,8 +40,9 @@ def ensure_allowed(verdict: dict) -> None:
                               field=str(verdict.get("reason", "")))
 
 
-async def check_pr_against_budget(pr_payload: dict, *, on_date: Optional[str] = None) -> dict:
-    """PR (semua sumber) terhadap anggaran tokonya → vonis `check_purchase`. PR tanpa toko (pusat) tidak memakai anggaran."""
+async def check_pr_against_budget(pr_payload: dict, *, on_date: Optional[str] = None, preview: bool = False) -> dict:
+    """PR (semua sumber) terhadap anggaran tokonya → vonis `check_purchase`. PR tanpa toko (pusat) tidak memakai anggaran.
+    `preview` = isi form yang belum disimpan: harga perkiraannya dihitung ulang, supaya angkanya sama dengan saat disimpan."""
     asked = pr_payload.get("request_date")
     source = str(pr_payload.get("source") or "").lower()
     bucket, outlet_id = bucket_of(source), pr_payload.get("outlet_id")
@@ -50,8 +51,8 @@ async def check_pr_against_budget(pr_payload: dict, *, on_date: Optional[str] = 
             return {"ok": True, "block": False, "applicable": False, "bucket": source}
         return {"ok": False, "block": True, "applicable": True, "bucket": source, "reason": "outlet_id missing"}
     lines = pr_payload.get("lines") or []
-    if any(not line_prices.typed_price(ln) and ln.get("price_source") != line_prices.UNKNOWN for ln in lines):
-        lines = await line_prices.fill_prices(lines, outlet_id=outlet_id)       # pratinjau form: harga yang akan diisi server
+    if preview or any(not line_prices.typed_price(ln) and ln.get("price_source") != line_prices.UNKNOWN for ln in lines):
+        lines = await line_prices.fill_prices(lines, outlet_id=outlet_id)
     return await check_purchase(outlet_id=outlet_id, bucket=bucket, amount_c=pr_estimate_sen(lines),
                                 on_date=on_date or budget_day(asked, pr_payload.get("needed_by")), doc_date=asked)
 
