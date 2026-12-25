@@ -237,6 +237,43 @@ def test_m473_sends_only_what_the_manager_saw(app, db, monkeypatch):
     run(go())
 
 
+def test_m473_whoever_changed_the_draft_cannot_send_it(app, db):
+    """S2: manajer yang mengubah nominal draf staf tidak bisa mengirimnya (dua jalan, tidak ada di antreannya); manajer lain
+    bisa. Siapa mengubah apa terbaca di audit log dengan nilai lama → baru. Izin pengecualian tetap berlaku dan dicatat."""
+    async def go():
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        url = f"/api/ar/invoices/{inv['id']}"
+        r = await call(app, "PUT", url, {**_lines(9_990_000), "customer_nik": "3171000000000001"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        shown = await seen(db, inv["id"])
+        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve", **shown}
+        assert await _queue(app, u["fm"], "ar_invoice_send") == []
+        for r in (await call(app, "POST", f"{url}/send", shown, user=u["fm"]),
+                  await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
+            assert r.status_code == 403 and _code(r) == SOD and "membuat atau mengubah" in msg(r), r.text
+        assert len(await _queue(app, u["fm2"], "ar_invoice_send")) == 1
+        assert (await call(app, "POST", f"{url}/send", shown, user=u["fm2"])).status_code == 200
+
+        logs = {a["action"]: a async for a in db.audit_log.find({"entity_type": "ar_invoice", "entity_id": inv["id"]})}
+        assert {k: a["user_id"] for k, a in logs.items()} == {"create": "u-staff", "update": "u-fm", "send": "u-fm2"}
+        assert logs["create"]["after"]["total_amount"] == 2_500_000
+        up = logs["update"]
+        assert (up["before"]["total_amount"], up["after"]["total_amount"]) == (2_500_000, 9_990_000)
+        assert (up["before"]["lines"][0]["unit_price"], up["after"]["lines"][0]["unit_price"]) == (2_500_000, 9_990_000)
+        assert "customer_name" not in up["after"] and "3171" not in str(up)
+        assert logs["send"]["after"]["total_amount"] == 9_990_000
+
+        await db.roles.update_one({"code": "FINANCE_MANAGER"}, {"$push": {"permissions": "finance.sod.override"}})
+        own = await _draft(app, u["staff"])
+        await call(app, "PUT", f"/api/ar/invoices/{own['id']}", _lines(100_000), user=u["fm"])
+        r = await call(app, "POST", f"/api/ar/invoices/{own['id']}/send", await seen(db, own["id"]),
+                       user={**u["fm"], "permissions": [*u["fm"]["permissions"], "finance.sod.override"]})
+        assert r.status_code == 200, r.text
+        assert await db.audit_log.count_documents({"entity_id": own["id"], "action": "sod_override"}) == 1
+    run(go())
+
+
 def test_m473_ppn_recount_is_shown_before_sending(app, db):
     """Draf dibuat sebelum Profil Pajak diisi: total berubah saat dihitung ulang → manajer melihat angka baru dulu."""
     async def go():
