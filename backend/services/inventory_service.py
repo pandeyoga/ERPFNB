@@ -921,7 +921,7 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
             cur["notes"] = upd["notes"]
     new_lines = [{**ln, **dual("variance_value", inv_val.amount_sen(ln.get("variance") or 0, ln.get("unit_cost")))}
                  for ln in by_item.values()]
-    counted = sum(1 for ln in new_lines if ln.get("counted_qty") is not None)
+    counted = opname_check.counted_items(new_lines)
     total_var_value = sum(ln["variance_value_sen"] for ln in new_lines)
     res = await db.opname_sessions.update_one(
         {"id": id_, "status": "in_progress", "deleted_at": None},   # A2-12: tidak menimpa sesi yang sudah disubmit
@@ -1015,7 +1015,8 @@ async def opname_submit_preview(id_: str) -> dict:
     gain, loss = _gain_loss(values)
     late = [(iid, v) for (iid, sp), v in zip(specs, values) if sp["movement_date"] != day]
     limit = await opname_approval.limit_idr(sess["outlet_id"])
-    return {"counted_items": len(counted), "total_items": len(lines),
+    return {"counted_items": opname_check.counted_items(lines), "total_items": len(lines),
+            "partial_batches": opname_check.partial_lines(lines),
             "variance_items": sum(1 for ln in counted if abs(ln["variance"]) >= 0.001),
             "gain_value": cents_to_float(gain), "loss_value": cents_to_float(loss),
             "net_value": cents_to_float(gain - loss), "large": opname_check.large_lines(lines, costs),
@@ -1030,6 +1031,18 @@ async def opname_submit_preview(id_: str) -> dict:
             "moved": [{"item_id": ln["item_id"], "item_name": ln.get("item_name") or ln["item_id"], "unit": ln.get("unit"),
                        "qty": moved[ln["item_id"]]["qty"]} for ln in counted
                       if ln.get("frozen_system_qty") is None and abs(moved.get(ln["item_id"], {}).get("qty", 0)) >= 0.001]}
+
+
+def _require_all_batches(partial: list[dict], confirmed: set[str]) -> None:
+    """Barang yang baru sebagian batchnya dihitung menahan pengajuan sampai dipastikan (status kembali `in_progress`)."""
+    left = [r for r in partial if r["item_id"] not in confirmed]
+    if not left:
+        return
+    names = "; ".join(f"{r['item_name']} ({r['missing']} dari {r['total']} batch)" for r in left[:5])
+    more = f"; dan {len(left) - 5} barang lain" if len(left) > 5 else ""
+    raise ConflictError(f"Ada batch yang belum dihitung: {names}{more}. Isi hitungannya (0 bila sudah habis), atau pastikan batch "
+                        "itu memang tidak dihitung sekarang (confirmed_item_ids).",
+                        code="OPNAME_PARTIAL_BATCHES", field="confirmed_item_ids")
 
 
 def _require_confirmed(large: list[dict], confirmed: set[str]) -> None:
@@ -1113,7 +1126,7 @@ def _variance_fields(gain: int, loss: int) -> dict:
 async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[str] = ()) -> dict:
     """Ajukan hitungan. Nilai mutlak selisih sampai batas (`opname_approval_idr`) langsung dibukukan; di atasnya menunggu
     disahkan manajer gudang (cadangan: keuangan) dan stok belum berubah (M-187). `confirmed_item_ids` = barang berselisih
-    besar yang sudah dipastikan benar (M-189). Tanpa satu pun barang terhitung → ditolak: bulan itu tidak boleh tampak sudah
+    besar yang sudah dipastikan benar (M-189), atau yang batchnya memang baru dihitung sebagian. Tanpa satu pun barang terhitung → ditolak: bulan itu tidak boleh tampak sudah
     diopname. Barang yang belum dihitung dianggap sama dengan catatan (stoknya tidak berubah). Tanggal pembukuannya mengikuti
     periode sesi (`opname_booking`) dan tetap itu bila disahkan belakangan."""
     db = get_db()
@@ -1137,6 +1150,7 @@ async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[st
             cur = {**cur, "opname_date": opname_booking.booking_date(cur["period"])}
             lines, costs, _ = await _lines_at_submit(cur)
             large = opname_check.large_lines(lines, costs)
+            _require_all_batches(opname_check.partial_lines(lines), confirmed)
             _require_confirmed(large, confirmed)
             sure = {r["item_id"] for r in large}
             lines = [{**ln, "variance_confirmed_by": user["id"]} if ln["item_id"] in sure else ln for ln in lines]

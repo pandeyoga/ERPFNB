@@ -294,3 +294,23 @@ test("ganti periode: isian yang belum disimpan tetap, hitungan orang lain yang i
   expect(mockPatch.mock.calls.at(-1)[1].lines).toEqual([{ item_id: "Beras", counted_qty: 19 }]);
   window.HTMLElement.prototype.scrollIntoView = asli;
 });
+
+test("barang ber-batch yang baru sebagian diisi: terlihat di baris dan ditanyakan sebelum diajukan (S7-7)", async () => {
+  const susu = { ...line("Susu", 19), batches: [
+    { batch_id: "a", batch_no: "A", system_qty: 10, counted_qty: null }, { batch_id: "b", batch_no: "B", expiry_date: "2027-02-01", system_qty: 9, counted_qty: null },
+    { batch_id: "c", batch_no: "C", system_qty: 0, counted_qty: null }] };
+  dengan({ ...SESS, lines: [susu] });
+  mockPatch.mockResolvedValue(bungkus({ ...SESS, lines: [{ ...susu, counted_qty: 18, batches: [{ ...susu.batches[0], counted_qty: 9 }, susu.batches[1], susu.batches[2]] }] }));
+  preview = { counted_items: 0, total_items: 1, gain_value: 0, loss_value: 59000, net_value: -59000, large: [],
+    partial_batches: [{ item_id: "Susu", item_name: "Susu", unit: "liter", missing: 1, total: 2, batches: [{ batch_no: "B", expiry_date: "2027-02-01", system_qty: 9 }] }] };
+  render(<OpnameSession />);
+  fireEvent.change((await screen.findAllByTestId("opn-count-Susu-a"))[0], { target: { value: "9" } });
+  expect(screen.getAllByTestId("opn-batches-left-Susu")[0]).toHaveTextContent("1 dari 2 batch belum dihitung");   // C menurut catatan kosong
+  await klik("opn-submit");
+  expect(await screen.findByTestId("opn-submit-partial")).toHaveTextContent("B (exp 01 Feb 2027), catatan 9 liter");
+  expect(screen.queryByTestId("opn-submit-uncounted")).toBeNull();
+  expect(screen.getByTestId("opn-submit-confirm")).toBeDisabled();
+  await klik("opn-partial-Susu");
+  await klik("opn-submit-confirm");
+  expect(mockPost).toHaveBeenCalledWith("/inventory/opname/s1/submit", { confirmed_item_ids: ["Susu"] });
+});

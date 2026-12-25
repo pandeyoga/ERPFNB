@@ -22,6 +22,15 @@ export function lineVariance(ln, c) {
   return readable(c?.counted_qty) ? parseQty(c.counted_qty) - Number(ln.system_qty || 0) : null;
 }
 
+/** Batch yang belum diisi padahal batch lain barang itu sudah: { missing, total }, atau null. Batch yang menurut catatan
+ *  sudah kosong tidak ditagih (aturan yang sama dengan server, `_inventory/opname_check.partial_lines`). */
+export function batchesLeft(ln, c) {
+  const rows = ln.batches || [];
+  const done = rows.filter((r) => filled(c?.batches?.[batchKey(r)])).length;
+  const missing = rows.filter((r) => !filled(c?.batches?.[batchKey(r)]) && Number(r.system_qty || 0) > 1e-6).length;
+  return done && missing ? { missing, total: done + missing } : null;
+}
+
 /** Isi kotak hitung dari baris yang tersimpan di server. */
 export function countsOf(lines) {
   const out = {};

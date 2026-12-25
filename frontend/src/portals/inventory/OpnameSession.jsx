@@ -38,7 +38,7 @@ import QtyInput from "@/components/shared/QtyInput";
 import OpnameSubmitDialog from "./OpnameSubmitDialog";
 import OpnameOutcome, { canCount } from "./OpnameOutcome";
 import { ApprovalButtons, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
-import { batchKey, collectUpdates, countsOf, filled, isFar, keepUnsaved, lineVariance, mergeSaved, recountOf, unreadableItems } from "./opnameLines";
+import { batchKey, batchesLeft, collectUpdates, countsOf, filled, isFar, keepUnsaved, lineVariance, mergeSaved, recountOf, unreadableItems } from "./opnameLines";
 import { bookingNote, periodOptions } from "./opnamePeriod";
 
 /* ----------------------------------- Page ----------------------------------- */
@@ -166,7 +166,7 @@ export default function OpnameSession() {
       const err = e.response?.data?.errors?.[0];
       toast.error(err?.message || "Gagal mengajukan opname");
       // stok berubah sejak ringkasan dibuka → tampilkan ringkasan baru untuk dikonfirmasi
-      if (err?.code === "OPNAME_LARGE_VARIANCE") await reviewSubmit();
+      if (["OPNAME_LARGE_VARIANCE", "OPNAME_PARTIAL_BATCHES"].includes(err?.code)) await reviewSubmit();
     } finally { setSubmitting(false); }
   }
 
@@ -356,6 +356,7 @@ export default function OpnameSession() {
                           </label>
                         );
                       })}
+                      <BatchesNote ln={ln} counts={counts[ln.item_id]} />
                       <FarNote ln={ln} counts={counts[ln.item_id]} rule={sess.large_variance_rule} />
                     </div>
                   );
@@ -425,6 +426,17 @@ export default function OpnameSession() {
 
       <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} onIncludeMoved={includeMoved} />
     </div>
+  );
+}
+
+/** Barang ber-batch belum selesai selama masih ada batch yang kosong. */
+function BatchesNote({ ln, counts }) {
+  const left = batchesLeft(ln, counts);
+  if (!left) return null;
+  return (
+    <p className="text-xs text-amber-800 dark:text-amber-400 text-right" data-testid={`opn-batches-left-${ln.item_id}`}>
+      {left.missing} dari {left.total} batch belum dihitung
+    </p>
   );
 }
 
