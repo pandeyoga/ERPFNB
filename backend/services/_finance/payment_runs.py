@@ -70,6 +70,15 @@ async def list_payment_runs(
     return enriched, {"page": page, "per_page": per_page, "total": total}
 
 
+_STATE = {"draft": "masih draf dan belum dikonfirmasi", "confirmed": "sudah dikonfirmasi", "posting": "sedang dieksekusi",
+          "posted": "sudah dieksekusi", "cancelled": "sudah dibatalkan"}
+
+
+def _wrong_state(doc: dict, action: str) -> ConflictError:
+    return ConflictError(f"{doc.get('doc_no') or 'Payment run'} {_STATE.get(doc['status'], doc['status'])}, jadi tidak bisa "
+                         f"{action}. Muat ulang halaman")
+
+
 async def get_payment_run(run_id: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     doc = await db.payment_runs.find_one({"id": run_id, "deleted_at": None})
@@ -271,7 +280,7 @@ async def confirm_payment_run(run_id: str, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment run tidak ditemukan")
     if doc["status"] != "draft":
-        raise ConflictError(f"Hanya status 'draft' yang bisa dikonfirmasi (saat ini: {doc['status']})")
+        raise _wrong_state(doc, "dikonfirmasi")
 
     now = _now()
     # P1-7 (G1): konfirmasi ganda / konfirmasi ∥ batal → satu menang, sisanya 409
@@ -296,7 +305,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment run tidak ditemukan")
     if doc["status"] != "confirmed":
-        raise ConflictError(f"Hanya status 'confirmed' yang bisa dieksekusi (saat ini: {doc['status']})")
+        raise _wrong_state(doc, "dieksekusi")
     # P2-5 / L-42 (A1-15): pembuat run tidak mengeksekusi run-nya sendiri (izin eksplisit finance.sod.override → audit)
     from services.approval_service import enforce_sod, log_sod_override
     sod_override = await enforce_sod("payment_run", doc, user, action="execute", log=False)
@@ -639,7 +648,7 @@ async def cancel_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment run tidak ditemukan")
     if doc["status"] not in ("draft", "confirmed"):
-        raise ConflictError(f"Hanya status 'draft'/'confirmed' yang bisa dibatalkan (saat ini: {doc['status']})")
+        raise _wrong_state(doc, "dibatalkan")
 
     reason = (payload.get("reason") or "").strip() or None
     now = _now()

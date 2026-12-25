@@ -208,6 +208,14 @@ async def _account(account_id: str, *, field: str = "account_id") -> dict:
 LOW_FUNDS = "INSUFFICIENT_FUNDS"
 
 
+async def account_of_gl(gl_account_id: Optional[str], *, outlet_id: Optional[str] = None) -> Optional[str]:
+    """Rekening yang memakai akun GL ini (milik toko itu lebih dulu), untuk alur yang hanya tahu akunnya. Tidak ada → None."""
+    rows = await get_db().bank_accounts.find({"gl_account_id": gl_account_id, "deleted_at": None},
+                                             {"_id": 0, "id": 1, "outlet_id": 1}).to_list(None) if gl_account_id else []
+    rows.sort(key=lambda a: a.get("outlet_id") != outlet_id)
+    return rows[0]["id"] if rows else None
+
+
 async def _promised(gl_ids: Iterable[str]) -> dict[str, list[dict]]:
     """{akun GL: [{id, sen}]} Payment disetujui yang belum dibayar, dari semua rekening yang memakai akun itu."""
     from services.payment_service import approved_unpaid
