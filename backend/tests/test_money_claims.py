@@ -15,6 +15,7 @@ import pytest
 from core import db as core_db
 from core.exceptions import ConflictError
 from tests.race import race, yield_db_ops
+from tests.staff_days import fill_days
 
 
 def run(c):
@@ -213,6 +214,7 @@ def test_l07_service_charge_calculate_race_one_document(db, monkeypatch):
     async def go():
         await _base(db)
         await _employees(db, [("e-1", "o-1"), ("e-2", "o-1")])
+        await fill_days("2026-11")
         yield_db_ops(monkeypatch)
         ok, errs = await race(*(calculate_service_charge({"period": "2026-11", "outlet_id": "o-1"}, user=A)
                                 for _ in range(5)))
@@ -258,6 +260,7 @@ def test_l07_service_charge_recalculate_blocked_once_posting(db):
     async def go():
         await _base(db)
         await _employees(db, [("e-1", "o-1")])
+        await fill_days("2026-11")
         sc = await calculate_service_charge({"period": "2026-11", "outlet_id": "o-1"}, user=A)
         await approve_service_charge(sc["id"], user=B)
         await db.service_charge_periods.update_one({"id": sc["id"]}, {"$set": {"status": "posting"}})

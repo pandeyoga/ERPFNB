@@ -214,6 +214,14 @@ async def quick_action(body: QuickActionIn,
         from services._finance import payment_cancellation as pc
         res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
                      else pc.reject_cancellation(eid, user=user, reason=body.reason))
+    elif et == "service_charge":
+        from services import hr_service
+        res = await (hr_service.approve_service_charge(eid, user=user) if action == "approve"
+                     else hr_service.reject_service_charge(eid, user=user, reason=reason))
+    elif et == "incentive_run":
+        from services import hr_service
+        res = await (hr_service.approve_incentive(eid, user=user) if action == "approve"
+                     else hr_service.reject_incentive(eid, user=user, reason=reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

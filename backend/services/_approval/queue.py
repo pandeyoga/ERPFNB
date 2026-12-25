@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from core.clock import date_label
+from core.clock import date_label, period_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents, sum_cents
@@ -18,7 +18,7 @@ from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, has_
 
 from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
-from services._approval.constants import ENTITY_FILTERS, EXECUTIVE, FINANCE_MANAGER, OWNER, entity_view
+from services._approval.constants import ENTITY_FILTERS, ENTITY_PENDING, EXECUTIVE, FINANCE_MANAGER, OWNER, entity_view
 from services._approval.evaluator import compute_amount, evaluate, unknown_prices
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
@@ -41,6 +41,8 @@ _LEGACY_AMOUNT_FIELD = {
     "stock_waste": "total_value",
     "transfer_shortage": "shortage_value",
     "payment_cancellation": "amount",
+    "service_charge": "distributable",
+    "incentive_run": "total_amount",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -311,6 +313,28 @@ ENTITY_QUERY_PROFILES = {
         "secondary": "outlet_id",
         "approve_label": "Sahkan pembatalan",
     },
+    # Uang karyawan hitungan HR (M-364, M-365) — disetujui manajer keuangan di Finance › Uang Karyawan
+    "service_charge": {
+        "collection": "service_charge_periods",
+        "statuses": list(ENTITY_PENDING["service_charge"]),
+        "status_field": "status",
+        "amount_label": "Untuk karyawan",
+        "describe": lambda d: d.get("doc_no") or "Service charge",
+        "summary": lambda d: (f"{period_label(d['period'])}: {len(d.get('allocations') or [])} orang, "
+                              f"{fmt_qty(sum(a.get('days_worked') or 0 for a in d.get('allocations') or []))} hari kerja"),
+        "link": lambda d: "/finance/staff-pay?tab=service-charge",
+        "secondary": "outlet_id",
+    },
+    "incentive_run": {
+        "collection": "incentive_runs",
+        "statuses": list(ENTITY_PENDING["incentive_run"]),
+        "status_field": "status",
+        "amount_label": "Total insentif",
+        "describe": lambda d: " · ".join(x for x in (d.get("doc_no"), d.get("scheme_name")) if x) or "Insentif",
+        "summary": lambda d: f"{period_label(d['period'])}: {len(d.get('allocations') or [])} penerima",
+        "link": lambda d: "/finance/staff-pay?tab=incentive",
+        "secondary": "outlet_id",
+    },
 }
 
 QUEUE_ENTITY_LABELS = {
@@ -335,6 +359,8 @@ QUEUE_ENTITY_LABELS = {
     "ar_invoice":        "AR Invoice",
     "ar_invoice_send":   "Kirim AR Invoice",
     "payment_cancellation": "Pembatalan Payment",
+    "service_charge":    "Service Charge",
+    "incentive_run":     "Insentif",
 }
 
 
@@ -360,6 +386,8 @@ def default_required_perms(entity_type: str) -> list[str]:
         "stock_waste":      ["outlet.waste.approve"],
         "transfer_shortage": ["inventory.transfer.approve_loss"],
         "ar_invoice":       ["finance.payment.approve"],
+        "service_charge":   ["finance.staff_pay.approve"],
+        "incentive_run":    ["finance.staff_pay.approve"],
         "ar_invoice_send":  ["finance.ar.send"],
         "payment_cancellation": [*FINANCE_MANAGER, *EXECUTIVE, *OWNER],    # penyetuju di matriks Payment bawaan
     }.get(entity_type, [])

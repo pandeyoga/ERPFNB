@@ -190,7 +190,13 @@ def test_outlet_drilldown_shows_incentive_total(db):
     from services import executive_drilldown_service, hr_service, kdo_bdo_service
 
     async def go():
+        from services import gl_mapping
+        from tests.staff_days import validated_sales
         user = await _setup(db)
+        await gl_mapping.ensure_default_accounts()
+        gl_mapping.invalidate_cache()
+        for oid in ("o1", "o2"):                             # batas insentif 5% dari penjualan (M-365)
+            await validated_sales(db, f"{PERIOD}-01", 40_000_000, outlet_id=oid, maker=user, validator={**user, "id": "u-val"})
         scheme = await hr_service.create_scheme({
             "code": "TGT", "name": "Bonus target", "scope_type": "outlet", "scope_id": "o1",
             "rule_type": "flat_per_target", "rule_data": {"target_sales": 0, "flat_amount": 1_500_000},

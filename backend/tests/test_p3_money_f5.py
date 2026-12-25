@@ -22,6 +22,7 @@ import pytest
 
 from core import db as core_db
 from tests.kasbon import no_advance_cap, pay_advance
+from tests.staff_days import fill_days
 
 
 def _user(code: str, **kw) -> dict:
@@ -120,6 +121,7 @@ async def _payroll_world(db) -> dict:
             "payment_breakdown": [{"payment_method_id": pm["id"], "amount": round(rev + scv, 2)}]}, user=A)
         await outlet_service.submit_daily_sales(ds["id"], user=A)
         await outlet_service.validate_daily_sales(ds["id"], user=B)
+    await fill_days("2026-11")
     s = await sc.calculate_service_charge({"period": "2026-11", "outlet_id": "o-1"}, user=A)
     await sc.approve_service_charge(s["id"], user=B)
     await sc.post_service_charge(s["id"], user=B)
@@ -241,6 +243,7 @@ async def _payroll_outputs(db, w: dict) -> dict:
     out["dashboard"] = await hr_dashboard()
     out["sc"] = await sc.get_service_charge(w["sc_id"])
     out["incentive"] = await inc.get_run(w["inc_id"])
+    assert out["incentive"].pop("outlet_name") == "Toko Satu"      # sesudah golden diambil (M-365)
     out["incentive_totals"] = await inc.outlet_period_totals(period="2026-11")
     for src, sid in (("service_charge", w["sc_id"]), ("incentive", w["inc_id"]), ("employee_advance", w["adv_id"])):
         je = await db.journal_entries.find_one({"source_type": src, "source_id": sid})
@@ -462,6 +465,7 @@ def test_f5_service_charge_allocations_sum_to_distributable(db, frozen):
 
     async def go():
         await _sc_world(db)
+        await fill_days("2026-11")
         s = await sc.calculate_service_charge({"period": "2026-11", "outlet_id": "o-1"}, user=A)
         await sc.approve_service_charge(s["id"], user=B)
         await sc.post_service_charge(s["id"], user=B)
