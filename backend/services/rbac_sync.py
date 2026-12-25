@@ -90,6 +90,13 @@ for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["execu
                       "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
     GRANTS.setdefault(_role, []).extend(_perms)
 
+# M-005/M-006 (keputusan pemilik 2026-12-25): Cash Position = saldo pembukuan & peringatan uang tertahan. Di instalasi
+# produksi izin ini dulu hanya ada di seed demo, jadi tim keuangan tidak bisa membuka layarnya.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.cash.read", "finance.cash.update"],
+                      "FINANCE_STAFF": ["finance.cash.read", "finance.cash.update"],
+                      "EXECUTIVE": ["finance.cash.read"], "GM": ["finance.cash.read"]}.items():
+    GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {

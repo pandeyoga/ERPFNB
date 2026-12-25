@@ -1057,7 +1057,7 @@ def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional
     return card
 
 
-async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str) -> dict:
+async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str, with_held: bool = False) -> dict:
     """Angka beranda Portal Outlet (`GET /api/outlet/home`) untuk lingkup `scope_filter` ({} = semua toko,
     `{"outlet_id": x}` satu toko, `{"outlet_id": {"$in": [...]}}`) — lingkup ditentukan router dari akses pengguna.
 
@@ -1071,7 +1071,12 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
     from services._reservation.reports import pending_count
     scope = scope_filter.get("outlet_id")                       # {} = semua toko | id | {"$in": [...]}
-    pending_res = await pending_count(None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope])
+    stores = None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope]
+    pending_res = await pending_count(stores)
+    held = []
+    if with_held:      # M-006: hanya manajer toko & keuangan (router); yang sudah melewati batas hari
+        from services.held_money_service import held_money
+        held = [r for r in (await held_money(outlet_ids=stores))["rows"] if r["late"]]
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
@@ -1079,6 +1084,7 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
         "pending_reservation_count": pending_res,
+        "held_money": held,
     }
 
 
