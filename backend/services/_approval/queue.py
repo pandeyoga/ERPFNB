@@ -14,11 +14,11 @@ from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents, sum_cents
-from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load_scoped
+from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, has_group_scope, load_scoped
 
 from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
-from services._approval.constants import ENTITY_FILTERS
+from services._approval.constants import ENTITY_FILTERS, entity_view
 from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
@@ -35,6 +35,7 @@ _LEGACY_AMOUNT_FIELD = {
     "credit_note": "total",
     "petty_cash": "amount",
     "urgent_purchase": "total",
+    "ar_invoice_send": "total_amount",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -234,6 +235,19 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/finance/ar?tab=ar-invoices",
         "secondary": "customer_name",
     },
+    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim. Tidak ada "tolak": draf diperbaiki pembuatnya
+    "ar_invoice_send": {
+        "collection": "ar_invoices",
+        "statuses": ["draft"],
+        "status_field": "status",
+        "amount_label": "Total Invoice",
+        "describe": lambda d: f"{d.get('invoice_no')} · {d.get('customer_name') or ''}".rstrip(" ·"),
+        "summary": lambda d: f"Tanggal invoice {date_label(d.get('invoice_date'))}, jatuh tempo {date_label(d.get('due_date'))}",
+        "link": lambda d: "/finance/ar?tab=ar-invoices",
+        "secondary": "customer_name",
+        "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
+        "approve_label": "Kirim invoice",
+    },
 }
 
 QUEUE_ENTITY_LABELS = {
@@ -253,6 +267,7 @@ QUEUE_ENTITY_LABELS = {
     "urgent_purchase":   "Urgent Purchase",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
+    "ar_invoice_send":   "Kirim AR Invoice",
 }
 
 
@@ -275,6 +290,7 @@ def default_required_perms(entity_type: str) -> list[str]:
         "urgent_purchase":  ["finance.payment.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.payment.approve"],
+        "ar_invoice_send":  ["finance.ar.send"],
     }.get(entity_type, [])
 
 
@@ -403,12 +419,12 @@ async def build_queue(
     rows: list[tuple[dict, dict]] = []           # (baris antrean, dokumennya)
     for et in types:
         profile = ENTITY_QUERY_PROFILES.get(et)
-        if not profile:
+        if not profile or (profile.get("group_only") and user is not None and not has_group_scope(user)):
             continue
         sf = profile.get("status_field", "status")
         q = {**ENTITY_FILTERS.get(et, {}), "deleted_at": None, sf: {"$in": profile["statuses"]}}
         async for d in db[profile["collection"]].find(q, {"_id": 0}).sort("created_at", -1).limit(500):
-            entity = serialize(d)
+            entity = entity_view(et, serialize(d))
             if user is not None and not is_super and not doc_in_scope(user, entity, scope_fields(et)):
                 continue                                    # S-09: dokumen toko di luar lingkup pengguna
             try:
@@ -463,6 +479,8 @@ async def build_queue(
                 # M-109/M-100: untuk dialog konfirmasi — tahap sesudah ini & akibat menyetujui tahap bawah
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
+                "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
+                "can_reject": not profile.get("approve_label"),
             }, entity))
     await _parties(rows)
     out = [item for item, _ in rows]

@@ -1,6 +1,6 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
 
-from core.enums import payment_only
+from core.enums import ArStatus, payment_only
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 
@@ -23,6 +23,14 @@ ENTITY_COLLECTIONS: dict[str, str] = {
 ENTITY_FILTERS: dict[str, dict] = {
     "payment_request": payment_only(),
 }
+
+
+def entity_view(entity_type: str, doc: dict) -> dict:
+    """Dokumen seperti dibaca aturan persetujuan (`authority.decide`, antrean). Satu dokumen bisa menunggu keputusan yang
+    bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
+    if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
+        return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+    return doc
 
 # Entities that use a non-standard field name for approval status
 ENTITY_STATUS_FIELD: dict[str, str] = {

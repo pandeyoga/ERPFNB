@@ -24,9 +24,10 @@ export function viewerDecision(viewer) {
 /**
  * Dialog konfirmasi sebelum menyetujui: jenis dokumen, nomor, pihak, pengaju, toko, nominal, tahap, akibat.
  * `amountLabel` = sebutan nilainya bila bukan nominal dokumen (mis. "Lama" cuti, "Total beban" anggaran).
- * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). → Promise<boolean>
+ * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). `action` = tombol bila bukan "Setujui" (mis. "Kirim
+ * invoice"). → Promise<boolean>
  */
-export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, testId = "approve-confirm-dialog" }) {
+export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, testId = "approve-confirm-dialog" }) {
   const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
   const lines = [
     title,
@@ -38,13 +39,18 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
     step && `Tahap: ${step}${nextStep ? ` (sesudah ini: ${nextStep})` : " (tahap terakhir)"}`,
   ].filter(Boolean).join("\n");
   return confirmDialog({
-    title: `Setujui ${label}?`,
+    title: action ? `${action}?` : `Setujui ${label}?`,
     description: [lines, effect, warning && `Perhatian: ${warning}`].filter(Boolean).join("\n\n"),
-    confirmText: "Setujui",
+    confirmText: action || "Setujui",
     destructive: false,
     testId,
   });
 }
+
+/** Akibat tombol antrean yang bukan persetujuan biasa. */
+const QUEUE_EFFECTS = {
+  ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
+};
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
 export function confirmQueueItem(it, title) {
@@ -60,6 +66,8 @@ export function confirmQueueItem(it, title) {
     step: it.is_legacy ? null : it.current_step_label,
     nextStep: it.next_step_label,
     warning: it.approve_warning,
+    action: it.approve_label,
+    effect: QUEUE_EFFECTS[it.entity_type],
   });
 }
 

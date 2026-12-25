@@ -90,6 +90,10 @@ for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["execu
                       "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
     GRANTS.setdefault(_role, []).extend(_perms)
 
+# M-473 (keputusan pemilik 2026-12-25): staf keuangan membuat & mengubah draf invoice pelanggan; yang mengirim tetap
+# manajer keuangan (`finance.ar.send`), dan selalu orang lain dari pembuatnya.
+GRANTS.setdefault("FINANCE_STAFF", []).extend(["finance.ar.create", "finance.ar.update"])
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {

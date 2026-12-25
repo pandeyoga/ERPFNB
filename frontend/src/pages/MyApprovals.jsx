@@ -11,7 +11,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Send,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -26,7 +26,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
-import ApprovalDelegations, { APPROVAL_ENTITY_LABELS } from "@/components/shared/ApprovalDelegations";
+import ApprovalDelegations, { APPROVAL_ENTITY_LABELS, QUEUE_ONLY_LABELS } from "@/components/shared/ApprovalDelegations";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
@@ -55,6 +55,7 @@ const ENTITY_ICONS = {
   stock_transfer:    ArrowLeftRight,
   budget:            PiggyBank,
   ar_invoice:        FileText,
+  ar_invoice_send:   Send,
   item_master:       Package,
 };
 
@@ -137,7 +138,8 @@ export default function MyApprovals() {
       else body.note = reason || "";
       await api.post("/approvals/quick-action", body);
       const next = action === "approve" && item.next_step_label;
-      toast.success(`${action === "approve" ? "Disetujui" : "Ditolak"} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
+      const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
+      toast.success(`${done} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
       removeDecided(item);
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
@@ -197,7 +199,7 @@ export default function MyApprovals() {
                 { key: "all", label: <>Semua <Count n={totalCount} /></> },
                 ...filterTypes.map((key) => ({
                   key,
-                  label: <>{APPROVAL_ENTITY_LABELS[key] || key.replace(/_/g, " ")} <Count n={counts?.[key] ?? 0} /></>,
+                  label: <>{APPROVAL_ENTITY_LABELS[key] || QUEUE_ONLY_LABELS[key] || key.replace(/_/g, " ")} <Count n={counts?.[key] ?? 0} /></>,
                 })),
               ]}
             />
@@ -294,6 +296,8 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
   const title = itemTitle(item);
+  const canReject = item.can_reject !== false;                        // draf invoice hanya dikirim, tidak ditolak (M-473)
+  const verb = item.approve_label || (item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui");
   const party = item.party && !title.includes(item.party) ? item.party : null;
 
   return (
@@ -308,7 +312,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       dragSnapToOrigin
       onDragEnd={(_, info) => {
         if (info.offset.x > 90) onApprove();
-        else if (info.offset.x < -90) onReject();
+        else if (info.offset.x < -90 && canReject) onReject();
       }}
       transition={{ delay: Math.min(index * 0.025, 0.4), duration: 0.18 }}
       className={cn(
@@ -384,24 +388,26 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
             onClick={e => { e.stopPropagation(); onApprove(); }}
             variant="outline"
             className="gap-1 text-emerald-800 dark:text-emerald-400 border-emerald-600/40 hover:bg-emerald-500/10"
-            aria-label={`Setujui ${title}`}
+            aria-label={`${item.approve_label || "Setujui"} ${title}`}
             data-testid={`quick-approve-${item.entity_id}`}
           >
             <Check className="h-3 w-3" />
-            <span className="hidden sm:inline">{item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui"}</span>
+            <span className="hidden sm:inline">{verb}</span>
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={e => { e.stopPropagation(); onReject(); }}
-            className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
-            aria-label={`Tolak ${title}`}
-            data-testid={`quick-reject-${item.entity_id}`}
-          >
-            <X className="h-3 w-3" />
-            <span className="hidden sm:inline">Tolak</span>
-          </Button>
+          {canReject && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={e => { e.stopPropagation(); onReject(); }}
+              className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+              aria-label={`Tolak ${title}`}
+              data-testid={`quick-reject-${item.entity_id}`}
+            >
+              <X className="h-3 w-3" />
+              <span className="hidden sm:inline">Tolak</span>
+            </Button>
+          )}
           {docPath && (
             <Link to={docPath} onClick={e => e.stopPropagation()}>
               <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
@@ -415,7 +421,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
       {/* Mobile swipe hint — satu kali di baris pertama saja */}
       {index === 0 && (
         <p className="md:hidden text-xs text-muted-foreground mt-1.5 text-center italic">
-          Geser kanan = setujui (ditanya dulu) · kiri = tolak
+          Geser kanan = {(item.approve_label || "setujui").toLowerCase()} (ditanya dulu){canReject && " · kiri = tolak"}
         </p>
       )}
     </motion.div>

@@ -338,7 +338,7 @@ const financeARInvoicesTour = {
     {
       target: "[data-testid='create-invoice-btn']",
       title: "Buat Invoice",
-      content: "Klik **+ Invoice** untuk buat invoice ke customer. Isi detail, nominal, dan jatuh tempo. Invoice otomatis ter-journal sebagai piutang.",
+      content: "Klik **+ Invoice** untuk buat invoice ke customer. Isi detail, nominal, dan jatuh tempo. Invoice tersimpan sebagai **draf** yang masih bisa diubah, lalu **manajer keuangan (orang lain dari pembuatnya) yang mengirim**. Piutangnya baru dijurnal saat dikirim.",
       placement: "bottom",
       variant: "tip",
     },

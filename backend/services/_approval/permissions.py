@@ -109,6 +109,7 @@ FINANCE_SOD_TYPES: dict[str, str] = {
     "journal_entry": "jurnal manual",
     "ap_invoice": "invoice vendor (AP)",
     "ar_invoice": "invoice AR",
+    "ar_invoice_send": "invoice AR",
     "ar_write_off": "write-off piutang",
     "credit_note": "nota kredit/debit & refund",
     "payment_request": "Payment",
