@@ -136,6 +136,23 @@ def _src(path: str) -> str:
     return _CACHE[key]
 
 
+def _kids(n) -> tuple:
+    """`ast.iter_child_nodes`, disimpan di simpulnya: pohon yang sama ditelusuri belasan kali oleh gerbang G1..G19."""
+    try:
+        return n._kids
+    except AttributeError:
+        n._kids = out = tuple(ast.iter_child_nodes(n))
+        return out
+
+
+def _walk(n):
+    """`ast.walk` (urutan sama) di atas `_kids`."""
+    todo = [n]
+    for x in todo:              # daftar bertambah selama ditelusuri = antrean BFS
+        todo.extend(_kids(x))
+        yield x
+
+
 def _parse(path: str):
     try:
         st = os.stat(path)
@@ -191,7 +208,7 @@ def g1() -> list[str]:
             tree = _parse(p)
             if not tree:
                 continue
-            for n in ast.walk(tree):
+            for n in _walk(tree):
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _UPD_OPS and len(n.args) >= 2:
                     keys = _dict_keys(n.args[0])
                     if keys is None or not keys or not keys <= _NON_CAS_KEYS:
@@ -203,7 +220,7 @@ def g1() -> list[str]:
 
 def _calls_post(body) -> bool:
     for stmt in body:
-        for n in ast.walk(stmt):
+        for n in _walk(stmt):
             if isinstance(n, ast.Call):
                 f = n.func
                 name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
@@ -218,14 +235,14 @@ def g2() -> list[str]:
         tree = _parse(p)
         if not tree:
             continue
-        for n in ast.walk(tree):
+        for n in _walk(tree):
             if not isinstance(n, ast.Try):
                 continue
             if not _calls_post(n.body):
                 continue
             for h in n.handlers:
                 broad = h.type is None or (isinstance(h.type, ast.Name) and h.type.id in ("Exception", "BaseException"))
-                if broad and not any(isinstance(x, ast.Raise) for s in h.body for x in ast.walk(s)):
+                if broad and not any(isinstance(x, ast.Raise) for s in h.body for x in _walk(s)):
                     out.append(f"{_rel(p)}:{h.lineno}")
     return sorted(out)
 
@@ -245,7 +262,7 @@ def g3() -> list[str]:
         router_guarded = any(
             isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "APIRouter"
             and "require_" in (ast.get_source_segment(src, n) or "")
-            for n in ast.walk(tree))
+            for n in _walk(tree))
         if router_guarded:
             continue
         for n in tree.body:
@@ -280,7 +297,7 @@ def g4() -> list[str]:
         if not tree:
             continue
         hits: set[int] = set()
-        for n in ast.walk(tree):
+        for n in _walk(tree):
             if isinstance(n, ast.Dict):
                 for k, v in zip(n.keys, n.values):
                     if isinstance(k, ast.Constant) and isinstance(k.value, str) and "code" in k.value.lower() \
@@ -364,19 +381,19 @@ def _module_consts(tree) -> dict:
 
 def _own_nodes(scope):
     """Node milik lingkup ini (modul/fungsi) tanpa masuk ke fungsi bersarang (fungsi itu lingkup sendiri)."""
-    stack = list(ast.iter_child_nodes(scope))
+    stack = list(_kids(scope))
     while stack:
         n = stack.pop()
         yield n
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        stack.extend(ast.iter_child_nodes(n))
+        stack.extend(_kids(n))
 
 
 def _walk_env(scope, env: dict, consts: dict):
     """(node, env) milik lingkup ini; di dalam badan `for x in <literal>` nama x hanya bernilai elemen loop itu
     (bukan gabungan semua loop di fungsi)."""
-    stack = [(c, env) for c in ast.iter_child_nodes(scope)]
+    stack = [(c, env) for c in _kids(scope)]
     while stack:
         n, e = stack.pop()
         yield n, e
@@ -392,7 +409,7 @@ def _walk_env(scope, env: dict, consts: dict):
                 stack.extend((c, inner) for c in n.body)
                 stack.extend((c, e) for c in [n.target, n.iter] + n.orelse)
                 continue
-        stack.extend((c, e) for c in ast.iter_child_nodes(n))
+        stack.extend((c, e) for c in _kids(n))
 
 
 def _bind(target, items, env) -> None:
@@ -414,7 +431,7 @@ def _scope_env(scope, consts: dict) -> dict:
     Lingkup modul hanya melihat pernyataan tingkat modul; lingkup fungsi melihat seluruh badannya."""
     env = {k: {v} for k, v in consts.items() if isinstance(v, str)}
     is_mod = isinstance(scope, ast.Module)
-    for n in (_own_nodes(scope) if is_mod else ast.walk(scope)):
+    for n in (_own_nodes(scope) if is_mod else _walk(scope)):
         if isinstance(n, (ast.For, ast.AsyncFor)):
             items = _plit(n.iter, consts)
             if isinstance(items, tuple):
@@ -435,7 +452,7 @@ def _scopes(tree):
     menv = _scope_env(tree, consts)
     mdict = _dict_assigns(tree)
     out = [(tree, menv, mdict, _sub_keys(tree), _coll_aliases(tree, menv), consts)]
-    for fn in ast.walk(tree):
+    for fn in _walk(tree):
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             env = {k: set(v) for k, v in menv.items()}
             for k, v in _scope_env(fn, consts).items():
@@ -720,7 +737,7 @@ def _field_literals(cls, field: str, ctx) -> set | None:
     if field not in order:
         return None
     idx, out = order.index(field), set()
-    for n in ast.walk(ctx["tree"]):
+    for n in _walk(ctx["tree"]):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == cls.name:
             arg = next((k.value for k in n.keywords if k.arg == field), n.args[idx] if len(n.args) > idx else None)
             if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
@@ -994,7 +1011,7 @@ def _str_consts(rel: str) -> set[str]:
     key = ("strs", id(tree))
     hit = _CACHE.get(key)
     if hit is None or hit[0] is not tree:
-        hit = (tree, {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)})
+        hit = (tree, {n.value for n in _walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)})
         _CACHE[key] = hit
     return hit[1]
 
@@ -1068,9 +1085,9 @@ def _router_prefixes(tree, rel: str) -> dict:
 
 def _perm_strings(node, aliases: dict) -> set:
     out: set = set()
-    for n in ast.walk(node):
+    for n in _walk(node):
         if isinstance(n, ast.Call) and _fn_name(n.func) in ("require_perm", "require_any_perm", "require_all_perms"):
-            out |= {a.value for a in ast.walk(n) if isinstance(a, ast.Constant) and isinstance(a.value, str)}
+            out |= {a.value for a in _walk(n) if isinstance(a, ast.Constant) and isinstance(a.value, str)}
         elif isinstance(n, ast.Name) and n.id in aliases:
             out |= aliases[n.id]
     return out
@@ -1079,7 +1096,7 @@ def _perm_strings(node, aliases: dict) -> set:
 def _imports(tree) -> dict:
     """alias → modul ("services.x") atau (modul, nama) untuk `from services.x import f`."""
     out: dict = {}
-    for n in ast.walk(tree):
+    for n in _walk(tree):
         if isinstance(n, ast.Import):
             for a in n.names:
                 out[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
@@ -1295,7 +1312,7 @@ def g11() -> list[str]:
 def _service_calls(r) -> list[tuple[str, str]]:
     """(nama modul layanan, fungsi) yang dipanggil handler — hanya modul `services.*`."""
     out = []
-    for n in ast.walk(r["node"]):
+    for n in _walk(r["node"]):
         if not isinstance(n, ast.Call):
             continue
         f = n.func
