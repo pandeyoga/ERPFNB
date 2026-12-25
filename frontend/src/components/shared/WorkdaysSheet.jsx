@@ -4,7 +4,7 @@
  * Sesudah dikirim hanya HR yang bisa membetulkan; server mencatat tiap perubahannya. Batas hari tiap orang dihitung server.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Send, Users } from "lucide-react";
+import { Send, Undo2, Users } from "lucide-react";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -14,14 +14,16 @@ import LoadingState from "@/components/shared/LoadingState";
 import QtyInput from "@/components/shared/QtyInput";
 import StatusPill from "@/components/shared/StatusPill";
 import { FormActionBar } from "@/components/shared/UnsavedChanges";
-import { confirmDialog } from "@/components/shared/confirmDialog";
-import { fmtDateTime, fmtQty, parseQty, periodLabel } from "@/lib/format";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { fmtDateTime, fmtQty, parseQty, periodJakarta, periodLabel } from "@/lib/format";
 
 /** Status lembar → [kunci StatusPill, label]. */
 export const WORKDAYS_STATUS = {
   empty: ["pending", "Belum diisi"], draft: ["draft", "Belum dikirim"], submitted: ["submitted", "Sudah dikirim ke HR"],
-  no_staff: ["warn", "Belum ada karyawan"],
+  no_staff: ["warn", "Belum ada karyawan"], returned: ["returned", "Dikembalikan ke toko"],
 };
+/** Dikembalikan HR = masih draf, tetapi berbeda bagi yang membaca: ada yang harus dibetulkan toko. */
+export const workdaysPill = (s) => WORKDAYS_STATUS[s.status === "draft" && s.return_reason ? "returned" : s.status];
 const dayText = (d) => (d == null ? "kosong" : fmtQty(d));
 
 function problemOf(value, row) {
@@ -71,7 +73,8 @@ export default function WorkdaysSheet({ period, outletId, review = false, onSave
   const save = async (submit) => {
     if (submit && !(await confirmDialog({
       title: review ? "Tandai hari kerja lengkap?" : "Kirim hari kerja ke HR?", destructive: false,
-      description: `${rows.length} orang, ${fmtQty(total)} hari kerja di ${periodLabel(period)}. ${review
+      description: `${rows.length} orang, ${fmtQty(total)} hari kerja di ${periodLabel(period)}. ${period >= periodJakarta()
+        ? `${periodLabel(period)} belum selesai, jadi hari kerja sampai akhir bulan belum tentu benar. Sebaiknya kirim sesudah bulannya habis. ` : ""}${review
         ? "Sesudah ini service charge bisa dihitung." : "Sesudah dikirim, hanya HR yang bisa mengubahnya."}`,
       confirmText: review ? "Tandai lengkap" : "Kirim ke HR", testId: "workdays-send-confirm",
     }))) return;
@@ -85,16 +88,36 @@ export default function WorkdaysSheet({ period, outletId, review = false, onSave
     } catch (e) { toast.error(unwrapError(e)); }
   };
 
-  const [pill, label] = WORKDAYS_STATUS[sheet.status];
+  const giveBack = async () => {
+    const reason = await promptDialog({
+      title: "Kembalikan ke toko?", label: "Apa yang harus dibetulkan", multiline: true, minLength: 5, destructive: false,
+      description: "Manajer toko dikabari dan bisa mengubah lagi. Service charge bulan ini ditahan sampai dikirim ulang.",
+      confirmText: "Kembalikan", cancelText: "Kembali", testId: "workdays-return-dialog",
+    });
+    if (!reason) return;
+    try {
+      const saved = unwrap(await api.post("/hr/workdays/return", { period, outlet_id: outletId, reason }));
+      setSheet(saved); setEdits({});
+      toast.success("Hari kerja dikembalikan ke toko");
+      onSaved?.(saved);
+    } catch (e) { toast.error(unwrapError(e)); }
+  };
+
+  const [pill, label] = workdaysPill(sheet);
   const hint = missing ? `${missing} orang belum diisi. Isi 0 bila tidak bekerja sama sekali.` : `${rows.length} orang, ${fmtQty(total)} hari kerja.`;
   return (
     <div className="space-y-3" data-testid="workdays-sheet">
+      {!sent && sheet.return_reason && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="workdays-returned">
+          Dikembalikan {sheet.returned_by_name || "HR"}: {sheet.return_reason}. {review ? "Menunggu manajer toko mengirim lagi." : "Betulkan, lalu kirim lagi."}
+        </p>
+      )}
       <div className="glass-card overflow-hidden">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3 border-b border-border/50 text-sm">
           <StatusPill status={sheet.booked ? "posted" : pill} label={sheet.booked ? "Sudah dibukukan" : label} />
           <span className="text-muted-foreground" data-testid="workdays-hint">
             {sheet.booked ? "Service charge bulan ini sudah dibukukan, jadi hari kerjanya terkunci."
-              : sent && !review ? "Bila ada yang keliru, minta HR membetulkannya." : hint}
+              : sent && !review ? "Bila ada yang keliru, minta HR membetulkannya atau mengembalikannya." : hint}
           </span>
         </div>
         <ul className="divide-y divide-border/50">
@@ -135,6 +158,9 @@ export default function WorkdaysSheet({ period, outletId, review = false, onSave
       )}
       {!readOnly && (
         <FormActionBar dirty={changed.length > 0 || wrong} hint={hint} testId="workdays-actions">
+          {sent && (
+            <AsyncButton variant="outline" onClick={giveBack} data-testid="workdays-return"><Undo2 /> Kembalikan ke toko</AsyncButton>
+          )}
           <AsyncButton variant={sent ? "default" : "outline"} disabled={!changed.length || wrong || (sent && missing > 0)}
             onClick={() => save(false)} data-testid="workdays-save">{sent ? "Simpan pembetulan" : "Simpan"}</AsyncButton>
           {!sent && (
