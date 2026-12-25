@@ -194,12 +194,25 @@ def test_m194_disahkan_bersamaan_dikurangi_sekali(app, db, monkeypatch):
 
 
 def test_m194_klik_ganda_menyimpan_satu_catatan(app, db, monkeypatch):
+    """Kunci yang sama (klik ganda, sinyal putus lalu dikirim ulang) → satu catatan & satu pemberitahuan. Kunci berbeda = dua
+    kejadian: keduanya tersimpan bernomor sendiri dan diputus satu per satu; stok belum berubah oleh keduanya."""
     async def go():
         await buy("o1", "beras", 100)
         body = {"outlet_id": "o1", "cause": "rusak", "lines": [{"item_id": "beras", "qty": 1}]}
+
+        def kirim(by, key):
+            return call(app, "POST", "/api/inventory/waste", body, user=who(by), key=key)
         yield_db_ops(monkeypatch)
-        await asyncio.gather(*(call(app, "POST", W, body, user=who("staff"), key="klik-ganda-1") for _ in range(4)))
-        assert await db.adjustments.count_documents({"waste_report": True}) == 1
+        rs = await asyncio.gather(*(kirim("staff", "klik-ganda-1") for _ in range(4)))
+        assert 200 in {r.status_code for r in rs} <= {200, 409}, [r.text[:200] for r in rs]        # yang kalah: diulang atau 409
+        ulang = await kirim("staff", "klik-ganda-1")
+        ids = {r.json()["data"]["id"] for r in (*rs, ulang) if r.status_code == 200}
+        assert len(ids) == 1 and await db.adjustments.count_documents({"waste_report": True}) == 1
+        assert len(await told(db, "manager", "Bahan terbuang menunggu")) == 1
+        rs = await asyncio.gather(kirim("dapur", "dapur-1"), kirim("bar", "bar-1"))
+        docs = [r.json()["data"] for r in rs]
+        assert len({d["id"] for d in docs} | ids) == 3 and docs[0]["doc_no"] != docs[1]["doc_no"]
+        assert await stock("o1") == 100
     run(go())
 
 
