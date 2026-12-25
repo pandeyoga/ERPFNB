@@ -39,7 +39,7 @@ from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.consent")
 
-POLICY_VERSION = "2026-12-12"
+POLICY_VERSION = "2026-12-25"
 UU_PDP_URL = ("https://jdih.kemenkeu.go.id/download/46c17b53-4a45-411c-9b76-c6799e5769fc/"
               "UU_Nomor_27_Tahun_2022%20Perlindungan%20Data%20Pribadi.pdf")
 
@@ -64,7 +64,7 @@ PURPOSES: dict[str, dict] = {
     "marketing_whatsapp": {
         "label": "Promosi lewat WhatsApp", "legal_basis": "consent", "subject_types": ("customer", "contact"),
         "text": "Saya setuju menerima promosi & penawaran FnB Group lewat WhatsApp. Persetujuan dapat ditarik kapan "
-                "saja; pesan transaksi (poin, reservasi) tetap dikirim.",
+                "saja dan tidak mencakup pesan transaksi (poin, reservasi).",
     },
     "marketing_email": {
         "label": "Promosi lewat email", "legal_basis": "consent", "subject_types": ("customer", "contact"),

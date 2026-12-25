@@ -122,7 +122,7 @@ def test_m258_belum_aktif_dikatakan_apa_adanya_dan_tidak_dikirim_belakangan(db, 
         adm = await make_user(db, ["*"])
         async with client() as c:
             site, _ = await _toko(c, adm)
-            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": False}
+            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": False, "password_link_active": False}
             r = await _pesan_meja(c, site)
             assert r["whatsapp_sent"] is False
             url = f"/api/reservations/{r['reservation_id']}"
@@ -134,7 +134,7 @@ def test_m258_belum_aktif_dikatakan_apa_adanya_dan_tidak_dikirim_belakangan(db, 
             monkeypatch.setenv("WHATSAPP_PROVIDER", "fonnte")
             monkeypatch.setenv("FONNTE_API_TOKEN", "x")
             runtime_config.invalidate()
-            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": True}
+            assert _ok(await c.get("/api/public/contact-channels"))["whatsapp_active"] is True
     run(go())
 
 
@@ -457,6 +457,7 @@ def test_m289_nomor_dibetulkan_mengeluarkan_penerima_yang_salah(db, wa, situs): 
             assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
             c.cookies.clear()
             assert await _masuk_nomor(c, PHONE2, PW2) == 200
+            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": True, "password_link_active": True}
             # simpan ulang tanpa mengganti nomor tidak mengeluarkan member
             r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2, "gender": "other"}))
             assert r["password_link"] is None and await _masuk_nomor(c, PHONE2, PW2) == 200
