@@ -9,6 +9,7 @@ from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
 from core.money import MoneyError, cents_to_float, dual, from_cents, legacy_to_cents, read_cents
+from services._hr_payroll import own_pay
 from services._money.spec import mark as money_mark
 from services._pph21 import engine as pph_engine
 from services.hr_constants import _now, PTKP_BY_STATUS, bpjs_cents, bpjs_detail
@@ -106,32 +107,42 @@ def _clean_payload(payload: dict, prev: dict) -> dict:
             "ptkp_status": ptkp, "notes": payload.get("notes", prev.get("notes", "")) or ""}
 
 
+async def _store(emp: dict, prev: dict, doc: dict, user: dict) -> dict:
+    """Simpan gaji satu karyawan (layar & impor) beserta jejak auditnya: nilai lama, nilai baru, pengubah. `pay_changed_by`
+    hanya berganti bila nominalnya berubah; itu yang disebut layar persetujuan payroll (`own_pay.pay_changes`)."""
+    db = get_db()
+    now = _now()
+    doc = {**doc, "updated_at": now, "updated_by": user["id"], **money_mark("salary_masters")}
+    if not prev or sum(_fixed_cents(prev)) != sum(_fixed_cents(doc)):
+        doc.update(pay_changed_by=user["id"], pay_changed_at=now)
+    await db.salary_masters.update_one(
+        {"employee_id": emp["id"], "deleted_at": None},
+        {"$set": doc, "$setOnInsert": {"id": str(uuid.uuid4()), "employee_id": emp["id"], "created_at": now,
+                                       "created_by": user["id"]}},
+        upsert=True)
+    updated = await db.salary_masters.find_one({"employee_id": emp["id"], "deleted_at": None})
+    seen = ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)
+    await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=updated["id"],
+                    action="update" if prev else "create",
+                    before=serialize({"employee_id": emp["id"], **{k: prev.get(k) for k in seen}}) if prev else None,
+                    after=serialize({"employee_id": emp["id"], **{k: updated.get(k) for k in seen}}))
+    return updated
+
+
 async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> dict:
     db = get_db()
     emp = await db.employees.find_one({"id": employee_id, "deleted_at": None})
     if not emp:
         raise NotFoundError("Karyawan tidak ditemukan")
+    await own_pay.assert_not_own(emp, user)
     prev = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None}) or {}
-    now = _now()
     doc = {**_clean_payload(payload, prev),
-           "npwp": (payload.get("npwp") or prev.get("npwp") or emp.get("npwp") or "").strip(),
-           "updated_at": now, "updated_by": user["id"], **money_mark("salary_masters")}
-    await db.salary_masters.update_one(
-        {"employee_id": employee_id, "deleted_at": None},
-        {"$set": doc, "$setOnInsert": {"id": str(uuid.uuid4()), "employee_id": employee_id,
-                                       "created_at": now, "created_by": user["id"]}},
-        upsert=True)
-    updated = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None})
-    await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=updated["id"],
-                    action="update" if prev else "create",
-                    before=serialize({k: prev.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)})
-                    if prev else None,
-                    after=serialize({k: doc.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled", *BPJS_MONTHS)}))
-    return serialize(updated)
+           "npwp": (payload.get("npwp") or prev.get("npwp") or emp.get("npwp") or "").strip()}
+    return serialize(await _store(emp, prev, doc, user))
 
 
 async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
-                              outlet_ids: list[str] | None = None) -> list:
+                              outlet_ids: list[str] | None = None, user: dict | None = None) -> list:
     db = get_db()
     emp_filter: dict = and_outlet_scope({"deleted_at": None, "status": {"$in": PAYROLL_EMPLOYEE_STATUSES}},
                                         outlet_ids)  # lingkup pembaca (S-09)
@@ -140,6 +151,7 @@ async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
     emps = await db.employees.find(emp_filter).sort("full_name", 1).to_list(per_page)
     sms = await db.salary_masters.find({"employee_id": {"$in": [e["id"] for e in emps]}, "deleted_at": None}).to_list(None) if emps else []
     sm_map = {s["employee_id"]: s for s in sms}
+    mine = await own_pay.own_employee_id(user) if user else None
     result = []
     for emp in emps:
         sm = sm_map.get(emp["id"])
@@ -153,7 +165,7 @@ async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
             "position": emp.get("position"), "employee_status": emp.get("status"),
             **s, "bpjs_employee": cents_to_float(bpjs["employee_sen"]), "bpjs_employer": cents_to_float(bpjs["employer_sen"]),
             "pph21_monthly": pph21_monthly,
-            "npwp": (sm or {}).get("npwp") or emp.get("npwp", ""),
+            "npwp": (sm or {}).get("npwp") or emp.get("npwp", ""), "is_mine": emp["id"] == mine,
         })
     return result
 
@@ -184,6 +196,7 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
 
     imported = updated = 0
     preview = []
+    mine = await own_pay.own_employee_id(user)
     for row in rows_in:
         rn = row.get("_row", "?")
         emp = None
@@ -235,15 +248,14 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
             errors.append(f"Row {rn}: PTKP '{ptkp_status}' tidak valid")
             continue
         npwp = str(row.get("npwp") or prev.get("npwp") or emp.get("npwp", "") or "").strip()
-        now = _now()
-        await db.salary_masters.update_one(
-            {"employee_id": emp["id"], "deleted_at": None},
-            {"$set": {**dual("basic_salary", basic), "components": components, "bpjs_enrolled": bpjs_enrolled,
-                      "ptkp_status": ptkp_status, "npwp": npwp, "updated_at": now, "updated_by": user["id"],
-                      **money_mark("salary_masters")},
-             "$setOnInsert": {"id": str(uuid.uuid4()), "employee_id": emp["id"], "notes": "",
-                              "created_at": now, "created_by": user["id"]}},
-            upsert=True)
+        doc = {**dual("basic_salary", basic), "components": components, "bpjs_enrolled": bpjs_enrolled,
+               "ptkp_status": ptkp_status, "npwp": npwp, "notes": prev.get("notes") or ""}
+        if emp["id"] == mine:       # baris sendiri yang tidak berubah dilewati, supaya berkas semua karyawan tetap bisa diimpor
+            same = ("basic_salary_sen", "bpjs_enrolled", "ptkp_status", *(("npwp",) if row.get("npwp") else ()))
+            if any(doc[k] != prev.get(k) for k in same) or any(c["amount_sen"] != prev_amt.get(c["code"], 0) for c in components):
+                errors.append(f"Baris {rn}: Ini gaji Anda sendiri, jadi harus diubah orang HR lain.")
+            continue
+        await _store(emp, prev, doc, user)
         if prev:
             updated += 1
         else:

@@ -226,6 +226,8 @@ async def _payroll_outputs(db, w: dict) -> dict:
         assert cyc.pop("negative_pay") == []   # sesudah golden diambil, diuji di tests/test_keputusan_p.py
         for ln in cyc["employees"]:   # M-367: hari aktif (sesudah golden diambil), diuji di tests/test_keputusan_p.py
             assert ln.pop("active_days") == ln.pop("month_days")
+            assert ln.pop("monthly_pay") == round(ln["basic"] + ln["allowances_total"], 2)
+            assert ln.pop("pay_changed_by") and ln.pop("pay_changed_at")
         out[f"cycle_{period}"] = cyc
         for eid in ("e-1", "e-2", "e-3"):
             slip = await get_payroll_payslip_data(c["id"], eid)
@@ -240,8 +242,10 @@ async def _payroll_outputs(db, w: dict) -> dict:
     out["bpmp_xml_2026-11"] = (await ebupot21.export("2026-11", "bpmp_xml"))["content"]
     out["bpa1_xml_2026-12"] = (await ebupot21.export("2026-12", "bpa1_xml"))["content"]
     out["salary_masters"] = await list_salary_masters()
+    assert [r.pop("is_mine") for r in out["salary_masters"]].count(True) == 0      # sesudah golden diambil (gaji sendiri)
     out["salary_master_e1"] = await get_salary_master("e-1")
     assert [out["salary_master_e1"].pop(k) for k in ("bpjs_start_period", "bpjs_end_period")] == [None, None]     # idem (M-367)
+    [out["salary_master_e1"].pop(k, None) for k in ("pay_changed_by", "pay_changed_at")]       # idem (gaji sendiri)
     out["dashboard"] = await hr_dashboard()
     out["sc"] = await sc.get_service_charge(w["sc_id"])
     out["incentive"] = await inc.get_run(w["inc_id"])

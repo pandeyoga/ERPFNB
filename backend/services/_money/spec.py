@@ -96,7 +96,7 @@ MONEY_SPEC: dict[str, CollSpec] = {
                  "total_pph21", "total_advance_repayment", "total_take_home", "total_overtime"),
         arrays={"employees": ("basic", "allowances_total", "service_share", "incentive_share", "overtime_pay", "gross",
                               "bpjs_employee", "bpjs_employer", "pph21", "pph21_bruto", "deductions", "variable_pay",
-                              "advance_repayment", "take_home"),
+                              "advance_repayment", "take_home", "monthly_pay"),
                 "employees.allowances": ("amount",), "employees.advance_lines": ("amount",)},
         zero_default=("total_overtime", "total_advance_repayment", "employees.overtime_pay",
                       "employees.advance_repayment", "employees.service_share", "employees.incentive_share",

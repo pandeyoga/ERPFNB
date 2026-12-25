@@ -13,7 +13,7 @@ jest.mock("@/lib/api", () => {
 jest.mock("react-router-dom", () => ({
   Link: ({ children }) => <a href="/">{children}</a>, useParams: () => ({}), useNavigate: () => jest.fn(),
 }), { virtual: true });
-jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["*"] } }) }));
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u-saya", permissions: ["*"] } }) }));
 jest.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ reloadMaster: jest.fn() }) }));
 jest.mock("@/lib/portalGate", () => ({ permitted: () => true }));
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ actions }) => <div>{actions}</div> }));
@@ -87,4 +87,20 @@ test("Vendors: rekening bank bisa dilihat dan diubah", async () => {
   fireEvent.click(screen.getByTestId("master-form-save"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/master/vendors/v",
     expect.objectContaining({ bank_account_no: "527001", bank_account_name: "CV Tani Makmur" })));
+});
+
+test("Karyawan: gaji, rekening, dan akun login milik sendiri terkunci dan tidak bisa dihapus; milik orang lain bisa", async () => {
+  show("employees", [
+    { id: "a", code: "E1", full_name: "Saya", bank_account_no: "111", account_summary: { user_id: "u-saya", via: "akun", active: true } },
+    { id: "b", code: "E2", full_name: "Lain", bank_account_no: "222", account_summary: { user_id: "u-lain", via: "akun", active: true } },
+  ]);
+  fireEvent.click((await screen.findAllByTestId("master-edit-a"))[0]);
+  ["bank_account_no", "npwp", "join_date", "end_date"].forEach((k) => expect(screen.getByTestId(`master-field-${k}`)).toBeDisabled());
+  expect(screen.getByTestId("master-field-phone")).toBeEnabled();
+  expect(screen.getByTestId("master-dialog")).toHaveTextContent("diubah orang HR lain");
+  expect(screen.queryByTestId("master-delete-a")).toBeNull();
+  fireEvent.click(screen.getByTestId("master-form-cancel"));
+  fireEvent.click(screen.getAllByTestId("master-edit-b")[0]);
+  expect(screen.getByTestId("master-field-bank_account_no")).toBeEnabled();
+  expect(screen.getAllByTestId("master-delete-b").length).toBeGreaterThan(0);
 });

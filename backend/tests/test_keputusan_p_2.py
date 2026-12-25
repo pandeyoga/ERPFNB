@@ -198,7 +198,7 @@ def test_sc_approval_belongs_to_finance_and_someone_else(app, db):  # noqa: F811
         mine = await ok(app, "POST", f"{SC}/calculate", {"period": P, "outlet_id": "o-1"}, user=both)
         assert not [x for x in await ok(app, "GET", "/api/approvals/queue", user=both) if x["entity_type"] == "service_charge"]
         r = await call(app, "POST", f"{SC}/{mine['id']}/approve", user=both)
-        assert r.status_code == 403 and "pengguna lain" in msg(r)
+        assert r.status_code == 403 and "orang lain" in msg(r)
         r = await call(app, "POST", "/api/approvals/quick-action",
                        {"entity_type": "service_charge", "entity_id": d["id"], "action": "approve"}, user=both)
         assert r.status_code == 403
@@ -207,7 +207,7 @@ def test_sc_approval_belongs_to_finance_and_someone_else(app, db):  # noqa: F811
         told = await db.notifications.find_one({"user_id": both["id"], "source_id": d["id"], "title": {"$regex": "Disetujui"}})
         assert told
         r = await call(app, "POST", f"{SC}/{d['id']}/post", user=both)              # penghitung juga tidak membukukan
-        assert r.status_code == 403 and "pengguna lain" in msg(r)
+        assert r.status_code == 403 and "orang lain" in msg(r)
         posted = await ok(app, "POST", f"{SC}/{d['id']}/post", user=u["fm"])
         assert posted["status"] == "posted" and posted["approved_by"] == u["fm"]["id"]
         await ok(app, "POST", f"{SC}/{d['id']}/cancel", {"reason": "Salah hitung hari"}, user=u["hrm"])
