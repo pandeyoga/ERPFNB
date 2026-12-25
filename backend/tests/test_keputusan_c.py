@@ -579,3 +579,23 @@ def test_r9_situs_membaca_jam_area_dan_batas_tamu_toko_yang_dipilih(db):  # noqa
                 "time_slots": ["17:00", "19:30"], "area_options": ["Teras"], "max_pax": 8}
             assert _ok(await c.get(url, params={"outlet_id": "tidak-ada"}))["max_pax"] is None
     run(go())
+
+
+def test_r5_layar_integrations_menyebut_setelan_whatsapp_yang_kurang(db, monkeypatch):  # noqa: F811
+    async def go():
+        from core import runtime_config
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            async def info(**env) -> dict:
+                for k in ("WHATSAPP_PROVIDER", "FONNTE_API_TOKEN"):
+                    monkeypatch.setenv(k, env.get(k, ""))
+                runtime_config.invalidate()
+                return _ok(await c.get("/api/system-settings/whatsapp/info", headers=adm))
+            r = await info(FONNTE_API_TOKEN="rahasia-uji")
+            assert r["configured"] is False and "rahasia-uji" not in json.dumps(r)
+            assert r["hint"] == "Data fonnte sudah lengkap, tetapi WhatsApp Provider masih kosong. Isi WhatsApp Provider dengan fonnte."
+            assert (await info(WHATSAPP_PROVIDER="fonnte"))["hint"] == "Belum lengkap untuk fonnte. Isi: Fonnte API Token."
+            assert "tidak dikenal" in (await info(WHATSAPP_PROVIDER="fonte", FONNTE_API_TOKEN="x"))["hint"]
+            assert "salah satu: fonnte" in (await info())["hint"]
+            assert await info(WHATSAPP_PROVIDER="Fonnte ", FONNTE_API_TOKEN="x") == {"provider": "fonnte", "configured": True, "hint": None}
+    run(go())
