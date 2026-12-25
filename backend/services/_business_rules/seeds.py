@@ -24,12 +24,11 @@ DEFAULT_RULES: dict[str, dict] = {
     },
     "service_charge_policy": {
         "name": "Service Charge Standar",
-        "description": "5% service charge dengan potongan L&B 1%.",
+        "description": "5% service charge dengan potongan L&B 1%, dibagi menurut hari kerja.",
         "rule_data": {
             "service_charge_pct": 0.05,
             "lb_pct": 0.01,
             "ld_pct": 0.0,
-            "default_working_days": 22,
         },
     },
     "anomaly_threshold_policy": {

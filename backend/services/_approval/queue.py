@@ -358,7 +358,7 @@ ENTITY_QUERY_PROFILES = {
         "secondary": "outlet_id",
         "approve_label": "Sahkan pembatalan",
     },
-    # Uang karyawan hitungan HR (M-364, M-365) — disetujui manajer keuangan di Finance › Uang Karyawan
+    # Uang karyawan hitungan HR (M-364, M-365) — disetujui manajer keuangan di Keuangan › Uang Karyawan
     "service_charge": {
         "collection": "service_charge_periods",
         "statuses": list(ENTITY_PENDING["service_charge"]),

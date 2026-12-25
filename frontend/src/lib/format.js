@@ -119,6 +119,12 @@ export function periodJakarta(monthsAgo = 0) {
   return dayjs().tz(TZ).subtract(monthsAgo, "month").format("YYYY-MM");
 }
 
+/** "2026-11" → "November 2026" (kalimat untuk pengguna). */
+export function periodLabel(period) {
+  if (!/^\d{4}-\d{2}$/.test(period || "")) return period || "-";
+  return new Date(`${period}-01T00:00:00Z`).toLocaleDateString("id-ID", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 /** Rentang tanggal satu bulan "YYYY-MM" untuk filter `date_from`/`date_to` (kedua ujung ikut dihitung server):
  *  hari pertama s.d. hari TERAKHIR bulan itu — bukan tanggal 1 bulan berikut (M-022). */
 export function monthDateRange(period) {

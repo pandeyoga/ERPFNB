@@ -18,7 +18,7 @@ from utils.rupiah import rp
 OPEN_CYCLE_STATUSES = ("draft", "approved")     # payroll yang isinya masih bisa diperbaiki (batal → buat ulang)
 _STATUS = {"calculated": "sudah dihitung tetapi belum disetujui Finance", "approved": "sudah disetujui tetapi belum diposting",
            "rejected": "ditolak Finance dan belum dihitung ulang"}
-FIX = ("Agar ikut dibayar: batalkan payroll ini, minta manajer keuangan menyetujui dan memposting nilainya di Finance › Uang "
+FIX = ("Agar ikut dibayar: batalkan payroll ini, minta manajer keuangan menyetujui dan memposting nilainya di Keuangan › Uang "
        "Karyawan, lalu buat ulang payroll-nya. "
        "Bila payroll tetap dilanjutkan, nilai ini tidak ikut gaji bulan ini dan tidak pindah sendiri ke bulan berikutnya.")
 

@@ -1,5 +1,5 @@
-/** ServiceChargePolicyEditor — Dialog editor for service_charge_policy.
- * % fields + hari kerja bawaan + live preview. Pembagiannya selalu menurut hari kerja, jadi tidak ada pilihan metode (M-382).
+/** ServiceChargePolicyEditor — Dialog editor for service_charge_policy: % fields + live preview.
+ * Cara membaginya tidak dipilih di sini: selalu menurut hari kerja yang diisi manajer toko (M-362, M-382).
  */
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,7 +17,6 @@ export default function ServiceChargePolicyEditor(props) {
         const sc = Number(ruleData.service_charge_pct ?? 0.05);
         const lb = Number(ruleData.lb_pct ?? 0.01);
         const ld = Number(ruleData.ld_pct ?? 0);
-        const days = Number(ruleData.default_working_days ?? 22);
 
         function setField(f, v) { setRuleData({ ...ruleData, [f]: v }); }
 
@@ -62,19 +61,9 @@ export default function ServiceChargePolicyEditor(props) {
               </div>
             </div>
 
-            <div>
-              <Label htmlFor="sc-days-input" className="text-xs md:text-sm font-medium">Default Hari Kerja per Bulan</Label>
-              <Input
-                id="sc-days-input"
-                type="number"
-                min={1}
-                max={31}
-                value={days}
-                onChange={(e) => setField("default_working_days", Number(e.target.value || 22))}
-                className="max-w-[120px]"
-                data-testid="sc-days-input"
-              />
-            </div>
+            <p className="text-xs text-muted-foreground" data-testid="sc-allocation-note">
+              Sisanya dibagi ke karyawan toko menurut hari kerja yang diisi manajer toko tiap bulan di Outlet › Hari Kerja.
+            </p>
 
             {(lb + ld) > sc && sc > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300" data-testid="sc-warning">

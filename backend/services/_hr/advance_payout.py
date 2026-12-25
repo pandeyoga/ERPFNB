@@ -11,7 +11,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
-from core.clock import date_label, today_str
+from core.clock import date_label, local_date_str, today_str
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents
@@ -104,6 +104,10 @@ async def disburse_advance(adv_id: str, payload: dict, *, user: dict) -> dict:
     payment_date = payload.get("payment_date") or today_str()
     if payment_date > today_str():
         raise ValidationError("Tanggal bayar tidak boleh sesudah hari ini", field="payment_date")
+    approved_on = local_date_str(d.get("approved_at"))          # tanggal WIB; data lama bisa tanpa stempel persetujuan
+    if approved_on and payment_date < approved_on:
+        raise ValidationError(f"Kasbon ini baru disetujui {date_label(approved_on)}, jadi tanggal bayarnya tidak boleh sebelum "
+                              "hari itu.", field="payment_date")
     await assert_period_unlocked(derive_period_from_date(payment_date), action="mencairkan kasbon")
     account = await cash_bank_service._account(payload.get("bank_account_id"), field="bank_account_id")
     monthly, schedule = _build_schedule(read_cents(d, "principal"), int(d.get("terms_months") or 1), payment_date)

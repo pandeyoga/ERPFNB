@@ -56,11 +56,16 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
 export const CANCEL_PAYMENT_EFFECT = "Jurnal pembayaran dibalik, tagihannya terbuka lagi sebesar yang dibayar, dan PPh yang dipotong ikut batal. "
   + "Payment ini tidak bisa dibayar lagi. Bila perlu dibayar ulang, buat Payment baru.";
 
+/** Uang karyawan hitungan HR (M-364, M-365). */
+export const STAFF_PAY_EFFECT = "Sesudah disetujui, bukukan di Keuangan › Uang Karyawan supaya ikut payroll bulan itu.";
+
 /** Akibat tombol antrean yang bukan persetujuan biasa. */
 const QUEUE_EFFECTS = {
   ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
   payment_cancellation: CANCEL_PAYMENT_EFFECT,
   gr_price_variance: "Hutangnya bisa dibayar, tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
+  service_charge: STAFF_PAY_EFFECT,
+  incentive_run: STAFF_PAY_EFFECT,
 };
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */

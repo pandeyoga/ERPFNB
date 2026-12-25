@@ -5,6 +5,8 @@ asli. Tanpa jaringan. Service charge & insentif: `test_keputusan_p_2.py`.
 """
 import pytest
 
+from core.clock import date_label, days_ago_str, shift_period, today_str
+from tests.kasbon import approved_on
 from tests.race import race, yield_db_ops
 from tests.test_p3_hr_races import app, call, db, run  # noqa: F401 — app & db = fixture
 
@@ -79,7 +81,7 @@ async def ask(app, u, amount: int, *, employee: str = "e-1", terms: int = 2, by:
 
 
 def pay_body(u, **kw) -> dict:
-    return {"bank_account_id": u["bank"]["id"], "payment_date": "2026-12-20", **kw}
+    return {"bank_account_id": u["bank"]["id"], "payment_date": today_str(), **kw}
 
 
 # ───────────────────────────── M-357: HR menyetujui, keuangan mencairkan ─────────────────────────────
@@ -104,9 +106,9 @@ def test_m357_hr_approval_moves_no_money_until_finance_pays(app, db):  # noqa: F
         done = await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_ref="TRF-9"), user=u["fs"])
         assert done["status"] == "repaying" and done["paid_by"] == u["fs"]["id"] and done["payment_ref"] == "TRF-9"
         # jadwal potongan berjalan dari tanggal bayar; jurnal di tanggal itu lewat akun rekening yang dipilih
-        assert [s["period"] for s in done["schedule"]] == ["2027-01", "2027-02"]
+        assert [s["period"] for s in done["schedule"]] == [shift_period(today_str()[:7], n) for n in (1, 2)]
         je = await db.journal_entries.find_one({"source_type": "employee_advance", "source_id": a["id"]})
-        assert je["entry_date"] == "2026-12-20"
+        assert je["entry_date"] == today_str()
         credit = [ln for ln in je["lines"] if ln["cr_sen"]]
         assert [(ln["coa_id"], ln["cr_sen"]) for ln in credit] == [(u["bank"]["gl_account_id"], 150_000_000)]
         assert not await ok(app, "GET", "/api/hr/advances/to-pay", user=u["fm"])
@@ -212,7 +214,13 @@ def test_m357_payment_date_account_and_closed_period(app, db):  # noqa: F811
         for bad in ({"payment_date": "2099-01-01"}, {"bank_account_id": "tidak-ada"}):
             r = await call(app, "POST", url, pay_body(u, **bad), user=u["fs"])
             assert r.status_code == 400, (bad, r.text[:200])
+        # sebelum disetujui: ditolak dengan tanggal persetujuannya (dulu jurnalnya bisa masuk bulan lampau)
+        r = await call(app, "POST", url, pay_body(u, payment_date=days_ago_str(1)), user=u["fs"])
+        assert r.status_code == 400 and f"baru disetujui {date_label(today_str())}" in r.text, r.text[:200]
         await db.accounting_periods.insert_one({"id": "p-tutup", "period": "2026-11", "status": "closed", "deleted_at": None})
+        await approved_on(db, a["id"], "2026-11-29")
+        r = await call(app, "POST", url, pay_body(u, payment_date="2026-11-28"), user=u["fs"])
+        assert r.status_code == 400 and "baru disetujui 29 Nov 2026" in r.text, r.text[:200]
         r = await call(app, "POST", url, pay_body(u, payment_date="2026-11-30"), user=u["fs"])
         assert r.status_code == 400 and "ditutup" in r.text, r.text[:200]
         assert (await db.employee_advances.find_one({"id": a["id"]}))["status"] == "approved"
@@ -251,8 +259,38 @@ def test_m357_unpaid_advance_is_not_deducted_from_payroll(app, db):  # noqa: F81
             await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "uji coba"}, user=u["hrm"])
             return sum(x["amount"] for e in c["employees"] for x in e.get("advance_lines") or [])
         assert await cut() == 0
+        await approved_on(db, a["id"], "2026-10-20")
         await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date="2026-10-20"), user=u["fs"])
         assert await cut() == 500_000
+    run(go())
+
+
+def test_m357_advance_is_repaid_through_payroll_until_settled(app, db):  # noqa: F811
+    """Cair → dipotong dua payroll berturut-turut → lunas: piutang kasbon di buku besar kembali nol, dan jatahnya kembali."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-01"}})
+        a = await ask(app, u, 1_000_001)                                  # ganjil: cicilan terakhir menyerap sisanya
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        await approved_on(db, a["id"], "2026-10-02")
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date="2026-10-02"), user=u["fs"])
+        je = await db.journal_entries.find_one({"source_type": "employee_advance", "source_id": a["id"]})
+        debt = next(ln["coa_id"] for ln in je["lines"] if ln["dr_sen"])
+
+        async def owed() -> int:
+            rows = [ln async for j in db.journal_entries.find({"status": "posted", "deleted_at": None}) for ln in j["lines"]]
+            return sum(ln["dr_sen"] - ln["cr_sen"] for ln in rows if ln["coa_id"] == debt)
+        assert await owed() == 100_000_100
+        seen = []
+        for month in ("2026-10", "2026-11", "2026-12"):
+            x = line(await payroll(app, u, month, post=True))
+            adv = await ok(app, "GET", f"/api/hr/advances/{a['id']}", user=u["hrm"])
+            seen.append((x["advance_repayment"], await owed(), adv["status"]))
+            assert x["take_home"] == x["gross"] - x["deductions"] - x["advance_repayment"]
+        assert seen == [(0, 100_000_100, "repaying"), (500_000.5, 50_000_050, "repaying"), (500_000.5, 0, "settled")]
+        assert all(s["paid"] and s["paid_via"] == "payroll" for s in adv["schedule"])
+        assert line(await payroll(app, u, "2027-01"))["advance_repayment"] == 0          # tidak dipotong lagi
+        await ask(app, u, 4_000_000)
     run(go())
 
 
@@ -380,6 +418,7 @@ def test_m367_overtime_and_advance_are_not_prorated(app, db):  # noqa: F811
         await ss.decide_overtime(ot["id"], user=u["hrm"], approve=True)
         a = await ask(app, u, 200_000, terms=1)
         await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        await approved_on(db, a["id"], "2026-10-20")
         await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date="2026-10-20"), user=u["fs"])
         x = line(await payroll(app, u, "2026-11"))
         assert x["basic"] == 1_730_000 and x["overtime_pay"] == 70_000 and x["advance_repayment"] == 200_000

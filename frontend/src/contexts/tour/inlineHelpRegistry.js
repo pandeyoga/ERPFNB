@@ -244,8 +244,8 @@ export const inlineHelpRegistry = {
     content: "Hak cuti per tahun:\n\n• **Tahunan** — 12 hari (pro-rata bulan pertama)\n• **Sakit** — tidak terbatas (surat dokter >2 hari)\n• **Darurat** — pernikahan, duka cita, kelahiran\n\nSaldo ditampilkan di header form pengajuan.",
   },
   "hr-service-charge-list": {
-    title: "Service Charge Periods",
-    content: "Setiap periode SC menampilkan:\n\n• **Total Sales** — dasar perhitungan SC\n• **Total SC** — 5% dari net sales (sesuai policy)\n• **Distribusi** — per karyawan berdasarkan kehadiran & level\n\nKlik **Hitung SC** untuk generate distribusi periode baru.",
+    title: "Service charge per bulan",
+    content: "Service charge yang diterima toko dari penjualan tervalidasi, dikurangi potongan L&B dan L&D, lalu dibagi ke karyawan toko itu.\n\n1. **Manajer toko** mengisi hari kerja tiap orang di Outlet › Hari Kerja, lalu mengirimnya ke HR\n2. **HR** memeriksa lewat tombol Hari Kerja (pembetulan tercatat), lalu menghitung\n3. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan\n\nBagian tiap orang = hari kerjanya dibagi jumlah hari kerja semua orang di toko itu. Hari kerja yang belum lengkap menahan hitungan. Toko yang belum punya karyawan bisa dihitung, tetapi ditahan sampai karyawannya diisi.",
   },
   "hr-payroll-list": {
     title: "Daftar Siklus Payroll",
@@ -267,7 +267,7 @@ export const inlineHelpRegistry = {
   },
   "hr-compensation-hub": {
     title: "Compensation",
-    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (disetujui HR, dicairkan keuangan, dipotong saat payroll)\n• **Service Charge** — distribusi SC dari penjualan\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
+    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (disetujui HR, dicairkan keuangan, dipotong saat payroll)\n• **Service Charge** — dibagi ke karyawan toko menurut hari kerjanya\n\nService charge dan insentif dihitung HR, lalu disetujui dan dibukukan manajer keuangan di **Keuangan › Uang Karyawan**. Selesaikan keduanya sebelum membuat payroll supaya ikut terbayar.\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
   },
   "hr-job-applications": {
     title: "Job Applications",
@@ -279,11 +279,11 @@ export const inlineHelpRegistry = {
   },
   "hr-incentive-schemes": {
     title: "Incentive Schemes",
-    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan (mis: 1%)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang (scale up bonus)\n\nSetiap scheme bisa di-assign ke **karyawan spesifik** atau **outlet tertentu**.",
+    content: "Skema insentif yang bisa dibuat:\n\n• **% of Sales** — persentase dari penjualan (mis: 1%)\n• **Flat per Target** — nominal tetap jika capai target\n• **Tiered Sales** — tier berjenjang\n\nSetiap skema wajib punya **penerima** dan bisa dibatasi ke satu outlet. Persen di atas batas insentif ditolak saat disimpan.",
   },
   "hr-incentive-runs": {
-    title: "Incentive Calculation Runs",
-    content: "Run = proses hitung insentif untuk 1 periode:\n\n• Pilih **scheme** yang akan dijalankan\n• Pilih **period** (YYYY-MM)\n• Sistem hitung berdasarkan actual sales\n• Review hasil → **Post** ke jurnal\n\nSetelah di-post, insentif ter-record di GL dan siap dibayar.",
+    title: "Hitungan insentif",
+    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.",
   },
 
   // ===================== EXECUTIVE =====================

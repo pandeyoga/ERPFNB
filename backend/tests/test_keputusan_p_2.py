@@ -246,6 +246,28 @@ def test_sc_two_managers_at_once_and_recount_during_approval(app, db, monkeypatc
     run(go())
 
 
+def test_m362_correction_during_posting_never_books_other_days(app, db, monkeypatch):  # noqa: F811
+    """HR membetulkan hari kerja tepat saat keuangan memposting: yang dibukukan selalu sama dengan hari yang tercatat."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000)
+        d = await counted(app, u)
+        await ok(app, "POST", f"{SC}/{d['id']}/approve", user=u["fm"])
+        yield_db_ops(monkeypatch)
+        res, errs = await race(call(app, "PUT", WD, days_body(False, e_1=10), user=u["hrm"]),
+                               call(app, "POST", f"{SC}/{d['id']}/post", user=u["fm"]))
+        assert not errs, errs
+        fix, post = res
+        doc = await db.service_charge_periods.find_one({"id": d["id"]})
+        sheet = await db.service_charge_workdays.find_one({"period": P, "outlet_id": "o-1"})
+        booked = {a["employee_id"]: a["days_worked"] for a in doc["allocations"]}
+        noted = {r["employee_id"]: r["days"] for r in sheet["rows"]}
+        assert (doc["status"] == "posted") == (post.status_code == 200), (fix.text, post.text)
+        assert doc["status"] != "posted" or booked == noted, (fix.text, post.text)
+        assert await db.journal_entries.count_documents({"source_type": "service_charge"}) == int(post.status_code == 200)
+    run(go())
+
+
 def test_approve_and_reject_at_once_one_decision_wins(app, db, monkeypatch):  # noqa: F811
     """Dua manajer memutus bersamaan (setujui ∥ tolak): satu keputusan yang jadi, penghitung menerima satu kabar."""
     async def go():

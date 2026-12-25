@@ -215,6 +215,9 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
             await coba("refund")
             await credit_note_service.void_note(nota["id"], user=fm, reason="Uji")
 
+            hari = await c.put("/api/hr/workdays", headers=satu, json={            # M-362: hari kerja dikirim toko lebih dulu
+                "outlet_id": "o-1", "period": bulan, "submit": True, "rows": [{"employee_id": "e-o-1", "days": 1}]})
+            assert hari.status_code == 200, hari.text
             sc = await kirim("/api/hr/service-charges/calculate", satu, {"outlet_id": "o-1", "period": bulan})
             await kirim(f"/api/hr/service-charges/{sc['id']}/approve", dua)
             await kirim(f"/api/hr/service-charges/{sc['id']}/post", tiga, {"confirm_incomplete": True})

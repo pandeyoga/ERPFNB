@@ -404,7 +404,7 @@ const tourMetadata = {
   "hr-requests": { title: "Reimburse & Lembur", description: "Tinjau pengajuan reimburse & lembur karyawan" },
   "hr-job-applications": { title: "Job Applications", description: "Review lamaran kerja dari website" },
   "hr-job-listings": { title: "Job Listings", description: "Buat dan kelola lowongan kerja di website public" },
-  "hr-service-charge": { title: "Service Charge Distribution", description: "Distribusi service charge dari penjualan ke karyawan" },
+  "hr-service-charge": { title: "Service Charge Distribution", description: "Service charge toko dibagi ke karyawan menurut hari kerjanya" },
   "hr-incentive": { title: "Incentive Management", description: "Kelola bonus dan insentif kinerja karyawan" },
   "hr-compensation": { title: "Compensation Hub", description: "Payroll, insentif, kasbon & service charge karyawan" },
   "hr-voucher": { title: "HR Voucher", description: "Terbitkan & kelola voucher karyawan" },
