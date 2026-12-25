@@ -121,15 +121,13 @@ async def save_categories(rows: list[dict], *, user: dict) -> list[dict]:
 # ───────────────────────────── batas & struk (M-382) ─────────────────────────────
 
 async def policy_for(outlet_id: str, on_date: str) -> Optional[dict]:
-    """Aturan kas kecil yang berlaku untuk toko itu pada tanggal transaksi (toko → brand → grup); None = tanpa aturan."""
-    outlet = await get_db().outlets.find_one({"id": outlet_id}, {"_id": 0, "brand_id": 1}) or {}
-    rule = await business_rules_service.resolve_rule(rule_type="petty_cash_policy", outlet_id=outlet_id,
-                                                     brand_id=outlet.get("brand_id"), on_date=on_date)
-    if not rule:
+    """Batas kas kecil yang berlaku untuk toko itu pada tanggal transaksi, digabung per isian toko → brand → Group; None = tanpa
+    satu pun aturan."""
+    eff = await business_rules_service.resolve("petty_cash_policy", outlet_id=outlet_id, on_date=on_date)
+    if not eff.rule:
         return None
-    data = rule.get("rule_data") or {}
-    return {**{f: (None if data.get(f) is None else float(data[f])) for f in _POLICY_FIELDS},
-            "require_receipt": data.get("require_receipt") is not False}
+    return {**{f: (None if eff.values[f] is None else float(eff.values[f])) for f in _POLICY_FIELDS},
+            "require_receipt": eff.values["require_receipt"] is not False}
 
 
 async def month_spent_sen(outlet_id: str, on_date: str) -> int:

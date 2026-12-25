@@ -1,15 +1,15 @@
-"""Read/list/timeline/resolve queries for business rules."""
+"""Read/list/timeline queries for business rules (gabungan antar lingkup: `inherit.py`)."""
 from __future__ import annotations
 
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
+from core.clock import today_str as _biz_today  # SSOT-11: WIB business date
 from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 
 from services._business_rules.changes import with_names
-from services._business_rules.overlaps import _ranges_overlap
+from services._business_rules.inherit import KINDS
+from services._business_rules.overlaps import _ranges_overlap, covers
 
 
 async def list_rules(
@@ -35,19 +35,25 @@ async def list_rules(
     ).to_list(None)
     out = [serialize(d) for d in items]
     if effective_on:
-        out = [
-            r
-            for r in out
-            if (not r.get("effective_from") or r["effective_from"] <= effective_on)
-            and (not r.get("effective_to") or r["effective_to"] >= effective_on)
-        ]
+        out = [r for r in out if covers(r, effective_on)]
     return out
+
+
+def _mark_overridden(rows: list[dict]) -> list[dict]:
+    """Data lama bisa punya dua aturan aktif di lingkup & tanggal yang sama: yang dipakai versi tertinggi, sisanya ditandai."""
+    today, winner = _biz_today(), {}
+    for r in sorted((r for r in rows if r.get("active") and r.get("rule_type") in KINDS and covers(r, today)),
+                    key=lambda r: -(r.get("version") or 0)):
+        won = winner.setdefault((r["rule_type"], r.get("scope_type"), r.get("scope_id")), r)
+        if won is not r:
+            r["overridden_by"] = {"id": won["id"], "name": won.get("name"), "version": won.get("version")}
+    return rows
 
 
 _ADMIN_LIST_FIELDS = {
     "id": 1, "rule_type": 1, "scope_type": 1, "scope_id": 1,
     "active": 1, "version": 1, "effective_from": 1, "effective_to": 1,
-    "rule_data": 1, "name": 1, "description": 1, "change_log": 1, "_id": 0,
+    "rule_data": 1, "name": 1, "description": 1, "change_log": 1, "created_at": 1, "created_by": 1, "_id": 0,
 }
 
 
@@ -79,13 +85,8 @@ async def list_rules_admin(
     ).to_list(500)
     out = [serialize(d) for d in items]
     if effective_on:
-        out = [
-            r
-            for r in out
-            if (not r.get("effective_from") or r["effective_from"] <= effective_on)
-            and (not r.get("effective_to") or r["effective_to"] >= effective_on)
-        ]
-    return await with_names(out)
+        out = [r for r in out if covers(r, effective_on)]
+    return await with_names(_mark_overridden(out))
 
 
 async def get_rule(rule_id: str) -> dict:
@@ -116,39 +117,7 @@ async def get_active_rule(
         "scope_id": scope_id,
     }
     docs = await db.business_rules.find(q).sort([("version", -1)]).to_list(50)
-    for d in docs:
-        if (not d.get("effective_from") or d["effective_from"] <= on_date) and (
-            not d.get("effective_to") or d["effective_to"] >= on_date
-        ):
-            return serialize(d)
-    return None
-
-
-async def resolve_rule(
-    *,
-    rule_type: str,
-    outlet_id: Optional[str] = None,
-    brand_id: Optional[str] = None,
-    on_date: Optional[str] = None,
-) -> Optional[dict]:
-    """Walk scope hierarchy outlet → brand → group and return the active rule."""
-    if outlet_id:
-        r = await get_active_rule(
-            rule_type=rule_type, scope_type="outlet", scope_id=outlet_id, on_date=on_date
-        )
-        if r:
-            return r
-    if brand_id:
-        r = await get_active_rule(
-            rule_type=rule_type, scope_type="brand", scope_id=brand_id, on_date=on_date
-        )
-        if r:
-            return r
-    # Group fallback (scope_id="*" by convention)
-    r = await get_active_rule(
-        rule_type=rule_type, scope_type="group", scope_id="*", on_date=on_date
-    )
-    return r
+    return next((serialize(d) for d in docs if covers(d, on_date)), None)
 
 
 async def get_timeline(
@@ -186,4 +155,4 @@ async def get_timeline(
                     overlaps_map.setdefault(b["id"], []).append(a["id"])
     for r in rows:
         r["overlaps_with"] = overlaps_map.get(r["id"], [])
-    return rows
+    return _mark_overridden(rows)

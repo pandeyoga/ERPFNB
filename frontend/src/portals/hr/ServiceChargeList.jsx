@@ -273,8 +273,16 @@ export default function ServiceChargeList() {
   );
 }
 
-const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group" };
+const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group", default: "bawaan sistem" };
 const pctText = (v) => `${Number((Number(v || 0) * 100).toFixed(2))}%`;
+
+/** Potongan yang berlaku + asalnya; keduanya bisa berasal dari aturan yang berbeda (toko → brand → Group → bawaan). */
+function policyText({ lb_pct: lb, ld_pct: ld, source, sources }) {
+  const [a, b] = [sources?.lb_pct || source, sources?.ld_pct || source].map((s) => POLICY_SOURCE[s] || POLICY_SOURCE.default);
+  if (a !== b) return `Berlaku: L&B ${pctText(lb)} dari ${a}, L&D ${pctText(ld)} dari ${b}.`;
+  const none = a === POLICY_SOURCE.default ? " (belum ada aturan di Admin › Configuration › Service Charge)" : "";
+  return `Berlaku: L&B ${pctText(lb)}, L&D ${pctText(ld)} — dari ${a}${none}.`;
+}
 
 /** Keadaan hari kerja toko terpilih: belum siap → sebab & tombol membukanya, supaya tidak baru tahu saat ditolak. */
 function WorkdaysReady({ sheet, onOpen }) {
@@ -320,8 +328,7 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays
   const manual = changed("lb_pct") !== undefined || changed("ld_pct") !== undefined;
   const origin = !outletId ? "Pilih outlet untuk melihat potongan yang berlaku."
     : !policy ? "Potongan mengikuti aturan yang diatur admin."
-    : `Berlaku: L&B ${pctText(policy.lb_pct)}, L&D ${pctText(policy.ld_pct)} — dari ${POLICY_SOURCE[policy.source]
-      || "bawaan sistem (belum ada aturan di Admin › Configuration › Service Charge)"}.${manual ? " Anda mengubahnya untuk hitungan ini saja." : ""}`;
+    : `${policyText(policy)}${manual ? " Anda mengubahnya untuk hitungan ini saja." : ""}`;
 
   const handleSubmit = async () => {
     if (!form.outlet_id) return toast.error("Pilih outlet");

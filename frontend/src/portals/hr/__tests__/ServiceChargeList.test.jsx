@@ -13,6 +13,7 @@ const HR = ["hr.service_charge.calculate", "hr.service_charge.post"];
 const FINANCE = ["finance.staff_pay.approve"];
 let mockPerms = [];
 let mockSheet = null;
+let mockPolicy;
 const ROWS = [
   { id: "s1", period: "2026-12", outlet_id: "o1", status: "approved", lb_pct: 0.02, ld_pct: 0, allocations: SHARE, calculated_by: "u-hr",
     post_warnings: ["Bulan 2026-12 belum selesai"] },
@@ -23,7 +24,7 @@ const ROWS = [
   { id: "s2", period: "2026-11", outlet_id: "o1", status: "posted", lb_pct: 0.02, ld_pct: 0, allocations: [] },
 ];
 const mockGet = (url) => Promise.resolve({ data: { data:
-  url.endsWith("/policy") ? { lb_pct: 0.02, ld_pct: 0.01, source: "group" }
+  url.endsWith("/policy") ? mockPolicy
     : url === "/hr/workdays" ? mockSheet : url === "/hr/service-charges" ? ROWS : ROWS.find((r) => url.endsWith(r.id)) } });
 const MockSelect = "select";   // tiruan Radix Select
 jest.mock("@/lib/api", () => ({
@@ -47,7 +48,8 @@ jest.mock("../WorkdaysDialog", () => ({ __esModule: true, default: ({ start }) =
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
 const klik = (id) => act(async () => { fireEvent.click(screen.getAllByTestId(id)[0]); });
-beforeEach(() => { mockPerms = FINANCE; mockSheet = null; [mockPost, mockConfirm, mockPrompt].forEach((m) => m.mockReset()); mockPost.mockResolvedValue({ data: { data: {} } }); });
+const GROUP_POLICY = { lb_pct: 0.02, ld_pct: 0.01, source: "group", sources: { lb_pct: "group", ld_pct: "group" } };
+beforeEach(() => { mockPerms = FINANCE; mockSheet = null; mockPolicy = GROUP_POLICY; [mockPost, mockConfirm, mockPrompt].forEach((m) => m.mockReset()); mockPost.mockResolvedValue({ data: { data: {} } }); });
 
 test("formulir hitung terisi aturan admin, menyebut asalnya, dan hanya mengirim angka yang diubah", async () => {
   mockPerms = HR;
@@ -65,6 +67,15 @@ test("formulir hitung terisi aturan admin, menyebut asalnya, dan hanya mengirim 
   expect(screen.getByTestId("hr-sc-policy-origin")).toHaveTextContent("Anda mengubahnya");
   await klik("hr-sc-calc-submit");
   expect(mockPost.mock.calls[1][1]).toMatchObject({ lb_pct: 0.05, ld_pct: undefined });
+});
+
+test("potongan dari aturan yang berbeda disebut asalnya satu per satu", async () => {
+  mockPerms = HR;
+  mockPolicy = { ...GROUP_POLICY, source: "outlet", sources: { lb_pct: "group", ld_pct: "outlet" } };
+  render(<ServiceChargeList />);
+  await klik("hr-sc-calc-btn");
+  fireEvent.change(screen.getByTestId("outlet"), { target: { value: "o1" } });
+  await waitFor(() => expect(screen.getByTestId("hr-sc-policy-origin")).toHaveTextContent("Berlaku: L&B 2% dari aturan Group, L&D 1% dari aturan toko ini."));
 });
 
 test("posting bulan belum selesai: dua pertanyaan, baru dikirim dengan tanda sadar", async () => {

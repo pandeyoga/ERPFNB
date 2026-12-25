@@ -2,7 +2,7 @@
 
 Dulu `payload: dict` mentah (field apa pun diteruskan; `days: null` → `int(None)` galat 500). Kini model daftar-putih
 (`BodyIn`, `extra="forbid"`) dengan tipe longgar sesuai klien hari ini (cek: frontend/src AnomalyFeed,
-ThresholdSettingsDialog, AnomalyDetection, ForecastGuardBanner, DigestSettings; tes `test_threshold_wht_p2.py`,
+AnomalyDetection, ForecastGuardBanner, DigestSettings; tes `test_threshold_wht_p2.py`,
 `test_public_forms_and_bot_channels.py`). Aturan isi tetap di service (`business_rules` validasi ambang, `triage_event`,
 `check_expense`, `upsert_subscription`).
 """

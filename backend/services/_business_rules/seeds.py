@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from core.db import get_db
 
-from services._business_rules import changes
 from services._business_rules.crud import create_rule
+from services._business_rules.inherit import ANOMALY_DEFAULTS
 from services.control_limits import DEFAULT_LIMITS
 
 
@@ -24,9 +24,8 @@ DEFAULT_RULES: dict[str, dict] = {
     },
     "service_charge_policy": {
         "name": "Service Charge Standar",
-        "description": "5% service charge dengan potongan L&B 1%, dibagi menurut hari kerja.",
+        "description": "Potongan L&B 1% dari service charge yang terkumpul; sisanya dibagi menurut hari kerja.",
         "rule_data": {
-            "service_charge_pct": 0.05,
             "lb_pct": 0.01,
             "ld_pct": 0.0,
         },
@@ -34,32 +33,7 @@ DEFAULT_RULES: dict[str, dict] = {
     "anomaly_threshold_policy": {
         "name": "Threshold Deteksi Anomali Standar",
         "description": "Default thresholds untuk deteksi anomali real-time (sales, vendor, AP/cash).",
-        "rule_data": {
-            "sales_deviation": {
-                "enabled": True,
-                "sigma_mild": 1.5,
-                "sigma_severe": 2.5,
-                "window_days": 14,
-                "min_points": 7,
-            },
-            "vendor_price_spike": {
-                "enabled": True,
-                "pct_mild": 15,
-                "pct_severe": 30,
-                "window_days": 90,
-            },
-            "vendor_leadtime": {
-                "enabled": True,
-                "days_mild": 3,
-                "days_severe": 7,
-                "window_days": 90,
-            },
-            "ap_cash_spike": {
-                "enabled": True,
-                "pct_mild": 15,
-                "pct_severe": 30,
-            },
-        },
+        "rule_data": ANOMALY_DEFAULTS,
     },
     "control_limits_policy": {
         "name": "Batas Kontrol Standar",
@@ -87,8 +61,6 @@ async def seed_defaults(*, user: dict, overwrite: bool = False) -> int:
         )
         if existing and not overwrite:
             continue
-        if existing and overwrite:
-            await changes.save(existing, {"active": False}, user=user)
         await create_rule(
             {
                 "rule_type": rt,
@@ -101,7 +73,7 @@ async def seed_defaults(*, user: dict, overwrite: bool = False) -> int:
                 "effective_from": None,
                 "effective_to": None,
             },
-            user=user,
+            user=user, replace=overwrite,
         )
         inserted += 1
     return inserted

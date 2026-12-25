@@ -1,6 +1,7 @@
 """Validation logic for business rule payloads."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from core.exceptions import ValidationError
@@ -32,9 +33,15 @@ def _validate_rule_type(rule_type: str) -> None:
 
 
 def _validate_dates(effective_from: Optional[str], effective_to: Optional[str]) -> None:
+    for field, value in (("effective_from", effective_from), ("effective_to", effective_to)):
+        try:
+            if value:
+                date.fromisoformat(value)
+        except ValueError:
+            raise ValidationError("Tanggal berlaku harus berbentuk YYYY-MM-DD", field=field)
     if effective_from and effective_to and effective_from > effective_to:
         raise ValidationError(
-            "effective_from tidak boleh lebih besar dari effective_to",
+            "Tanggal akhir tidak boleh sebelum tanggal mulai",
             field="effective_to",
         )
 
@@ -101,7 +108,7 @@ def _validate_petty_cash_policy(rule_data: dict) -> None:
 
 
 def _validate_service_charge_policy(rule_data: dict) -> None:
-    for f in ("service_charge_pct", "lb_pct", "ld_pct"):
+    for f in ("service_charge_pct", "lb_pct", "ld_pct"):       # service_charge_pct: isian lama, tidak dipakai dan tidak ditawarkan lagi
         v = rule_data.get(f)
         if v is None:
             continue
@@ -124,14 +131,8 @@ def _validate_service_charge_policy(rule_data: dict) -> None:
             "allocation_method tidak valid (by_days_worked|equal|by_role_multiplier)",
             field="rule_data.allocation_method",
         )
-    # Sum sanity
-    sc = float(rule_data.get("service_charge_pct") or 0)
-    lb = float(rule_data.get("lb_pct") or 0)
-    ld = float(rule_data.get("ld_pct") or 0)
-    if (lb + ld) > sc and sc > 0:
-        # Not blocking, but log a warning hint via field metadata: keep as soft validation.
-        # Editors will surface a UI warning.
-        pass
+    if sum(float(rule_data.get(f) or 0) for f in ("lb_pct", "ld_pct")) > 1:
+        raise ValidationError("Potongan L&B dan L&D tidak boleh lebih dari 100% service charge", field="rule_data.ld_pct")
 
 
 def _validate_incentive_policy(rule_data: dict) -> None:

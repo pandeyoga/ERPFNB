@@ -137,18 +137,19 @@ async def _assert_payable(d: dict) -> None:
 
 
 async def service_charge_policy(outlet_id: str, period: str, *, outlet: Optional[dict] = None) -> dict:
-    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin (toko → brand → Group), dan
-    asalnya (`source` = outlet | brand | group | default). Dipakai hitungan maupun isian awal formulir."""
+    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin, digabung per isian (toko → brand → Group → bawaan),
+    dan asalnya: `sources` per isian, `source` = yang paling khusus di antaranya (outlet | brand | group | default). Dipakai
+    hitungan maupun isian awal formulir."""
     from services import business_rules_service  # local import to avoid cycle
     outlet = outlet or await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None})
     if not outlet:
         raise ValidationError("Outlet tidak ditemukan")
-    rule = await business_rules_service.resolve_rule(rule_type="service_charge_policy", outlet_id=outlet_id,
-                                                     brand_id=outlet.get("brand_id"), on_date=f"{period}-01")
-    data = (rule or {}).get("rule_data") or {}
-    return {"lb_pct": float(data.get("lb_pct", 0.05)), "ld_pct": float(data.get("ld_pct", 0)),
-            "source": (rule or {}).get("scope_type") or "default", "effective_from": (rule or {}).get("effective_from"),
-            "rule": rule}
+    eff = await business_rules_service.resolve("service_charge_policy", outlet_id=outlet_id, brand_id=outlet.get("brand_id"),
+                                               on_date=f"{period}-01")
+    sources = {k: (r or {}).get("scope_type") or "default" for k, r in eff.sources.items()}
+    return {"lb_pct": float(eff.values["lb_pct"]), "ld_pct": float(eff.values["ld_pct"]), "sources": sources,
+            "source": min(sources.values(), key=("outlet", "brand", "group", "default").index),
+            "effective_from": (eff.rule or {}).get("effective_from"), "rule": eff.rule}
 
 
 async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
