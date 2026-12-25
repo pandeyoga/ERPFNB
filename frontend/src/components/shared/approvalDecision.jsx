@@ -79,6 +79,12 @@ export function confirmQueueItem(it, title) {
   });
 }
 
+/** Isi dokumen yang dilihat penyetujunya, ikut dikirim: sudah diubah orang lain → server menolak (M-473). */
+export const seenVersion = (it) => (it.version == null ? {} : { version: it.version, total_amount: it.amount ?? 0 });
+
+/** Ditolak karena keadaannya sudah lain (diputus/diubah orang lain, izin berubah) → daftar di layar harus dimuat ulang. */
+export const isStale = (e) => [403, 404, 409].includes(e?.response?.status);
+
 /** Tombol Tolak + Setujui halaman dokumen. Terhalang aturan dua orang → Setujui mati, alasannya di `ApprovalNote`. */
 export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId, approveLabel = "Setujui" }) {
   const { canApprove, canReject, blocked } = viewerDecision(viewer);

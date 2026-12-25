@@ -63,6 +63,13 @@ BODY_HINTS: dict[str, str] = {
         ' "YYYY-MM-DD", "credit_terms_days": 30, "notes": "", "invoice_no": "<opsional, unik; kosong = otomatis>",'
         ' "lines": [{"description": "", "qty": 1, "unit_price": 0, "discount": 0, "include_ppn": false}],'
         ' "auto_post": false} — qty > 0 (koreksi tagihan lewat credit note); field lain ditolak 422.'),
+    "POST /api/ar/invoices/{invoice_id}/send": (
+        '{"version": <draft_version dari GET invoice itu; tidak ada = 0>, "total_amount": <total_amount dari GET yang sama>}'
+        ' — sebutkan total itu ke pengguna. Draf yang berubah sesudahnya ditolak 409: baca ulang lalu usulkan lagi.'),
+    "POST /api/approvals/quick-action": (
+        '{"entity_type": "", "entity_id": "", "action": "approve|reject", "note": "", "reason": "<wajib bila reject>"}'
+        ' — entity_type & entity_id dari GET /api/approvals/queue. Untuk ar_invoice_send sertakan "version" dan'
+        ' "total_amount" (= amount) dari baris antrean yang sama.'),
     "POST /api/finance/payments": (
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'

@@ -25,7 +25,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
-import { confirmQueueItem } from "@/components/shared/approvalDecision";
+import { confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
 import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import ApprovalDelegations, { APPROVAL_ENTITY_LABELS, QUEUE_ONLY_LABELS } from "@/components/shared/ApprovalDelegations";
 import EmptyState from "@/components/shared/EmptyState";
@@ -139,6 +139,7 @@ export default function MyApprovals() {
         entity_type: item.entity_type,
         entity_id: item.entity_id,
         action,
+        ...seenVersion(item),
       };
       if (action === "reject") body.reason = reason || "-";
       else body.note = reason || "";
@@ -149,6 +150,7 @@ export default function MyApprovals() {
       removeDecided(item);
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
+      if (isStale(e)) load();
     } finally { setActioning(null); }
   }
 

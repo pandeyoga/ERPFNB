@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import pytest
 
 from core import db as core_db
+from tests.ar_draft import seen
 from tests.inprocess_api import client, fresh_db, make_user, run
 from tests.kasbon import no_advance_cap
 
@@ -389,7 +390,7 @@ def test_body_frontend_sah_berhasil_lewat_http(seeded):
             ctx["inv"] = inv["id"]
             await call("ar_invoice_update")
             assert (await db.ar_invoices.find_one({"id": inv["id"]}))["notes"] == "edit"
-            r = await c.post(f"/api/ar/invoices/{inv['id']}/send", headers=hdr)   # draft → sent (berjurnal)
+            r = await c.post(f"/api/ar/invoices/{inv['id']}/send", headers=hdr, json=await seen(db, inv["id"]))   # draft → sent (berjurnal)
             assert r.status_code == 200, r.text
             await call("ar_receipt")
             await call("credit_note")
