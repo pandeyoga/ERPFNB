@@ -8,6 +8,7 @@ mesin persetujuan (`_approval/evaluator`) menaikkannya ke jenjang tertinggi — 
 `price_source` di baris PR: kosong = harga diketik pembuatnya; nilai lain = perkiraan server."""
 from typing import Optional
 
+from core.exceptions import ValidationError
 from services import procurement_reads
 from services._inventory.units import convert_price, load_items
 
@@ -19,6 +20,20 @@ def typed_price(ln: dict) -> float:
     """Harga satuan yang tercatat di baris (0 = belum ada)."""
     # money-ok: harga per satuan (tarif ADR-0004), bukan nominal
     return float(ln.get("unit_cost") or ln.get("est_cost") or 0)
+
+
+def require_po_prices(lines: list[dict], *, saved: bool = False) -> None:
+    """PO dikirim ke supplier, jadi harganya harus sudah pasti (M-126: harga yang belum diketahui bukan Rp 0). Dulu PR tanpa
+    harga menjadi PO Rp 0 yang cukup disetujui jenjang terendah dan lolos anggaran. `saved` = PO yang sudah tersimpan."""
+    missing = [(i, ln) for i, ln in enumerate(lines or []) if not typed_price(ln)]
+    if not missing:
+        return
+    names = [ln.get("item_name") or ln.get("name") or f"baris {i + 1}" for i, ln in missing]
+    which = ", ".join(names[:3]) + (f", dan {len(names) - 3} barang lain" if len(names) > 3 else "")
+    fix = ("Batalkan PO ini, lalu buat lagi dengan harga dari supplier." if saved
+           else "Isi harga dari supplier, atau hapus barisnya. Barang bonus cukup ditulis di catatan PO.")
+    raise ValidationError(f"Harga {which} belum diisi, jadi PO ini belum bisa {'diajukan atau dikirim' if saved else 'disimpan'}. {fix}",
+                          field=f"lines[{missing[0][0]}].unit_cost", code="PO_PRICE_MISSING")
 
 
 async def _estimate(item: dict, unit: Optional[str], *, own: dict, last: dict, ordered: dict, known: dict,

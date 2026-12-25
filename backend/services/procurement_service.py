@@ -331,6 +331,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
                                    field="lines.item_id")
     pr_ids = list(dict.fromkeys(payload.get("pr_ids") or []))
     await _check_prs_for_po(pr_ids, payload["outlet_id"])
+    line_prices.require_po_prices(payload["lines"])
     po_lines, items = await checked_lines(payload["lines"])     # M-162: satuan
     doc_no = await next_doc_no("PO")
     rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
@@ -433,6 +434,8 @@ async def send_po(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PO")
     if po["status"] not in ("draft", "awaiting_approval", "approved"):
         raise ValidationError(f"Status saat ini: {po['status']}")
+    if po["status"] == "draft":     # yang sudah disetujui penyetuju tetap bisa dikirim
+        line_prices.require_po_prices(po.get("lines"), saved=True)
     # Gate by approval engine: PO must be approved before send (if a workflow is configured)
     state = await approval_service.evaluate("purchase_order", serialize(po))
     if state.get("has_workflow") and not state.get("is_complete"):
@@ -479,6 +482,7 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PO")
     if po["status"] != "draft":
         raise ValidationError(f"Hanya PO draft yang dapat di-submit. Status saat ini: {po['status']}")
+    line_prices.require_po_prices(po.get("lines"), saved=True)      # draf lama; yang baru ditahan saat disimpan
     async with outlet_budget_service.spend_lock(po["outlet_id"]):        # M-082
         day = await _check_po_budget(po)
         await claim_transition("purchase_orders", id_, "draft", "awaiting_approval",

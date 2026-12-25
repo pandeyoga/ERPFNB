@@ -142,6 +142,8 @@ def _journal(b: dict) -> Decimal:
 
 
 def _po(b: dict) -> Decimal:
+    if any(_first(r, ("unit_cost",)) == 0 for r in _rows(b, "lines")):      # M-126, sama dengan PR
+        raise Unsure
     return sum(((_first(r, ("qty",)) * _first(r, ("unit_cost",)) - _opt(r, "discount")) * (1 + _frac(_opt(r, "tax_rate")))
                 for r in _rows(b, "lines")), Decimal(0))
 
