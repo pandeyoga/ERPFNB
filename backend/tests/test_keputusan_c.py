@@ -563,3 +563,19 @@ def test_r3_reservasi_dihapus_tamu_dikabari_dan_hasilnya_dikatakan(db, wa):  # n
             assert r["guest_message"] is None and len(wa.sent) == n + 1
             assert (await c.get(f"/api/reservations/{a}", headers=adm)).status_code != 200
     run(go())
+
+
+def test_r9_situs_membaca_jam_area_dan_batas_tamu_toko_yang_dipilih(db):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            site, erp = await _toko(c, adm)
+            url = "/api/public/reservation-settings"
+            assert _ok(await c.get(url, params={"outlet_id": site})) == {"time_slots": [], "area_options": [], "max_pax": None}
+            _ok(await c.put(f"/api/reservations/settings/{erp}", headers=adm, json={
+                "time_slots": ["17:00", "19:30", "malam"], "area_options": ["Teras"], "max_pax": 8, "deposit_amount": 50000,
+                "notes_template": "catatan internal"}))
+            assert _ok(await c.get(url, params={"outlet_id": site})) == {
+                "time_slots": ["17:00", "19:30"], "area_options": ["Teras"], "max_pax": 8}
+            assert _ok(await c.get(url, params={"outlet_id": "tidak-ada"}))["max_pax"] is None
+    run(go())

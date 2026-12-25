@@ -62,6 +62,12 @@ async def create_public_reservation(body: PublicReservationIn):
     })
 
 
+@router.get("/api/public/reservation-settings")
+async def get_public_reservation_settings(outlet_id: str = Query(..., max_length=64)):
+    """Jam, area, dan batas tamu untuk toko yang dipilih di situs (R9)."""
+    return ok_envelope(await reservation_service.public_settings(outlet_id))
+
+
 # ────────────────────────────────────────────────
 # OUTLET STAFF
 # ────────────────────────────────────────────────

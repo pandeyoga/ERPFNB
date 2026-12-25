@@ -2,6 +2,7 @@
 routers/reservations.py)."""
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from core.db import get_db, serialize
@@ -33,6 +34,16 @@ async def list_settings(outlet_id: Optional[str] = None) -> list[dict]:
     items = await get_db().system_configs.find(
         q, {"id": 1, "key": 1, "value": 1, "group": 1, "description": 1, "_id": 0}).to_list(20)
     return [serialize(i) for i in items]
+
+
+async def public_settings(site_outlet_id: str) -> dict:
+    """Jam, area, dan batas tamu toko yang dipilih di situs (R9; tanpa login, jadi hanya tiga field ini). Kosong = toko itu
+    belum mengaturnya atau belum menerima reservasi online."""
+    erp_id = await linked_erp_outlet_id(site_outlet_id)
+    doc = await get_db().system_configs.find_one({"type": SETTINGS_TYPE, "outlet_id": erp_id}, {"_id": 0}) if erp_id else None
+    doc = doc or {}
+    return {"time_slots": [t for t in doc.get("time_slots") or [] if re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(t))],
+            "area_options": doc.get("area_options") or [], "max_pax": doc.get("max_pax")}
 
 
 async def save_settings(outlet_id: str, payload: dict, *, user_id: str) -> dict:
