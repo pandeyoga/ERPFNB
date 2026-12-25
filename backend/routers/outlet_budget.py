@@ -152,6 +152,7 @@ async def submit_increase_request(
     payload: BudgetIncreaseRequestCreate,
     user: dict = Depends(require_perm("outlet_budget.request_increase")),
 ):
+    enforce_outlet_scope(user, payload.outlet_id)
     doc = await svc.create_increase_request(payload.dict(), user=user)
     return ok_envelope(doc)
 

@@ -3,11 +3,14 @@ PR biasa, belanja mendadak (urgent purchase), dan PO (yang langsung, atau kelebi
 
 P3/F6–F7a (ADR-0012): anggaran, realisasi, sisa & kekurangan dihitung dan dibandingkan dalam integer sen; keluaran rupiah."""
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Optional
 
 from core.claims import short_lock
+from core.clock import period_label
 from core.exceptions import AuroraException
 from core.money import HALF_UP, cents_to_float, read_cents, round_sen, to_cents
+from models.outlet_budget import month_key, month_range
 from services import procurement_reads
 from services._outlet_budget._common import get_db, serialize, BUCKETS, budget_day, budget_total_sen, pr_estimate_sen
 from services._outlet_budget.actuals import compute_actuals
@@ -84,7 +87,8 @@ async def check_purchase(*, outlet_id: str, bucket: str, amount_c: int, on_date:
 
     → {ok, block, applicable, bucket, effective_bucket?, mode?, pr_total, budget, actuals, remaining, shortfall?, budget_id,
     period_type, reason?: NO_BUDGET|BUCKET_ZERO|OVER_BUDGET, message?}. Mode per bagian: dapur/bar/floor dibatasi budget
-    bagiannya DAN budget total toko; pembelian lain dibatasi budget total. `effective_bucket` = yang perlu ditambah."""
+    bagiannya DAN budget total toko; pembelian lain dibatasi budget total. `effective_bucket` = yang perlu ditambah.
+    NO_BUDGET membawa `period_key`/`period_label`/`spent` untuk meminta budget bulan itu (`create_increase_request`)."""
     out = {"ok": True, "block": False, "applicable": True, "bucket": bucket, "pr_total": cents_to_float(amount_c), **({"excess": True} if excess else {})}
     on_date = on_date or budget_day(doc_date)
     # Prefer monthly budget for spend (broader window); fall back to weekly
@@ -95,9 +99,15 @@ async def check_purchase(*, outlet_id: str, bucket: str, amount_c: int, on_date:
     if not budget:
         if bucket not in BUCKETS and not await _uses_budget(outlet_id, on_date):
             return {**out, "applicable": False}
-        what = bucket.upper() if bucket in BUCKETS else "toko"
-        return {**out, "ok": False, "block": True, "reason": "NO_BUDGET",
-                "message": f"Belum ada Outlet Operational Budget aktif untuk outlet ini. Hubungi Executive untuk set budget {what}."}
+        # Budget bulan itu akan menghitung semua pembelian tokonya, jadi yang diminta paling sedikit yang sudah terpakai + ini
+        first, last = month_range(date.fromisoformat(str(on_date)[:10]))
+        key = month_key(first)
+        spent_c = to_cents((await compute_actuals(outlet_id, first.isoformat(), last.isoformat()))["total"], rounding=HALF_UP)
+        return {**out, "ok": False, "block": True, "reason": "NO_BUDGET", "budget_id": None, "period_type": "monthly",
+                "period_key": key, "period_label": period_label(key), "spent": cents_to_float(spent_c),
+                "shortfall": cents_to_float(spent_c + amount_c),
+                "message": f"Budget toko untuk {period_label(key)} belum ditetapkan, jadi pembelian ini ditahan. Manajer toko bisa "
+                           "memintanya di menu Outlet › Budget Toko; ajukan lagi setelah budgetnya disetujui."}
     actuals = await compute_actuals(outlet_id, budget["period_start"], budget["period_end"])
     mode = (budget.get("budget_mode") or "per_bucket").lower()
     used_c = to_cents(actuals["total"], rounding=HALF_UP)

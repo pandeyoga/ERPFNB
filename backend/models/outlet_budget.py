@@ -100,7 +100,9 @@ class OutletBudgetBulkSet(BaseModel):
 
 class BudgetIncreaseRequestCreate(BaseModel):
     outlet_id: str
-    budget_id: str
+    # kosong = toko belum punya budget di bulan `period_key` ("2026-12"): yang diminta budget gabungan bulan itu
+    budget_id: Optional[str] = None
+    period_key: Optional[str] = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     # "combined" allowed when parent budget is in combined mode; "other" = batas total toko (M-082)
     bucket: Literal["kdo", "fdo", "bdo", "other", "combined"]
     requested_amount: float = Field(..., gt=0, description="Additional budget needed (delta)")

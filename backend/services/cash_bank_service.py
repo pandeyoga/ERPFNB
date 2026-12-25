@@ -201,7 +201,9 @@ async def _account(account_id: str, *, field: str = "account_id") -> dict:
 
 # ---------------- saldo cukup? (M-019, keputusan pemilik 2026-12-25) ----------------
 # Uang keluar melebihi saldo buku tetap boleh, tetapi hanya dengan alasan tertulis. Pakai `funds_guard` untuk cek + tulis;
-# `require_funds` untuk cek saja. Saldo tersedia = saldo buku akun GL rekening − Payment lain yang disetujui & belum dibayar.
+# `require_funds` untuk cek saja. Saldo tersedia = saldo buku akun GL rekening − Payment lain yang disetujui & belum dibayar
+# (janji). Saat Payment yang sudah disetujui DIBAYAR (`promises=False`), yang dilihat hanya saldo nyatanya: uangnya ada,
+# jadi tidak perlu alasan.
 
 LOW_FUNDS = "INSUFFICIENT_FUNDS"
 
@@ -219,7 +221,7 @@ async def _promised(gl_ids: Iterable[str]) -> dict[str, list[dict]]:
 
 
 async def funds_statuses(items: list[Optional[dict]], *, user: dict) -> list[Optional[dict]]:
-    """Per item `{account_id, amount (rupiah), exclude_payments}`: keadaan saldo bila uangnya keluar; None = rekening belum
+    """Per item `{account_id, amount (rupiah), exclude_payments, promises}`: keadaan saldo bila uangnya keluar; None = rekening belum
     dipilih/tanpa akun GL. `message` = kalimat untuk layar bila kurang (tepat sama dengan saldo = cukup); angka saldonya
     tidak ditampilkan ke akun berlingkup toko untuk rekening di luar lingkupnya (P1-16)."""
     from core.security import outlet_in_scope
@@ -238,7 +240,7 @@ async def funds_statuses(items: list[Optional[dict]], *, user: dict) -> list[Opt
             continue
         gl, skip = acc["gl_account_id"], set(i.get("exclude_payments") or ())
         balance, amount = book.get(gl) or 0, to_cents(i.get("amount") or 0, rounding=HALF_UP)
-        committed = sum(p["sen"] for p in promised.get(gl, []) if p["id"] not in skip)
+        committed = sum(p["sen"] for p in promised.get(gl, []) if p["id"] not in skip) if i.get("promises", True) else 0
         short = max(amount - (balance - committed), 0)
         if not outlet_in_scope(user, acc.get("outlet_id")):
             out.append({"account_id": acc["id"], "account_name": acc["name"], "short": bool(short), "message":
@@ -256,18 +258,18 @@ async def funds_statuses(items: list[Optional[dict]], *, user: dict) -> list[Opt
 
 
 async def funds_status(account_id: Optional[str], amount: float, *, user: dict,
-                       exclude_payments: Iterable[str] = ()) -> Optional[dict]:
-    return (await funds_statuses([{"account_id": account_id, "amount": amount, "exclude_payments": exclude_payments}],
-                                 user=user))[0]
+                       exclude_payments: Iterable[str] = (), promises: bool = True) -> Optional[dict]:
+    return (await funds_statuses([{"account_id": account_id, "amount": amount, "exclude_payments": exclude_payments,
+                                   "promises": promises}], user=user))[0]
 
 
 async def require_funds(account_id: Optional[str], amount: float, *, user: dict, reason: Optional[str] = None,
-                        action: str = "bayar", exclude_payments: Iterable[str] = ()) -> Optional[dict]:
+                        action: str = "bayar", exclude_payments: Iterable[str] = (), promises: bool = True) -> Optional[dict]:
     """Cukup → None. Kurang + alasan → catatan untuk disimpan di dokumen (`low_funds_fields`). Kurang tanpa alasan, atau
     lewat WhatsApp/Asisten AI (alasannya bukan tulisan penyetuju) → 409 `INSUFFICIENT_FUNDS`.
 
     `amount` = rupiah yang benar-benar keluar dari rekening (Payment ber-PPh: sesudah dipotong)."""
-    st = await funds_status(account_id, amount, user=user, exclude_payments=exclude_payments)
+    st = await funds_status(account_id, amount, user=user, exclude_payments=exclude_payments, promises=promises)
     if not st or not st["short"]:
         return None
     if user.get("via"):
@@ -289,7 +291,7 @@ def low_funds_fields(doc: dict, note: Optional[dict]) -> dict:
 @asynccontextmanager
 async def funds_guard(account_id: Optional[str], amount: float, *, user: dict, entity: tuple[str, str],
                       reason: Optional[str] = None, action: str = "bayar",
-                      exclude_payments: Iterable[str] = ()) -> AsyncIterator[Optional[dict]]:
+                      exclude_payments: Iterable[str] = (), promises: bool = True) -> AsyncIterator[Optional[dict]]:
     """`require_funds` + kunci per akun GL selama blok: dua uang keluar bersamaan tidak sama-sama melihat saldo lama.
     Sesudah blok berhasil, alasannya masuk audit log `entity` = (jenis, id)."""
     acc: Any = await get_db().bank_accounts.find_one({"id": account_id}, {"_id": 0, "gl_account_id": 1}) if account_id else None
@@ -299,7 +301,7 @@ async def funds_guard(account_id: Optional[str], amount: float, *, user: dict, e
     async with short_lock(f"funds:{acc['gl_account_id']}", ttl=120,
                           message="Rekening ini sedang dipakai transaksi lain. Coba lagi sebentar"):
         note = await require_funds(account_id, amount, user=user, reason=reason, action=action,
-                                   exclude_payments=exclude_payments)
+                                   exclude_payments=exclude_payments, promises=promises)
         yield note
     if note:
         await audit_log(user_id=user["id"], entity_type=entity[0], entity_id=entity[1], action="low_funds_override",
