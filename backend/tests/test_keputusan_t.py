@@ -213,6 +213,8 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
                 "refund_account_id": rek}, user=fm)
             await coba("refund")
             await credit_note_service.void_note(nota["id"], user=fm, reason="Uji")
+            [bisa] = await credit_note_service.sources("sales_refund", outlet_id="o-1")
+            assert bisa["id"] == sid and bisa["creditable"] > 0 and "blocked" not in bisa
 
             from tests.staff_days import fill_days
             await fill_days(bulan)                                            # hari kerja toko wajib diisi dulu (M-362)
@@ -229,6 +231,8 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
             tetap = await db.daily_sales.find_one({"id": sid})
             balik = await db.journal_entries.count_documents({"source_type": "reversal", "source_id": je_id})
             await coba("bersih")
+            [tunggu] = await credit_note_service.sources("sales_refund", outlet_id="o-1")      # R22: disebut, bukan hilang
+            assert (tunggu["id"], tunggu["creditable"]) == (sid, 0) and "sedang dibuka kembali" in tunggu["blocked"]
             await _ajukan(c, o["toko"], sid)
             await _sah(c, o["fin"], sid)
             await insentif("o-1")

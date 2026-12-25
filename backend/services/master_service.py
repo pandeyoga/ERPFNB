@@ -107,13 +107,15 @@ GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", 
 # Jenis akun yang wajar per tipe kategori: belanja barang/jasa → beban, HPP, atau persediaan/aset
 SPEND_ACCOUNT_TYPES = ("expense", "cogs", "asset")
 _CATEGORY_ACCOUNT_TYPES = {"item": SPEND_ACCOUNT_TYPES, "expense": SPEND_ACCOUNT_TYPES, "revenue": ("revenue",)}
-_RECEIVABLE_KEYS = {"cards_receivable": "piutang kartu", "marketplace_receivable": "piutang marketplace",
-                    "ar_receivable": "piutang usaha", "employee_advance_receivable": "piutang kasbon karyawan"}
+_NOT_SPEND_KEYS = {"cards_receivable": "piutang kartu", "marketplace_receivable": "piutang marketplace",
+                   "ar_receivable": "piutang usaha", "employee_advance_receivable": "piutang kasbon karyawan",
+                   "input_vat": "PPN Masukan", "accumulated_depreciation": "akumulasi penyusutan"}
 
 
 async def money_accounts() -> dict[str, str]:
-    """{id akun: sebutan} akun penampung uang atau tagihan (kas, bank, piutang) menurut rekening, metode bayar, kode, dan
-    pemetaan akun. Tidak boleh menjadi akun belanja: jurnalnya mendebit dan mengkredit akun yang sama."""
+    """{id akun: sebutan} akun aset yang bukan akun belanja: penampung uang atau tagihan (kas, bank, piutang; jurnalnya
+    mendebit dan mengkredit akun yang sama), PPN Masukan, dan akumulasi penyusutan. Dibaca dari rekening, metode bayar,
+    kode, dan pemetaan akun."""
     from core.exceptions import AuroraException
     from services import gl_mapping
     from services.cashflow_service import _cash_coa_ids
@@ -125,7 +127,7 @@ async def money_accounts() -> dict[str, str]:
     except AuroraException:     # pemetaan akun belum diatur
         return out
     for k, v in mapping.items():
-        if label := _RECEIVABLE_KEYS.get(str(k).split(".", 1)[0]):
+        if label := _NOT_SPEND_KEYS.get(str(k).split(".", 1)[0]):
             out.update(dict.fromkeys(filter(None, v.values() if isinstance(v, dict) else [v]), label))
     return out
 

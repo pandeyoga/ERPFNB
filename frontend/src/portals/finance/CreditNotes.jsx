@@ -151,8 +151,8 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
             <Label htmlFor={`${tid}-source`}>{cfg.sourceLabel}{kind === "sales_refund" ? " (opsional)" : ""}</Label>
             <SimpleSelect id={`${tid}-source`} value={form.source_id} onValueChange={pickSource} testId={`${tid}-source`}
               options={[{ value: "", label: kind === "sales_refund" ? "— tanpa referensi —" : "— pilih —" },
-                ...sources.map((s) => ({ value: s.id,
-                  label: `${s.doc_no || "—"} · ${s.party || ""} · ${ROOM[kind]} ${fmtRp(s.creditable)}` }))]} />
+                ...sources.map((s) => ({ value: s.id, disabled: !!s.blocked,
+                  label: `${s.doc_no || "—"} · ${s.party || ""} · ${s.blocked || `${ROOM[kind]} ${fmtRp(s.creditable)}`}` }))]} />
             {src && kind !== "sales_refund" && (
               <p className="text-xs text-muted-foreground" data-testid={`${tid}-source-info`}>
                 Total {fmtRp(src.total)} · sisa tagihan {fmtRp(src.outstanding)} · {ROOM[kind]} {fmtRp(src.creditable)}

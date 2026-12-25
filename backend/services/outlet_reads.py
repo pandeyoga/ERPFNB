@@ -138,10 +138,10 @@ async def find_sales_to_fix(*, outlet: Any = None, limit: int = 0) -> list[dict]
                                                "rejected_reason": 1, "reopened_reason": 1}).sort([("sales_date", -1)]).to_list(limit or None)
 
 
-async def find_reopened_sales(*, month: str) -> list[dict]:
+async def find_reopened_sales(*, month: Optional[str] = None, outlet: Any = None) -> list[dict]:
     """M-462: hari yang pernah disahkan, dibuka kembali, dan belum disahkan lagi (sedang diperbaiki, sudah diajukan, atau
     ditolak lagi). Jurnalnya sudah dibalik, jadi omzetnya tidak ada di pembukuan. Terlama dulu, dengan nama tokonya."""
-    q = _sales_q(month=month, status_not=SALES_VALIDATED)
+    q = _sales_q(month=month, outlet=outlet, status_not=SALES_VALIDATED)
     q["reopen_history.0"] = {"$exists": True}
     db = get_db()
     rows = await db.daily_sales.find(q, {"_id": 0, "id": 1, "outlet_id": 1, "sales_date": 1, "status": 1}) \

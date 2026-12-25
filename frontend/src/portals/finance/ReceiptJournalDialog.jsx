@@ -13,7 +13,7 @@ import DataTable from "@/components/shared/DataTable";
 import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
-import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
 import useOutletScope from "@/hooks/useOutletScope";
 import { useAuth } from "@/lib/auth";
 import { fmtRp, fmtDate } from "@/lib/format";
@@ -41,7 +41,6 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState("");
   const [res, setRes] = useState(null);
-  const [coas, setCoas] = useState([]);
   const [acct, setAcct] = useState({});          // no → coa_id pilihan pengguna
   const [picked, setPicked] = useState(() => new Set());
   const [posted, setPosted] = useState({});
@@ -49,12 +48,10 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
   useEffect(() => {
     if (!open) return;
     setRes(null); setFiles([]); setAcct({}); setPicked(new Set()); setPosted({});
-    if (!coas.length) fetchAll("/master/chart-of-accounts").then((c) => setCoas((unwrap(c) || []).filter((x) => x.is_postable && x.active))).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- reset saat dialog dibuka; COA dimuat sekali
   }, [open]);
 
   const coaOpts = useMemo(() => [{ value: "", label: "— Pilih akun —" },
-    ...coas.filter((c) => ["expense", "cogs", "asset"].includes(c.type)).map((c) => ({ value: c.id, label: `${c.code} ${c.name}` }))], [coas]);
+    ...(res?.account_options || []).map((c) => ({ value: c.id, label: `${c.code} ${c.name}` }))], [res]);     // tanpa kas, bank, piutang
 
   const analyze = async () => {
     if (!files.length) { toast.error("Pilih foto/PDF struk"); return; }
@@ -62,7 +59,7 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
     try {
       const ids = [];
       for (const f of files.slice(0, 30)) ids.push((await upload(f)).id);
-      const r = unwrap(await api.post("/ai/finance/receipts/analyze", { attachment_ids: ids, payment, outlet_id: outletId || null }, { timeout: 300000 }));
+      const r = unwrap(await api.post("/ai/finance/receipts/analyze", { attachment_ids: ids, payment, outlet_id: outletId || null, with_accounts: true }, { timeout: 300000 }));
       setRes(r);
       setPicked(new Set(r.items.filter((i) => i.status === "siap" && i.journal?.lines?.[0]?.coa_id).map((i) => i.no)));
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(""); }

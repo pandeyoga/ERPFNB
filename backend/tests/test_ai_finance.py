@@ -127,6 +127,29 @@ def test_receipt_to_journal_learns_and_blocks_duplicates(db, monkeypatch):
     run(go())
 
 
+def test_receipt_never_suggests_or_offers_a_money_account(db, monkeypatch):
+    """Pola vendor lama bisa menunjuk akun kas/bank: dulu dipakai diam-diam (debit dan kredit akun yang sama)."""
+    from services import ai_service
+    from services.ai_finance import receipts
+    from services.urgent_purchase_accounts import account_options
+
+    async def fake_ocr(att, user):
+        return {"vendor_name": "Toko Uji", "receipt_date": "24/11/2026", "total": 50_000, "tax": 0, "items": [],
+                "confidence_overall": 0.95}, f"hash-{att}"
+
+    async def fake_cat(desc, amount=0, outlet_id=None, **_kw):
+        return {"gl_id": cid("1101"), "source": "rule"}
+    monkeypatch.setattr(receipts, "_ocr", fake_ocr)
+    monkeypatch.setattr(ai_service, "categorize_expense", fake_cat)
+
+    async def go():
+        [it] = (await receipts.analyze(USER, ["att-1"], payment="cash", outlet_id="o1"))["items"]
+        assert it["status"] == "perlu_cek" and it["journal"]["lines"][0]["coa_id"] is None and it["journal"]["learn"] is None
+        ids = {a["id"] for a in await account_options()}
+        assert cid("5303") in ids and not {cid("1101"), cid("1120"), cid("1121")} & ids
+    run(go())
+
+
 def test_sales_receipt_targets_and_close_checklist(db):
     from services._journal._common import resolve_receipt_target
     from services.ai_finance import close

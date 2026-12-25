@@ -671,6 +671,10 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
     elif kind == "sales_refund":
         from services import outlet_reads
         outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
+        for ds in await outlet_reads.find_reopened_sales(outlet=outlet_id or None):   # R22: disebut, belum bisa dipilih
+            out.append({"id": ds["id"], "doc_no": f"{ds['outlet_name']} {ds['sales_date']}", "party": ds["outlet_name"],
+                        "date": ds["sales_date"], "outlet_id": ds["outlet_id"], "creditable": 0,
+                        "blocked": "sedang dibuka kembali, tunggu disahkan lagi"})
         for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id or None,
                                                 projection={"_id": 0}, sort=[("sales_date", -1)], limit=120):
             done = await _sum_open({"kind": "sales_refund", "ref.id": ds["id"]})

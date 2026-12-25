@@ -12,6 +12,7 @@ from core.security import require_any_perm, require_perm
 from models.ai_in import (NonCashIn, ReceiptsAnalyzeIn, ReconAnalyzeIn, ReconApplyIn, ReconChooseIn, ReconExportIn,
                           ReconRuleIn, VendorStatementIn)
 from services.ai_finance import close, receipts, recon, settlement
+from services.urgent_purchase_accounts import account_options
 
 router = APIRouter(prefix="/api/ai/finance", tags=["ai-finance"])
 
@@ -21,8 +22,11 @@ async def analyze_receipts(payload: ReceiptsAnalyzeIn,
                            user: dict = Depends(require_any_perm("finance.journal_entry.create", "outlet.petty_cash.create"))):
     """{attachment_ids: [...], payment: cash|petty|bank|ap|<coa_id>, outlet_id?, creditable_vat?} → per lampiran: status
     (siap/perlu_cek/duplikat/gagal), hasil OCR, akun usulan & alasan, journal (body POST /api/finance/journals/manual)."""
-    return ok_envelope(await receipts.analyze(user, list(payload.attachment_ids), payment=payload.payment or "cash",
-                                              outlet_id=payload.outlet_id, creditable_vat=payload.creditable_vat))
+    res = await receipts.analyze(user, list(payload.attachment_ids), payment=payload.payment or "cash",
+                                 outlet_id=payload.outlet_id, creditable_vat=payload.creditable_vat)
+    if payload.with_accounts:       # dialog Struk → Jurnal; agen AI tidak membutuhkan seluruh daftarnya
+        res["account_options"] = await account_options()
+    return ok_envelope(res)
 
 
 @router.post("/recon/{session_id}/analyze", summary="Analisis AI sesi rekonsiliasi bank (usulan cocok & jurnal penyesuaian)")

@@ -126,6 +126,15 @@ export default function VendorScorecard() {
           <div className="text-xs text-muted-foreground">{r.vendor_code}</div>
         </div>
       ) },
+    { key: "composite_score", label: "Score", numeric: true, sortable: true,
+      render: (r) => (
+        <div className="flex items-center justify-end gap-2">
+          <div className="hidden 2xl:block w-12 h-1.5 rounded-full bg-muted overflow-hidden">
+            <div className={cn("h-full", scoreBg(r.composite_score))} style={{ width: `${r.composite_score ?? 0}%` }} />
+          </div>
+          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{fmtNumber(r.composite_score, 1)}</span>
+        </div>
+      ) },
     { key: "total_spend", label: "Spend", numeric: true, sortable: true,
       render: (r) => <span className="font-medium whitespace-nowrap">{fmtRp(r.total_spend)}</span> },
     { key: "on_time_pct", label: "On-Time", numeric: true, sortable: true,
@@ -136,15 +145,6 @@ export default function VendorScorecard() {
       render: (r) => r.defect_rate_pct != null ? fmtPct(r.defect_rate_pct, 2) : "-" },
     { key: "reject_rate_pct", label: "Ditolak", numeric: true, sortable: true,
       render: (r) => r.reject_rate_pct != null ? fmtPct(r.reject_rate_pct, 2) : "-" },
-    { key: "composite_score", label: "Score", numeric: true, sortable: true,
-      render: (r) => (
-        <div className="flex items-center justify-end gap-2">
-          <div className="w-12 h-1.5 rounded-full bg-muted overflow-hidden">
-            <div className={cn("h-full", scoreBg(r.composite_score))} style={{ width: `${r.composite_score ?? 0}%` }} />
-          </div>
-          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{fmtNumber(r.composite_score, 1)}</span>
-        </div>
-      ) },
     { key: "_chevron", label: "", render: () => <ChevronRight className="h-4 w-4 text-muted-foreground" /> },
   ];
 
