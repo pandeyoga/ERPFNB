@@ -5,7 +5,7 @@ asli. Tanpa jaringan. Service charge & insentif: `test_keputusan_p_2.py`.
 """
 import pytest
 
-from core.clock import date_label, days_ago_str, shift_period, today_str
+from core.clock import date_label, days_ago_str, period_label, shift_period, today_str
 from tests.kasbon import approved_on
 from tests.race import race, yield_db_ops
 from tests.test_p3_hr_races import app, call, db, run  # noqa: F401 — app & db = fixture
@@ -460,13 +460,27 @@ def test_m369_december_needs_every_month_of_the_year(app, db):  # noqa: F811
         await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
         r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-12"}, user=u["hrm"])
         assert r.status_code == 400 and "PPH21_YEAR_INCOMPLETE" in r.text
-        for part in ("Karyawan 1", "Jan 2026", "Nov 2026", "cara lama"):
+        for part in ("Karyawan 1", "Jan 2026 s.d. Nov 2026", "cara lama"):
             assert part in r.text, (part, r.text)
+        assert len(_pesan(r)) < 330, _pesan(r)               # menetap di formulir, jadi harus terbaca sekali pandang
         # masuk Oktober: hanya Okt & Nov yang ditagih; yang belum diposting juga menahan
         await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-05"}})
         await payroll(app, u, "2026-11")
         r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-12"}, user=u["hrm"])
         assert r.status_code == 400 and "Okt 2026" in r.text and "Sep 2026" not in r.text and "belum diposting" in r.text, r.text
+    run(go())
+
+
+def test_payroll_too_far_ahead_says_when_it_can_be_posted(app, db):  # noqa: F811
+    """Payroll beberapa bulan ke depan boleh dibuat, tetapi draf menyebut kapan baru bisa diposting."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
+        now = today_str()[:7]
+        near, far = await payroll(app, u, shift_period(now, 1)), await payroll(app, u, shift_period(now, 3))
+        note = [w for w in far["warnings"] if "bisa diposting" in w]
+        assert len(note) == 1 and period_label(shift_period(now, 2)) in note[0], far["warnings"]
+        assert not any("bisa diposting" in w for w in near["warnings"])
     run(go())
 
 

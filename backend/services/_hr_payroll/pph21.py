@@ -123,26 +123,34 @@ def missing_months(period: str, emp: dict, h: dict) -> list[str]:
     return out
 
 
+def _span(months: list[str]) -> str:
+    """Bulan berurutan ditulis "Jan 2026 s.d. Nov 2026", selain itu satu per satu."""
+    if len(months) > 2 and shift_period(months[0], len(months) - 1) == months[-1]:
+        return f"{period_label(months[0])} s.d. {period_label(months[-1])}"
+    return ", ".join(period_label(m) for m in months)
+
+
 def assert_year_complete(period: str, emps: list[dict], history: dict, forced: set) -> None:
     """M-369: PPh 21 masa pajak terakhir dihitung dari setahun penuh. Ada bulan yang tidak ada atau belum diposting →
     ditolak dengan nama & bulannya (dulu dianggap tidak berpenghasilan, sehingga pajaknya bisa Rp 0)."""
-    gaps = []
+    gaps: dict[str, list[str]] = {}        # sebab → nama; Desember biasanya satu sebab untuk semua orang
     for e in emps:
         if not is_final_period(period, e, forced):
             continue
         h = history.get(e["id"]) or _empty()
         months = missing_months(period, e, h)
-        why = [f"belum ada payroll {', '.join(period_label(m) for m in months)}"] if months else []
+        why = [f"belum ada payroll {_span(months)}"] if months else []
         if h["unposted"]:
             why.append(f"payroll {', '.join(sorted(set(h['unposted'])))} belum diposting")
         if why:
-            gaps.append(f"{e.get('full_name') or e.get('code') or e['id']} ({' dan '.join(why)})")
+            gaps.setdefault(" dan ".join(why), []).append(e.get("full_name") or e.get("code") or e["id"])
     if gaps:
-        more = f", dan {len(gaps) - 5} karyawan lain" if len(gaps) > 5 else ""
+        who = [f"{', '.join(n[:3])}{f', dan {len(n) - 3} lainnya' if len(n) > 3 else ''} ({why})" for why, n in gaps.items()]
+        more = "; dan karyawan lain" if len(who) > 3 else ""
         raise ValidationError(
-            f"Payroll {period_label(period)} belum bisa dibuat: ini masa pajak terakhir, jadi PPh 21 dihitung dari gaji setahun "
-            f"penuh, sedangkan datanya belum lengkap untuk {'; '.join(gaps[:5])}{more}. Buat dan posting payroll bulan itu dulu. "
-            "Bila bulan itu digaji di luar aplikasi ini, hitung gaji dan pajak bulan ini dengan cara lama juga.",
+            f"Payroll {period_label(period)} belum bisa dibuat: PPh 21 dihitung dari gaji setahun, sedangkan datanya belum lengkap "
+            f"untuk {'; '.join(who[:3])}{more}. Buat dan posting payroll bulan itu dulu. Bila digaji di luar aplikasi, hitung gaji "
+            "dan pajak bulan ini dengan cara lama juga.",
             code="PPH21_YEAR_INCOMPLETE", field="period")
 
 

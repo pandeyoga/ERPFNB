@@ -332,5 +332,7 @@ def test_nama_status_di_pesan_sama_dengan_layar():
     assert (status_label("variance_approved"), status_label("status_baru"), status_label(None)) == ("Selisih Disetujui", "Status baru", "—")
     raw = re.compile(r"""\{\w+(\.get\(["'](\w+_)?status["']\)|\[["'](\w+_)?status["']\])[}!:]""")
     files = [*(root / "backend/services/_inventory").glob("*.py"), root / "backend/services/inventory_service.py",
-             root / "backend/services/procurement_service.py"]
-    assert [f"{f.name}: {ln.strip()}" for f in files for ln in f.read_text(encoding="utf-8").splitlines() if raw.search(ln)] == []
+             root / "backend/services/procurement_service.py", *(root / "backend/services/_hr").glob("*.py"),
+             *(root / "backend/services/_hr_payroll").glob("*.py"), root / "backend/services/leave_service.py",
+             root / "backend/services/self_service.py"]
+    assert [f"{f.name}: {ln.strip()}" for f in files for ln in f.read_text(encoding="utf-8").splitlines() if raw.search(ln) and "ptkp_status" not in ln] == []

@@ -19,10 +19,12 @@ from core.clock import date_label, period_label, shift_period
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
+from services._journal._common import MAX_FUTURE_MONTHS
 from services._hr_payroll import overtime as overtime_mod
 from services._hr_payroll import net_pay, own_pay, pending_variable
 from services._hr_payroll import pph21 as pph21_payroll
@@ -245,7 +247,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     if dup:
         o = await db.outlets.find_one({"id": dup.get("outlet_id")}, {"_id": 0, "name": 1}) if dup.get("outlet_id") else None
         where = ((o or {}).get("name") or "toko ini") if dup.get("outlet_id") else "semua toko"
-        raise ConflictError(f"Payroll {period} untuk {where} sudah ada ({dup.get('doc_no')}, status {dup.get('status')}) — "
+        raise ConflictError(f"Payroll {period} untuk {where} sudah ada ({dup.get('doc_no')}, status {status_label(dup.get('status'))}) — "
                             "buka payroll itu, atau batalkan dulu bila ingin membuat ulang")
 
     pph21_method, pph21_warnings = await _pph21_settings(_get_val, period)
@@ -304,6 +306,10 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     # `bpjs_detail`) tetap snapshot rupiah (masukan & keluaran mesin `services/_pph21`, ekspor e-Bupot 21).
     employees: list[dict] = []
     warnings: list[str] = absent_notes + skipped_warnings + pph21_warnings
+    opens = shift_period(period, -MAX_FUTURE_MONTHS)
+    if opens > _period_now():
+        warnings.append(f"Payroll {period_label(period)} baru bisa diposting mulai {period_label(opens)}. Gaji, kasbon, dan lembur "
+                        "yang berubah sampai saat itu tidak ikut, jadi sebaiknya dibuat ulang nanti.")
     totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th", "ot"), 0)
     for e in emps:
         sm = sm_by_emp[e["id"]]
@@ -446,7 +452,7 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
     if d["status"] != "draft":
-        raise ValidationError(f"Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa disetujui lagi"))
     await own_pay.assert_can_approve(d, user)
     from services._hr.staff_pay_approval import sales_basis_lock
     net_pay.assert_no_negative_pay(d)
@@ -537,9 +543,9 @@ async def post_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
     if d["status"] in ("posting", "posted"):
-        raise ConflictError(f"Payroll sedang/sudah di-post (status {d['status']})")
+        raise ConflictError(moved_on("Payroll ini", d["status"], "tidak bisa diposting lagi"))
     if d["status"] != "approved":
-        raise ValidationError(f"Payroll harus di-approve dulu. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa diposting"))
     if read_cents(d, "total_gross") <= 0:
         raise ValidationError("Total bruto payroll 0 — tidak ada yang dijurnal. Batalkan payroll ini.")
     net_pay.assert_no_negative_pay(d)       # Utang Gaji di jurnal = Σ take home yang ditransfer
@@ -607,7 +613,7 @@ async def cancel_payroll(p_id: str, reason: str, *, user: dict) -> dict:
             raise NotFoundError("Payroll cycle tidak ditemukan")
         if d["status"] == "cancelled":  # P3 / G12: batal ganda/bersamaan → 409 (dulu 400), efek tetap satu
             raise ConflictError("Payroll sudah dibatalkan (mungkin oleh pengguna lain) — muat ulang halaman")
-        raise ValidationError(f"Hanya payroll draft/approved yang bisa dibatalkan. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa dibatalkan"))
     await _release_employees(db, p_id)  # karyawannya bisa masuk payroll lain periode ini (generate ulang)
     await self_service.release_overtime_for_payroll(p_id)  # S-08: lembur kembali bebas untuk payroll berikutnya
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="cancel", reason=reason)

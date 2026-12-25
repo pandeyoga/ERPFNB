@@ -176,8 +176,8 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
                 <AlertDescription className="text-xs space-y-1">
                   {data.unposted_variable.map((r) => <div key={r.message}>{r.message}</div>)}
                   <div>
-                    Agar ikut dibayar: batalkan payroll ini, posting nilainya di tab Service Charge atau Incentive, lalu buat
-                    ulang payroll-nya. Sesudah payroll disetujui, nilainya tidak bisa diposting lagi dan tidak pindah
+                    Agar ikut dibayar: batalkan payroll ini, minta manajer keuangan menyetujui dan memposting nilainya di
+                    Keuangan › Uang Karyawan, lalu buat ulang payroll-nya. Sesudah payroll disetujui, nilainya tidak bisa diposting lagi dan tidak pindah
                     sendiri ke bulan berikutnya.
                   </div>
                 </AlertDescription>
