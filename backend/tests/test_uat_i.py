@@ -12,6 +12,7 @@ import pytest
 from openpyxl import Workbook
 
 from tests.inprocess_api import client, fresh_db, make_user, run
+from tests.kasbon import no_advance_cap, pay_advance
 
 HR = ["hr.read", "hr.write", "hr.employee.read", "hr.payroll.read"]
 
@@ -162,10 +163,12 @@ async def _advance_world(c) -> dict:
     ub = {**ua, "id": "u-b", "role_ids": ["r-u-b"]}
     o = await _store(c, a)
     e1, e2 = await _emp(c, a, o["id"], "E1"), await _emp(c, a, o["id"], "E2")
+    await no_advance_cap()
     adv = await hr_service.create_advance({"employee_id": e1["id"], "principal": 1_500_000, "terms_months": 3,
                                            "advance_date": "2026-10-05", "reason": "Biaya sekolah"}, user=ua)
     await hr_service.submit_advance_for_approval(adv["id"], user=ua)
     await hr_service.approve_advance(adv["id"], user=ub)
+    await pay_advance(get_db(), adv["id"])
     return {"a": a, "ua": ua, "ub": ub, "o": o, "e1": e1, "e2": e2, "adv": adv}
 
 

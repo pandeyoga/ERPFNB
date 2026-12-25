@@ -267,7 +267,7 @@ export const inlineHelpRegistry = {
   },
   "hr-compensation-hub": {
     title: "Compensation",
-    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (dipotong saat payroll)\n• **Service Charge** — distribusi SC dari penjualan\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
+    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (disetujui HR, dicairkan keuangan, dipotong saat payroll)\n• **Service Charge** — distribusi SC dari penjualan\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
   },
   "hr-job-applications": {
     title: "Job Applications",

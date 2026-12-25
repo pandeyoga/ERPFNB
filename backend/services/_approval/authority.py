@@ -125,6 +125,9 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
     if denied:
         return _verdict(**base, **denied)
 
+    if entity_type == "employee_advance" and await _own_advance(entity, user):
+        return _verdict(**base, code="SELF_APPROVAL", reason="Ini kasbon Anda sendiri, jadi harus diputuskan orang lain")
+
     base["can_reject"] = True
     prior = next((c for c in entity.get("approval_chain") or []
                   if c.get("action") == "approved" and c.get("approver_id") == user["id"]), None)
@@ -138,6 +141,12 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
         return _verdict(**base, code=e.code, reason=str(e))
     warning = await _lower_step_warning(entity_type, entity, user, steps, idx, ctx) if warn else None
     return _verdict(**base, can_approve=True, sod_override=override, warning=warning)
+
+
+async def _own_advance(entity: dict, user: dict) -> bool:
+    """Kasbon milik pemutusnya sendiri, juga bila yang membuatkan pengajuannya orang lain (M-357)."""
+    from services._hr.request_notices import account_of
+    return await account_of(entity) == user["id"]
 
 
 def _step_message(step: dict, label: str) -> str:

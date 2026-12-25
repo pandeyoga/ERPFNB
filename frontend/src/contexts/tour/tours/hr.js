@@ -74,7 +74,7 @@ const hrAdvancesTour = {
     {
       target: "[data-testid='hr-advances-page']",
       title: "Employee Advances",
-      content: "Kelola **kasbon karyawan**: pengajuan, approval, dan pelunasan. Semua advance otomatis ter-journal di akun piutang karyawan.",
+      content: "Kelola **kasbon karyawan**: HR membuat dan menyetujui, lalu **keuangan mencairkan uangnya** di menu **Keuangan › Uang Karyawan**. Jurnal dan jadwal potongan baru dibuat saat uangnya dibayar.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -82,13 +82,13 @@ const hrAdvancesTour = {
     {
       target: "[data-testid='hr-adv-create']",
       title: "Buat Advance Baru",
-      content: "Isi form:\n\n\u2022 **Karyawan** — pilih dari daftar\n\u2022 **Jumlah** — nominal kasbon\n\u2022 **Alasan** — keperluan mendesak\n\u2022 **Jadwal pelunasan** — auto-deduct dari gaji",
+      content: "Isi form:\n\n\u2022 **Karyawan** — pilih dari daftar\n\u2022 **Jumlah** — nominal kasbon\n\u2022 **Alasan** — keperluan mendesak\n\u2022 **Tenor** — berapa bulan dipotong dari gaji\n\nKasbon baru ditambah sisa kasbon yang belum lunas tidak boleh melebihi batas di **Business Rules › Control limits** (bawaan 1 kali gaji pokok).",
       placement: "bottom",
     },
     {
       target: "[data-testid='hr-adv-table-card']",
       title: "Status & Tracking",
-      content: "Track pelunasan otomatis setiap bulan. Karyawan dengan outstanding advance >3 bulan akan di-flag untuk review HR.",
+      content: "**Menunggu Dicairkan** — sudah disetujui HR, uangnya belum keluar.\n**Cicilan Berjalan** — sudah dibayar, dipotong otomatis di payroll tiap bulan. Buka baris untuk melihat jadwalnya.",
       placement: "top",
       variant: "tip",
     },

@@ -188,6 +188,10 @@ export const ROUTE_PERMS = {
     "finance.refund.create",
     "finance.refund.read"
   ],
+  "/finance/staff-pay": [
+    "finance.advance.disburse",
+    "finance.staff_pay.approve"
+  ],
   "/finance/tax": [
     "finance.journal_entry",
     "finance.report"

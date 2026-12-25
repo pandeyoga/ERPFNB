@@ -1,0 +1,308 @@
+"""Paket keputusan P (pemilik, 2026-12-25): kasbon dicairkan keuangan + batasnya, gaji tengah bulan, pajak masa akhir.
+
+Lewat route asli dengan peran bawaan instalasi produksi (izin sampai lewat `ensure_rbac_grants`), data lewat produsen
+asli. Tanpa jaringan. Service charge & insentif: `test_keputusan_p_2.py`.
+"""
+import pytest
+
+from tests.race import race, yield_db_ops
+from tests.test_p3_hr_races import app, call, db, run  # noqa: F401 — app & db = fixture
+
+ROLES = {"hr": "HR_OFFICER", "hr2": "HR_OFFICER", "hrm": "HR_MANAGER", "hrm2": "HR_MANAGER", "fm": "FINANCE_MANAGER", "fm2": "FINANCE_MANAGER",
+         "fs": "FINANCE_STAFF", "om": "OUTLET_MANAGER"}
+
+
+def rp(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+async def base(mdb, *, salary: int | None = 4_000_000) -> dict:
+    """Instalasi produksi + satu orang per peran + toko + karyawan `e-1` (akun `me`) → {kunci: user}."""
+    from core import db as core_db
+    from seed import seed_production as sp
+    from services import cash_bank_service as cb, gl_mapping, hr_service
+    from services.rbac_sync import ensure_owner_role, ensure_rbac_grants
+    await sp.init_production(email="admin@contoh.com", password=sp.generate_password())
+    await ensure_owner_role()
+    await ensure_rbac_grants()
+    await gl_mapping.ensure_default_accounts()
+    gl_mapping.invalidate_cache()
+    await core_db.ensure_indexes()
+    await mdb.outlets.insert_many([
+        {"id": f"o-{i}", "code": f"T{i}", "name": f"Toko {i}", "brand_id": "b-1", "active": True, "status": "active",
+         "deleted_at": None} for i in (1, 2)])
+    out = {}
+    for key, code in ROLES.items():
+        role = await mdb.roles.find_one({"code": code, "deleted_at": None})
+        out[key] = await add_user(mdb, key, [role["id"]], outlets=["o-1"] if key == "om" else ["*"])
+    out["me"] = await add_user(mdb, "me", [], outlets=["o-1"])
+    await add_employee(mdb, "e-1", user_id=out["me"]["id"])
+    if salary:
+        await hr_service.set_salary_master("e-1", {"basic_salary": salary, "bpjs_enrolled": False,
+                                                   "ptkp_status": "TK/0"}, user=out["hrm"])
+    out["bank"] = await cb.save_account(
+        {"code": "BCA-1", "name": "BCA Operasional", "type": "bank", "bank": "BCA", "account_number": "123",
+         "gl_account_id": (await mdb.chart_of_accounts.find_one({"code": "1110"}))["id"]}, user=out["fm"])
+    return out
+
+
+async def add_user(mdb, key: str, role_ids: list, *, outlets: list) -> dict:
+    u = {"id": f"u-{key}", "email": f"{key}@contoh.com", "full_name": f"Orang {key}", "outlet_ids": outlets,
+         "role_ids": role_ids, "status": "active", "deleted_at": None}
+    await mdb.users.insert_one({**u})
+    return u
+
+
+async def add_employee(mdb, eid: str, *, outlet: str = "o-1", **kw) -> None:
+    await mdb.employees.insert_one({"id": eid, "code": eid.upper(), "full_name": f"Karyawan {eid[2:]}", "outlet_id": outlet,
+                                    "status": "active", "deleted_at": None, **kw})
+
+
+async def limit(value: dict, *, user: dict) -> None:
+    """Aturan Control limits tingkat Group lewat produsen aslinya."""
+    from services import business_rules_service as br
+    r = await br.create_rule({"rule_type": "control_limits_policy", "scope_type": "group", "scope_id": "*",
+                              "rule_data": value, "effective_from": "2026-01-01"}, user=user)
+    await br.activate_rule(r["id"], user=user)
+
+
+async def ok(app, method, path, body=None, *, user) -> dict:  # noqa: F811
+    r = await call(app, method, path, body, user=user)
+    assert r.status_code == 200, (method, path, user["id"], r.status_code, r.text[:400])
+    return r.json()["data"]
+
+
+async def ask(app, u, amount: int, *, employee: str = "e-1", terms: int = 2, by: str = "hr", submit: bool = True) -> dict:  # noqa: F811
+    a = await ok(app, "POST", "/api/hr/advances", {"employee_id": employee, "principal": amount, "terms_months": terms,
+                                                   "advance_date": "2026-12-01"}, user=u[by])
+    return await ok(app, "POST", f"/api/hr/advances/{a['id']}/submit", user=u[by]) if submit else a
+
+
+def pay_body(u, **kw) -> dict:
+    return {"bank_account_id": u["bank"]["id"], "payment_date": "2026-12-20", **kw}
+
+
+# ───────────────────────────── M-357: HR menyetujui, keuangan mencairkan ─────────────────────────────
+
+def test_m357_hr_approval_moves_no_money_until_finance_pays(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_500_000)
+        got = await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        assert got["status"] == "approved" and not got.get("disbursed_at")
+        assert await db.journal_entries.count_documents({"source_type": "employee_advance"}) == 0
+        # keuangan dikabari (tautannya halaman Finance), dan kasbonnya ada di daftar siap cair
+        for who in ("fm", "fs"):
+            n = await db.notifications.find_one({"user_id": u[who]["id"], "source_id": a["id"]})
+            assert n and n["link"].startswith("/finance/"), who
+            rows = await ok(app, "GET", "/api/hr/advances/to-pay", user=u[who])
+            assert [r["id"] for r in rows] == [a["id"]] and rows[0]["employee_name"] == "Karyawan 1"
+        # yang tidak berizin mencairkan, dan HR yang menyetujui
+        for who in ("hrm", "hr", "om"):
+            r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u[who])
+            assert r.status_code == 403, who
+        done = await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_ref="TRF-9"), user=u["fs"])
+        assert done["status"] == "repaying" and done["paid_by"] == u["fs"]["id"] and done["payment_ref"] == "TRF-9"
+        # jadwal potongan berjalan dari tanggal bayar; jurnal di tanggal itu lewat akun rekening yang dipilih
+        assert [s["period"] for s in done["schedule"]] == ["2027-01", "2027-02"]
+        je = await db.journal_entries.find_one({"source_type": "employee_advance", "source_id": a["id"]})
+        assert je["entry_date"] == "2026-12-20"
+        credit = [ln for ln in je["lines"] if ln["cr_sen"]]
+        assert [(ln["coa_id"], ln["cr_sen"]) for ln in credit] == [(u["bank"]["gl_account_id"], 150_000_000)]
+        assert not await ok(app, "GET", "/api/hr/advances/to-pay", user=u["fm"])
+        # karyawan tahu disetujui lalu uangnya keluar
+        titles = [n["title"] async for n in db.notifications.find({"user_id": "u-me", "source_id": a["id"]})]
+        assert any("disetujui" in t for t in titles) and any("dibayar" in t for t in titles), titles
+    run(go())
+
+
+def test_m357_payer_must_be_someone_else(app, db):  # noqa: F811
+    """Pencair ≠ penyetuju ≠ pemohon ≠ penerima, walau orangnya memegang semua izin (`*`)."""
+    async def go():
+        u = await base(db)
+        await db.roles.insert_one({"id": "r-all", "code": "UJI", "permissions": ["*"], "deleted_at": None})
+        boss = await add_user(db, "boss", ["r-all"], outlets=["*"])
+        other = await add_user(db, "other", ["r-all"], outlets=["*"])
+        u.update(boss=boss, other=other)
+        # penyetuju
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=boss)
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=boss)
+        assert r.status_code == 403 and "menyetujui kasbon ini" in r.text, r.text
+        # pembuat pengajuan
+        a = await ask(app, u, 500_000, by="boss")
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=other)
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=boss)
+        assert r.status_code == 403 and "membuat pengajuan" in r.text, r.text
+        # penerimanya sendiri (akun tertaut ke karyawan), juga tidak bisa menyetujui kasbonnya
+        await add_employee(db, "e-2", user_id=boss["id"])
+        from services import hr_service
+        await hr_service.set_salary_master("e-2", {"basic_salary": 4_000_000, "bpjs_enrolled": False}, user=u["hrm"])
+        a = await ask(app, u, 500_000, employee="e-2")
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=boss)
+        assert r.status_code == 403 and "kasbon Anda sendiri" in r.text, r.text
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=boss)
+        assert r.status_code == 403 and "kasbon Anda sendiri" in r.text, r.text
+        assert await db.journal_entries.count_documents({"source_type": "employee_advance"}) == 0
+        # layar menampilkan sebabnya, dan orang lain boleh
+        mine = {r["id"]: r for r in await ok(app, "GET", "/api/hr/advances/to-pay", user=boss)}[a["id"]]
+        assert mine["can_pay"] is False and "sendiri" in mine["pay_blocked"]
+        assert {r["id"]: r for r in await ok(app, "GET", "/api/hr/advances/to-pay", user=u["fs"])}[a["id"]]["can_pay"] is True
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u["fs"])
+    run(go())
+
+
+def test_m357_two_payers_at_once_pay_once(app, db, monkeypatch):  # noqa: F811
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        yield_db_ops(monkeypatch)
+        res, errs = await race(*(call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u[k])
+                                 for k in ("fm", "fs")))
+        assert not errs and sorted(r.status_code for r in res) == [200, 409], [r.text[:200] for r in res]
+        assert await db.journal_entries.count_documents({"source_type": "employee_advance", "source_id": a["id"]}) == 1
+    run(go())
+
+
+def test_m357_cancel_while_being_paid_one_wins(app, db, monkeypatch):  # noqa: F811
+    """Dicairkan tepat saat HR membatalkan: cair dengan satu jurnal, atau batal tanpa jurnal."""
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        yield_db_ops(monkeypatch)
+        res, errs = await race(
+            call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u["fs"]),
+            call(app, "POST", f"/api/hr/advances/{a['id']}/cancel", {"reason": "Karyawan batal"}, user=u["hrm"]))
+        assert not errs and sorted(r.status_code for r in res) == [200, 409], [r.text[:200] for r in res]
+        st = (await db.employee_advances.find_one({"id": a["id"]}))["status"]
+        n = await db.journal_entries.count_documents({"source_type": "employee_advance", "source_id": a["id"]})
+        assert (st, n) in (("repaying", 1), ("cancelled", 0)), (st, n)
+    run(go())
+
+
+def test_m357_payment_date_account_and_closed_period(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        url = f"/api/hr/advances/{a['id']}/disburse"
+        r = await call(app, "POST", url, pay_body(u), user=u["fs"])                       # belum disetujui HR
+        assert r.status_code == 409 and "persetujuan HR" in r.text
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        for bad in ({"payment_date": "2099-01-01"}, {"bank_account_id": "tidak-ada"}):
+            r = await call(app, "POST", url, pay_body(u, **bad), user=u["fs"])
+            assert r.status_code == 400, (bad, r.text[:200])
+        await db.accounting_periods.insert_one({"id": "p-tutup", "period": "2026-11", "status": "closed", "deleted_at": None})
+        r = await call(app, "POST", url, pay_body(u, payment_date="2026-11-30"), user=u["fs"])
+        assert r.status_code == 400 and "ditutup" in r.text, r.text[:200]
+        assert (await db.employee_advances.find_one({"id": a["id"]}))["status"] == "approved"
+        assert await db.journal_entries.count_documents({"source_type": "employee_advance"}) == 0
+        await ok(app, "POST", url, pay_body(u), user=u["fs"])
+    run(go())
+
+
+def test_m357_approved_advance_can_be_cancelled_before_payment(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        url = f"/api/hr/advances/{a['id']}/cancel"
+        assert (await call(app, "POST", url, {"reason": ""}, user=u["fs"])).status_code == 400
+        assert (await call(app, "POST", url, {"reason": "Karyawan batal"}, user=u["om"])).status_code == 403
+        got = await ok(app, "POST", url, {"reason": "Karyawan batal meminjam"}, user=u["fs"])
+        assert got["status"] == "cancelled"
+        r = await call(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u["fm"])
+        assert r.status_code == 409
+        assert await db.notifications.find_one({"user_id": "u-me", "source_id": a["id"], "title": {"$regex": "tidak jadi"}})
+        # jatahnya kembali
+        await ask(app, u, 4_000_000)
+    run(go())
+
+
+def test_m357_unpaid_advance_is_not_deducted_from_payroll(app, db):  # noqa: F811
+    """Uang belum keluar → payroll tidak memotong; sesudah dibayar, cicilan bulan depannya terpotong."""
+    async def go():
+        u = await base(db)
+        a = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+
+        async def cut() -> float:
+            c = await ok(app, "POST", "/api/hr/payroll", {"period": "2026-11"}, user=u["hrm"])
+            await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "uji coba"}, user=u["hrm"])
+            return sum(x["amount"] for e in c["employees"] for x in e.get("advance_lines") or [])
+        assert await cut() == 0
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date="2026-10-20"), user=u["fs"])
+        assert await cut() == 500_000
+    run(go())
+
+
+# ───────────────────────────── batas kasbon (Control limits) ─────────────────────────────
+
+def test_advance_cap_counts_what_is_still_owed(app, db):  # noqa: F811
+    """Bawaan 1 × gaji pokok: tepat di batas lolos, di atasnya ditolak dengan angka batasnya; sisa kasbon lain dihitung."""
+    async def go():
+        u = await base(db)
+        body = {"employee_id": "e-1", "terms_months": 2}
+        r = await call(app, "POST", "/api/hr/advances", {**body, "principal": 4_000_001}, user=u["hr"])
+        assert r.status_code == 400 and rp(4_000_000) in r.text and "1 × gaji pokok" in r.text, r.text
+        a = await ask(app, u, 3_000_000)
+        b = await ask(app, u, 4_000_000)                       # belum ada yang disetujui: masih boleh diajukan
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        r = await call(app, "POST", f"/api/hr/advances/{b['id']}/approve", {}, user=u["hrm"])   # diperiksa lagi saat disetujui
+        assert r.status_code == 400 and rp(3_000_000) in r.text and rp(1_000_000) in r.text, r.text
+        assert (await db.employee_advances.find_one({"id": b["id"]}))["status"] == "awaiting_approval"
+        # satu cicilan lunas → jatah bertambah sebesar cicilan itu
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u), user=u["fs"])
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/installments/2027-01/mark-paid", user=u["hrm"])
+        r = await call(app, "POST", "/api/hr/advances", {**body, "principal": 2_500_001}, user=u["hr"])
+        assert r.status_code == 400 and rp(2_500_000) in r.text, r.text
+        await ok(app, "POST", "/api/hr/advances", {**body, "principal": 2_500_000}, user=u["hr"])
+    run(go())
+
+
+def test_advance_cap_two_approvals_at_once_cannot_both_pass(app, db, monkeypatch):  # noqa: F811
+    async def go():
+        u = await base(db)
+        a, b = await ask(app, u, 3_000_000), await ask(app, u, 3_000_000)
+        yield_db_ops(monkeypatch)
+        res, errs = await race(call(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"]),
+                               call(app, "POST", f"/api/hr/advances/{b['id']}/approve", {}, user=u["hrm2"]))
+        assert not errs and sorted(r.status_code for r in res) == [200, 400], [r.text[:200] for r in res]
+    run(go())
+
+
+def test_advance_cap_follows_rule_and_needs_salary(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        await limit({"advance_max_salary_multiple": 1.5}, user=u["fm"])
+        body = {"employee_id": "e-1", "terms_months": 2}
+        r = await call(app, "POST", "/api/hr/advances", {**body, "principal": 6_000_001}, user=u["hr"])
+        assert r.status_code == 400 and "1,5 × gaji pokok" in r.text and rp(6_000_000) in r.text, r.text
+        await ok(app, "POST", "/api/hr/advances", {**body, "principal": 6_000_000}, user=u["hr"])
+        await add_employee(db, "e-3")
+        r = await call(app, "POST", "/api/hr/advances", {**body, "employee_id": "e-3", "principal": 1_000}, user=u["hr"])
+        assert r.status_code == 400 and "Gaji pokok Karyawan 3 belum diisi" in r.text, r.text
+    run(go())
+
+
+def test_advance_cap_can_be_switched_off(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        await limit({"advance_max_salary_multiple": None}, user=u["fm"])
+        await ok(app, "POST", "/api/hr/advances", {"employee_id": "e-1", "terms_months": 2, "principal": 90_000_000},
+                 user=u["hr"])
+    run(go())
+
+
+def test_advance_cap_also_guards_own_request(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        r = await call(app, "POST", "/api/me/advances", {"principal": 4_000_001, "terms_months": 2, "reason": "sekolah"},
+                       user=u["me"])
+        assert r.status_code == 400 and rp(4_000_000) in r.text, r.text
+        a = await ok(app, "POST", "/api/me/advances", {"principal": 4_000_000, "terms_months": 2, "reason": "sekolah"},
+                     user=u["me"])
+        assert a["status"] == "awaiting_approval"
+    run(go())

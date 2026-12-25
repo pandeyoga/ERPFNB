@@ -27,6 +27,7 @@ from core import db as core_db
 from core import tx
 from core.exceptions import ConflictError, ValidationError
 from tests.fake_tx import TxDb
+from tests.kasbon import pay_advance
 
 
 def _user(code: str) -> dict:
@@ -360,7 +361,8 @@ async def _payroll_setup() -> dict:
     adv = await advances.create_advance({"employee_id": "e-1", "principal": 600_000, "terms_months": 3,
                                          "advance_date": "2026-10-15", "reason": "Biaya sekolah"}, user=A)
     await advances.submit_advance_for_approval(adv["id"], user=A)
-    adv = await advances.approve_advance(adv["id"], user=B)
+    await advances.approve_advance(adv["id"], user=B)
+    adv = await pay_advance(db, adv["id"])
     assert adv["status"] == "repaying" and adv["schedule"][0]["period"] == "2026-11"
     p = await create_payroll({"period": "2026-11", "outlet_id": "o-1"}, user=A)
     assert p["total_advance_repayment"] == 200_000

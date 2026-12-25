@@ -15,7 +15,7 @@ import {
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
-import StatusPill from "@/components/shared/StatusPill";
+import StatusPill, { advanceStatus } from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
@@ -24,7 +24,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 
 import { fetchAll } from "@/lib/api";
@@ -50,21 +50,12 @@ export default function AdvancesList({ embedded = false }) {
   const items = data?.data || [];
   const meta = data?.meta || { total: 0, per_page: 50 };
 
-  // Master data — employees & payment methods (rarely changes; cache 5min)
+  // Master data — employees (rarely changes; cache 5min)
   const { data: employees = [] } = useQuery({
     queryKey: ["master", "employees", { per_page: 200 }],
     queryFn: async () => {
       const r = await fetchAll("/master/employees");
       return (unwrap(r) || []).filter((x) => x.status === "active");
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-
-  const { data: paymentMethods = [] } = useQuery({
-    queryKey: ["master", "payment-methods", { per_page: 50 }],
-    queryFn: async () => {
-      const r = await fetchAll("/master/payment-methods");
-      return unwrap(r) || [];
     },
     staleTime: 5 * 60 * 1000,
   });
@@ -89,11 +80,11 @@ export default function AdvancesList({ embedded = false }) {
     if (!(await confirmApprove({
       label: "Kasbon", title: it.doc_no || "Kasbon", party: it.employee_name, amount: Number(it.principal || 0),
       step: d.stepLabel, nextStep: d.nextStepLabel, warning: d.warning,
-      effect: d.nextStepLabel ? null : "Jurnal pencairan & jadwal potongan langsung dibuat.",
+      effect: d.nextStepLabel ? null : "Uangnya belum keluar: kasbon ini menunggu dicairkan keuangan, dan mereka dikabari.",
     }))) return;
     try {
       await api.post(`/hr/advances/${it.id}/approve`, { note: "approved" });
-      toast.success("Approval step disetujui");
+      toast.success(d.nextStepLabel ? "Tahap ini disetujui" : "Kasbon disetujui, menunggu dicairkan keuangan");
       await refetch();
     } catch (e) {
       toast.error(unwrapError(e));
@@ -127,6 +118,21 @@ export default function AdvancesList({ embedded = false }) {
     }
   };
 
+  const handleCancelApproved = async (it) => {
+    const reason = await promptDialog({
+      title: "Batalkan kasbon ini?", label: "Alasan", confirmText: "Batalkan Kasbon", testId: "hr-adv-cancel-dialog",
+      description: `${it.doc_no} · ${it.employee_name || "-"} · ${fmtRp(it.principal || 0)}. Uangnya belum dicairkan keuangan.`,
+    });
+    if (!reason) return;
+    try {
+      await api.post(`/hr/advances/${it.id}/cancel`, { reason });
+      toast.success("Kasbon dibatalkan");
+      await refetch();
+    } catch (e) {
+      toast.error(unwrapError(e));
+    }
+  };
+
   // Backend hanya menerima approve dari status submitted/awaiting_approval
   // (draft wajib diajukan dulu), jadi tombol Setujui tidak ditampilkan untuk draft.
   // Aksi baris: maks. 1 tombol + "⋯" (DESIGN_SYSTEM §10.1) — sebelumnya Setujui + Tolak terpotong di tepi tabel.
@@ -142,6 +148,9 @@ export default function AdvancesList({ embedded = false }) {
         items={[{
           label: "Tolak", icon: XCircle, destructive: true, hidden: !mayReject,
           onSelect: () => { setRejectReason(""); setRejectFor(it); }, testId: `hr-adv-reject-${it.id}`,
+        }, {
+          label: "Batalkan", icon: XCircle, destructive: true, hidden: it.status !== "approved" || !canApprove,
+          onSelect: () => handleCancelApproved(it), testId: `hr-adv-cancel-${it.id}`,
         }]}
       />
     );
@@ -156,7 +165,7 @@ export default function AdvancesList({ embedded = false }) {
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="hr-advances-page">
       <PageHeader icon={Wallet} title="Advances"
-          subtitle="Kasbon karyawan & jadwal cicilan — dipotong otomatis saat payroll di-post"
+          subtitle="Kasbon karyawan & jadwal cicilan. HR menyetujui, keuangan mencairkan, lalu dipotong saat payroll di-post"
           actions={createBtn} />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2">
@@ -168,6 +177,7 @@ export default function AdvancesList({ embedded = false }) {
               <SelectItem value="all">Semua status</SelectItem>
               <SelectItem value="draft">Draft</SelectItem>
               <SelectItem value="awaiting_approval">Menunggu Approval</SelectItem>
+              <SelectItem value="approved">Menunggu Dicairkan</SelectItem>
               <SelectItem value="repaying">Cicilan Berjalan</SelectItem>
               <SelectItem value="settled">Lunas</SelectItem>
               <SelectItem value="rejected">Ditolak</SelectItem>
@@ -185,7 +195,7 @@ export default function AdvancesList({ embedded = false }) {
             { key: "principal", label: "Principal", numeric: true, sortable: true, render: it => <span className="whitespace-nowrap">{fmtRp(it.principal)}</span> },
             { key: "terms_months", label: "Tenor", align: "center", sortable: true, render: it => `${it.terms_months}×` },
             { key: "monthly_installment", label: "Cicilan/Bln", numeric: true, sortable: true, render: it => <span className="whitespace-nowrap">{fmtRp(it.monthly_installment)}</span> },
-            { key: "status", label: "Status", align: "center", sortable: true, render: it => <StatusPill status={it.status} /> },
+            { key: "status", label: "Status", align: "center", sortable: true, render: it => <StatusPill status={advanceStatus(it.status)} /> },
           ]}
           rows={items}
           loading={loading}
@@ -237,7 +247,6 @@ export default function AdvancesList({ embedded = false }) {
         onOpenChange={setShowForm}
         employees={employees}
         outlets={outlets}
-        paymentMethods={paymentMethods}
         onCreated={async () => { setShowForm(false); await refetch(); }}
       />
     </div>
@@ -269,10 +278,10 @@ function AdvanceSchedule({ it }) {
   );
 }
 
-function AdvanceFormDialog({ open, onOpenChange, employees, outlets, paymentMethods, onCreated }) {
+function AdvanceFormDialog({ open, onOpenChange, employees, outlets, onCreated }) {
   const [form, setForm] = useState({
     employee_id: "", outlet_id: "", principal: "", terms_months: 4,
-    advance_date: todayJakartaISO(), payment_method_id: "", reason: "",
+    advance_date: todayJakartaISO(), reason: "",
   });
   const [submitting, setSubmitting] = useState(false);
 
@@ -296,13 +305,12 @@ function AdvanceFormDialog({ open, onOpenChange, employees, outlets, paymentMeth
         principal: Number(form.principal),
         terms_months: Number(form.terms_months) || 1,
         advance_date: form.advance_date,
-        payment_method_id: form.payment_method_id || undefined,
         reason: form.reason || undefined,
       };
       await api.post("/hr/advances", payload);
       toast.success("Kasbon dibuat (status: draft)");
       setForm({ employee_id: "", outlet_id: "", principal: "", terms_months: 4,
-                advance_date: todayJakartaISO(), payment_method_id: "", reason: "" });
+                advance_date: todayJakartaISO(), reason: "" });
       await onCreated();
     } catch (e) {
       toast.error(unwrapError(e));
@@ -338,23 +346,11 @@ function AdvanceFormDialog({ open, onOpenChange, employees, outlets, paymentMeth
               </SelectContent>
             </Select>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="hr-adv-date">Tanggal *</Label>
-              <Input id="hr-adv-date" type="date" value={form.advance_date}
-                     onChange={(e) => setForm(f => ({ ...f, advance_date: e.target.value }))}
-                     data-testid="hr-adv-date" />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="hr-adv-payment-method">Metode Pembayaran</Label>
-              <Select value={form.payment_method_id || "none"} onValueChange={(v) => setForm(f => ({ ...f, payment_method_id: v === "none" ? "" : v }))}>
-                <SelectTrigger id="hr-adv-payment-method" data-testid="hr-adv-payment-method"><SelectValue placeholder="Cash default" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Cash default</SelectItem>
-                  {paymentMethods.map(p => (<SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>))}
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="space-y-1">
+            <Label htmlFor="hr-adv-date">Tanggal *</Label>
+            <Input id="hr-adv-date" type="date" value={form.advance_date}
+                   onChange={(e) => setForm(f => ({ ...f, advance_date: e.target.value }))}
+                   data-testid="hr-adv-date" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

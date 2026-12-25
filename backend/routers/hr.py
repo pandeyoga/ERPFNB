@@ -12,7 +12,7 @@ from core.security import (
     require_perm,
     scoped_outlet_ids,
 )
-from models.money_in import AdvanceCreateIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import AdvanceCreateIn, AdvanceDisburseIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
     PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
@@ -103,6 +103,13 @@ async def list_advances(
     return ok_envelope(await approval_service.attach_viewer("employee_advance", items, user), meta)
 
 
+@router.get("/advances/to-pay")
+async def list_advances_to_pay(paid: bool = False,
+                               user: dict = Depends(require_perm("finance.advance.disburse"))):
+    """Untuk keuangan: kasbon yang disetujui HR dan menunggu dicairkan (`paid=true`: yang terakhir dicairkan)."""
+    return ok_envelope(await hr_service.list_to_pay(user=user, paid=paid, outlet_ids=scoped_outlet_ids(user)))
+
+
 @router.get("/advances/{adv_id}")
 async def get_advance(adv_id: str,
                       user: dict = Depends(require_perm("hr.advance.read"))):
@@ -132,6 +139,22 @@ async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.approve_advance(
         adv_id, user=user, note=body.note))
+
+
+@router.post("/advances/{adv_id}/disburse")
+async def disburse_advance(adv_id: str, body: AdvanceDisburseIn,
+                           user: dict = Depends(require_perm("finance.advance.disburse"))):
+    """M-357: keuangan memilih rekening & tanggal lalu menandai kasbon dibayar (jurnal + jadwal potongan)."""
+    await _advance(adv_id, user)
+    return ok_envelope(await hr_service.disburse_advance(adv_id, body.to_payload(), user=user))
+
+
+@router.post("/advances/{adv_id}/cancel")
+async def cancel_approved_advance(adv_id: str, body: ReasonIn,
+                                  user: dict = Depends(require_any_perm("hr.advance.approve", "finance.advance.disburse"))):
+    """Batalkan kasbon yang sudah disetujui tetapi uangnya belum keluar."""
+    await _advance(adv_id, user)
+    return ok_envelope(await hr_service.cancel_approved_advance(adv_id, user=user, reason=body.reason))
 
 
 @router.post("/advances/{adv_id}/reject")

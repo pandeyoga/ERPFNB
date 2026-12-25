@@ -90,6 +90,8 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/hr/advances/{adv_id}/submit", "kasbon"),
     ("POST", "/api/hr/advances/{adv_id}/approve", "kasbon"),
     ("POST", "/api/hr/advances/{adv_id}/reject", "kasbon"),
+    ("POST", "/api/hr/advances/{adv_id}/disburse", "kasbon"),
+    ("POST", "/api/hr/advances/{adv_id}/cancel", "kasbon"),
     ("POST", "/api/hr/advances/{adv_id}/installments/{period}/mark-paid", "kasbon"),
     ("POST", "/api/me/advances", "kasbon"),
     ("POST", "/api/me/advances/{adv_id}/cancel", "kasbon"),

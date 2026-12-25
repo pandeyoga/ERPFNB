@@ -56,6 +56,8 @@ const STATUS = {
   paid: ["Dibayar", "success"],
   settled: ["Lunas", "success"],
   repaying: ["Cicilan Berjalan", "info"],
+  to_disburse: ["Menunggu Dicairkan", "warning"],   // kasbon disetujui HR, uangnya belum dikeluarkan keuangan
+  disbursing: ["Proses Dicairkan", "info"],
   calculated: ["Dihitung", "info"],
   completed: ["Selesai", "success"],
   closed: ["Ditutup", "neutral"],
@@ -144,6 +146,9 @@ function humanize(key) {
     .map((w, i) => (ACRONYMS.has(w) ? w.toUpperCase() : i === 0 ? w[0].toUpperCase() + w.slice(1) : w))
     .join(" ");
 }
+
+/** Status kasbon untuk StatusPill: "approved" di kasbon = uangnya masih menunggu keuangan (M-357). */
+export const advanceStatus = (status) => (status === "approved" ? "to_disburse" : status);
 
 /** Label status yang sama dengan StatusPill (untuk teks/opsi filter). */
 export function statusLabel(status) {

@@ -892,9 +892,17 @@ class AdvanceCreateIn(BodyIn):
     principal: PosMoney
     terms_months: Optional[Annotated[int, Field(strict=True, ge=1, le=24)]] = None
     advance_date: OptDate = None
-    payment_method_id: Optional[Id] = None
+    payment_method_id: Optional[Id] = None      # tidak dipakai lagi: rekeningnya dipilih keuangan saat mencairkan (M-357)
     reason: Optional[Text] = None
     notes: Optional[Text] = None
+
+
+class AdvanceDisburseIn(BodyIn):
+    """POST /api/hr/advances/{id}/disburse — keuangan menandai kasbon dibayar. `reason` = alasan bila saldo rekening kurang."""
+    bank_account_id: ReqId
+    payment_date: OptDate = None
+    payment_ref: Optional[Short] = None
+    reason: Optional[Text] = None
 
 
 class VoucherIssueIn(BodyIn):

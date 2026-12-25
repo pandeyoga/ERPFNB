@@ -90,6 +90,11 @@ for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["execu
                       "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
     GRANTS.setdefault(_role, []).extend(_perms)
 
+# Keputusan pemilik 2026-12-25 (M-357, M-365, SC): HR menghitung/menyetujui, uangnya disetujui & dikeluarkan keuangan.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.advance.disburse", "finance.staff_pay.approve"],
+                      "FINANCE_STAFF": ["finance.advance.disburse"]}.items():
+    GRANTS.setdefault(_role, []).extend(_perms)
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {
