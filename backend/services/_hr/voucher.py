@@ -168,11 +168,8 @@ async def _assert_usable(v: dict, *, on: str) -> None:
     problem = await why_unusable(v, on=on)
     if not problem:
         return
-    if problem[0] == "expired" and v["status"] == "issued" and _is_expired(v, _today()):
-        try:
-            await claim_transition("vouchers", v["id"], "issued", "expired")
-        except ConflictError:
-            pass
+    if problem[0] == "expired":
+        await expire_due_vouchers(code=v["code"])
     raise (ConflictError if problem[0] == "used" else ValidationError)(problem[1])
 
 
@@ -218,7 +215,8 @@ async def redeem_in_sales(sales: dict, post_sales: Callable[[], Awaitable[dict]]
 
 async def release_from_sales(sales: dict, *, user: dict) -> None:
     """M-462: laporan yang dibuka kembali memegang vouchernya sampai disahkan lagi. Kode yang dihapus atau diganti saat
-    diperbaiki dilepas di sini: jurnal pemakaiannya dibalik di tanggal penjualan dan voucher bisa dipakai lagi."""
+    diperbaiki dilepas di sini: jurnal pemakaiannya dibalik di tanggal penjualan dan voucher bisa dipakai lagi, kecuali
+    masa berlakunya sudah lewat."""
     from services._finance.journals import reverse_journal
     held = await get_db().vouchers.find({"redeemed_ref": sales["id"], "status": "redeemed", "deleted_at": None,
                                          "code": {"$ne": sales.get("voucher_code")}}, {"_id": 0}).to_list(None)
@@ -227,10 +225,12 @@ async def release_from_sales(sales: dict, *, user: dict) -> None:
             je = v.get("journal_entry_redeem_id")
             rev = await reverse_journal(je, user=user, reason=f"Voucher {v['code']} dilepas dari laporan penjualan",
                                         allow_sources=("voucher_redeem",), entry_date=sales["sales_date"]) if je else None
+            late = _is_expired(v, _today())             # dilepas sesudah masa berlakunya: tidak bisa dipakai lagi
             await claim_transition(
-                "vouchers", v["id"], "redeemed", "issued", extra_filter={"redeemed_ref": sales["id"]},
+                "vouchers", v["id"], "redeemed", "expired" if late else "issued", extra_filter={"redeemed_ref": sales["id"]},
                 set_fields={**dual("redeemed_amount", 0), "redeemed_at": None, "redeemed_outlet_id": None, "redeemed_ref": None,
-                            "redeemed_by": None, "journal_entry_redeem_id": None, "updated_at": _now()},
+                            "redeemed_by": None, "journal_entry_redeem_id": None, "updated_at": _now(),
+                            **({"expired_at": _now(), "expired_by": "system"} if late else {})},
                 push={"release_history": {"at": _now(), "by": user["id"], "sales_id": sales["id"],
                                           "reversal_je_id": (rev or {}).get("id")}})
         await run_in_transaction(_write)
@@ -268,11 +268,12 @@ def _is_expired(v: dict, today: str) -> bool:
         return False
 
 
-async def expire_due_vouchers(*, today: Optional[str] = None) -> dict:
+async def expire_due_vouchers(*, today: Optional[str] = None, code: Optional[str] = None) -> dict:
     """Tandai voucher `issued` yang lewat `expire_date` menjadi `expired` — dijalankan job harian `voucher_expiry_check`
     (L-55 / R2-18, audit data 2026-12-12: dulu hanya ditandai saat redeem dicoba, sehingga daftar & laporan voucher
     "beredar" memuat voucher mati). Atomik per dokumen (filter `status: issued`): voucher yang sedang/sudah di-redeem
-    tidak tersentuh, dan redeem bersamaan tetap satu pemenang (`claimed` di `redeem_voucher`).
+    tidak tersentuh, dan redeem bersamaan tetap satu pemenang (`claimed` di `redeem_voucher`). Yang dipegang laporan
+    penjualan dilewati: tamunya sudah memakainya, tinggal disahkan Finance. `code` = hanya voucher itu.
 
     Tanpa jurnal: semua tujuan voucher HR (marketing/customer_comp/staff/replacement) adalah voucher GRATIS — tidak ada
     pendapatan diterima di muka, jadi tidak ada breakage (PSAK 72 hanya untuk voucher yang dijual). Akrual beban saat
@@ -281,9 +282,11 @@ async def expire_due_vouchers(*, today: Optional[str] = None) -> dict:
     from core.clock import today_str
     today = (today or today_str())[:10]
     db = get_db()
-    ids = [d["id"] async for d in db.vouchers.find(
-        {"status": "issued", "deleted_at": None, "expire_date": {"$type": "string", "$gt": "", "$lt": today}},
-        {"_id": 0, "id": 1, "expire_date": 1}) if _is_expired(d, today)]
+    held = await outlet_reads.codes_held_by_sales()
+    q = {"status": "issued", "deleted_at": None, "expire_date": {"$type": "string", "$gt": "", "$lt": today},
+         **({"code": code} if code else {})}
+    ids = [d["id"] async for d in db.vouchers.find(q, {"_id": 0, "id": 1, "code": 1, "expire_date": 1})
+           if _is_expired(d, today) and d["code"] not in held]
     if not ids:
         return {"expired": 0}
     res = await db.vouchers.update_many(

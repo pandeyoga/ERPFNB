@@ -96,6 +96,14 @@ async def awaiting_sales_with_voucher(code: str) -> Optional[dict]:
     return s
 
 
+async def codes_held_by_sales() -> list[str]:
+    """Kode voucher di laporan penjualan yang belum disahkan (draf, diajukan, ditolak, dibuka kembali). Tamunya sudah memakai
+    voucher itu pada tanggal penjualannya, jadi selama dipegang laporan tidak ditandai kedaluwarsa."""
+    q = _sales_q(status_not=SALES_VALIDATED)
+    q["voucher_code"] = {"$nin": [None, ""]}
+    return await get_db().daily_sales.distinct("voucher_code", q)
+
+
 async def _outlet_name(outlet_id: Optional[str]) -> str:
     return ((await get_db().outlets.find_one({"id": outlet_id}, {"name": 1})) or {}).get("name") or "" if outlet_id else ""
 

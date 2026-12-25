@@ -201,7 +201,7 @@ async def list_customer_vouchers(
     Used by Voucher Redemption Station to show a customer's available rewards.
     """
     # Auto-expire overdue vouchers first (atomik per dokumen, di voucher_service)
-    docs = await voucher_service.pending_customer_vouchers(customer_id, now=datetime.now(timezone.utc))
+    docs = await voucher_service.pending_customer_vouchers(customer_id)
     benefits = await redemption_benefits(docs)
 
     results = []

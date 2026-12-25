@@ -5,7 +5,7 @@ import { ArrowLeft, Zap, Search, Award, ShoppingBag, CheckCircle2 } from "lucide
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, isoDateJakarta } from "@/lib/format";
 import axios from "axios";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -228,7 +228,7 @@ export default function LoyaltyRewards() {
     try {
       const res = await axios.get(`${API_URL}/api/loyalty/rewards/my/redemptions`, { withCredentials: true });
       setMyCodes((res.data || []).filter((r) => r.status === "pending" && r.voucher_code
-        && (!r.expires_at || new Date(r.expires_at) > new Date())));
+        && (!r.expires_at || isoDateJakarta(new Date(r.expires_at)) >= isoDateJakarta())));
     } catch { /* katalog tetap tampil; kode bisa ditanyakan ke kasir */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- token = pemicu muat ulang saat sesi loyalty berganti
   }, [token]);
