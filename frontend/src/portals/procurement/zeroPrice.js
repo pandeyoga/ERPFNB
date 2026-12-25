@@ -2,6 +2,7 @@
  *  Barang yang belum pernah dibeli tetap tanpa harga: nilai dokumennya tidak diketahui dan naik ke penyetuju tertinggi —
  *  bukan Rp 0. */
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { fmtRp } from "@/lib/format";
 
 const SOURCE_LABEL = {
   last_purchase: "harga pembelian terakhir", reference: "harga acuan", offer: "penawaran supplier", estimate: "perkiraan",
@@ -13,6 +14,12 @@ export const hasPrice = (l) => linePrice(l) > 0;
 export const priceSourceLabel = (l) => (hasPrice(l) && SOURCE_LABEL[l?.price_source]) || "";
 export const linesTotal = (lines) => (lines || []).reduce((s, l) => s + Number(l.qty || 0) * linePrice(l), 0);
 export const withoutPrice = (lines) => (lines || []).filter((l) => !hasPrice(l));
+/** Total perkiraan yang jujur: { text, note } — tanpa satu pun harga = "Belum diketahui", bukan Rp 0. */
+export const estimateTotal = (lines) => {
+  const unpriced = withoutPrice(lines).length;
+  if (unpriced && unpriced === lines.length) return { text: "Belum diketahui", note: "" };
+  return { text: fmtRp(linesTotal(lines)), note: unpriced ? `belum termasuk ${unpriced} barang tanpa harga` : "" };
+};
 export const namesOf = (lines) => {
   const names = lines.map((l) => l.item_name || l.name || "Barang tanpa nama");
   return names.slice(0, 5).join(", ") + (names.length > 5 ? `, dan ${names.length - 5} barang lain` : "");

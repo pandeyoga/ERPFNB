@@ -138,7 +138,7 @@ async def precheck_pr(
     """
     payload = body.to_payload()
     enforce_outlet_scope(user, payload.get("outlet_id") or "__missing__")
-    res = await svc.check_pr_against_budget(payload)
+    res = await svc.check_pr_against_budget(payload, preview=True)
     return ok_envelope(res)
 
 

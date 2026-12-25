@@ -27,7 +27,10 @@ jest.mock("@/hooks/useOutletScope", () => { const v = { allOutlets: [{ id: "o1",
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title }) => <h1>{title}</h1> }));
 jest.mock("@/components/shared/AIVendorRecommendation", () => ({ AIVendorRecommendationModal: () => null }));
 jest.mock("@/components/shared/ItemAutocomplete", () => ({ __esModule: true,
-  default: ({ value, onChange, dataTestId }) => <input aria-label="barang" value={value} onChange={(e) => onChange(e.target.value)} data-testid={dataTestId} /> }));
+  default: ({ value, onChange, onSelect, outletId, dataTestId }) => (<>
+    <input aria-label="barang" value={value} onChange={(e) => onChange(e.target.value)} data-testid={dataTestId} data-outlet={outletId} />
+    <button type="button" data-testid={`${dataTestId}-pilih`} onClick={() => onSelect({ id: "i1", name: "Tisu", unit: "pak", last_price: 60800 })} />
+  </>) }));
 
 const DRAF = { id: "pr1", status: "draft", source: "manual", outlet_id: "o1", request_date: "2026-12-20",
   lines: [{ item_id: "i1", item_name: "Tisu", qty: 2, unit: "pak", est_cost: 12000 }] };
@@ -35,6 +38,7 @@ const satu = (id) => screen.getAllByTestId(id)[0];
 const klik = (id) => act(async () => { fireEvent.click(screen.getByTestId(id)); });
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGet.mockReset().mockResolvedValue({ data: { data: null } });
   mockPerms = ["procurement.pr.create"]; mockId = undefined;
   mockPost.mockResolvedValue({ data: { data: { id: "pr1" } } });
   mockPut.mockResolvedValue({ data: { data: { id: "pr1" } } });
@@ -169,4 +173,35 @@ test("rincian sisa budget tidak terbaca → pesan server tetap tampil, bukan dia
   await klik("pr-submit-draft");
   expect(toast.error).toHaveBeenCalledWith("Pesanan ini melebihi sisa budget toko");
   expect(screen.queryByTestId("block-bucket")).toBeNull();
+});
+
+test("harga di form = harga server untuk toko & satuan itu; dikosongkan lagi kembali ke perkiraan, ketikan sendiri tidak diganti", async () => {
+  mockGet.mockImplementation((url, cfg) => Promise.resolve({ data: { data: url === "/procurement/line-prices"
+    ? cfg.params.item_ids.split(",").map((id, i) => ({ item_id: id, unit: cfg.params.units.split(",")[i], unit_cost: 60900, price_source: "last_purchase" })) : null } }));
+  render(<><PRForm /><ConfirmDialogHost /></>);
+  await screen.findAllByTestId("pr-line-qty-0");
+  expect(satu("pr-line-item-0")).toHaveAttribute("data-outlet", "o1");
+  await act(async () => { fireEvent.click(satu("pr-line-item-0-pilih")); });
+  expect(mockGet).toHaveBeenCalledWith("/procurement/line-prices", { scope: false, params: { outlet_id: "o1", item_ids: "i1", units: "pak" } });
+  expect(satu("pr-line-est-cost-0")).toHaveValue("60.900");                // bukan 60.800 (pembelian toko lain)
+  const harga = satu("pr-line-est-cost-0");
+  fireEvent.change(harga, { target: { value: "50000" } });
+  fireEvent.change(satu("pr-line-qty-0"), { target: { value: "2" } });
+  expect(screen.getByTestId("pr-total-est")).toHaveTextContent("100.000");
+  fireEvent.change(harga, { target: { value: "" } });
+  await act(async () => { fireEvent.blur(harga); });
+  expect(satu("pr-line-est-cost-0")).toHaveValue("60.900");
+  await klik("pr-submit");
+  expect(mockPost).toHaveBeenCalledWith("/procurement/prs", expect.objectContaining({ lines: [expect.objectContaining({ est_cost: 60900, price_source: "last_purchase" })] }));
+});
+
+test("barang yang belum pernah dibeli: total form 'Belum diketahui', bukan Rp 0", async () => {
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/line-prices" ? [{ item_id: "i1", unit: "pak", unit_cost: 0, price_source: "unknown" }] : null } }));
+  render(<PRForm />);
+  await screen.findAllByTestId("pr-line-qty-0");
+  await act(async () => { fireEvent.click(satu("pr-line-item-0-pilih")); });
+  expect(screen.getAllByTestId("pr-line-price-unknown-0")[0]).toHaveTextContent("Belum pernah dibeli");
+  expect(screen.getByTestId("pr-total-est")).toHaveTextContent("Belum diketahui");
+  const { estimateTotal } = jest.requireActual("../zeroPrice");
+  expect(estimateTotal([{ qty: 2, est_cost: 5000 }, { qty: 9 }])).toEqual({ text: expect.stringMatching(/^Rp\s10\.000$/), note: "belum termasuk 1 barang tanpa harga" });
 });
