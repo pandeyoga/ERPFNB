@@ -37,6 +37,7 @@ from core.audit import log as audit_log
 from core.clock import today_str
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from core.status_labels import moved_on
 from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, inc_pipeline, legacy_to_cents,
                         prorate, read_cents, round_sen, sen_ready, to_cents)
 from services._money.spec import mark
@@ -107,7 +108,7 @@ async def _build_ar(payload: dict) -> dict:
     if not inv:
         raise ValidationError("Pilih AR invoice", field="invoice_id")
     if inv.get("status") not in _AR_OK:
-        raise ValidationError(f"Invoice berstatus {inv.get('status')} tidak bisa dibuatkan credit note", field="invoice_id")
+        raise ValidationError(moved_on("Invoice ini", inv.get("status"), "tidak bisa dibuatkan credit note"), field="invoice_id")
     amount = _sen_in(payload.get("amount"))
     if amount <= 0:
         raise ValidationError("Nominal harus > 0", field="amount")
@@ -250,6 +251,14 @@ async def _build_ap(payload: dict) -> dict:
     return out
 
 
+def _assert_sale_final(ds: dict) -> None:
+    """Refund hanya atas penjualan yang sudah disahkan: yang dibuka kembali (M-462) angkanya masih bisa berubah."""
+    if ds.get("status") != "validated":
+        why = "sedang dibuka kembali untuk diperbaiki" if ds.get("reopen_history") else "belum disahkan keuangan"
+        raise ValidationError(f"Penjualan ini {why}. Refundnya bisa diproses sesudah penjualan itu "
+                              f"disahkan{' lagi' if ds.get('reopen_history') else ''}.", field="daily_sales_id")
+
+
 async def _build_sales(payload: dict) -> dict:
     db = get_db()
     amount = _sen_in(payload.get("amount"))
@@ -262,6 +271,7 @@ async def _build_sales(payload: dict) -> dict:
         ds = await outlet_reads.get_sales(sales_id=payload["daily_sales_id"])
         if not ds:
             raise ValidationError("Penjualan harian tidak ditemukan", field="daily_sales_id")
+        _assert_sale_final(ds)
         outlet_id, sales_date, tax_type = ds["outlet_id"], ds.get("sales_date"), ds.get("tax_type") or "pb1"
         done = await _sum_open({"kind": "sales_refund", "ref.id": ds["id"]})
         gt = legacy_to_cents(ds.get("grand_total")) or 0
@@ -300,7 +310,7 @@ async def create_note(payload: dict, *, user: dict) -> dict:
     date = normalize_entry_date(payload.get("date") or today_str())
     body = await _BUILDERS[kind](payload)
     doc = {
-        "id": str(uuid.uuid4()), "doc_no": await next_doc_no(KINDS[kind]["series"]), "kind": kind, "date": date,
+        "id": str(uuid.uuid4()), "doc_no": None, "kind": kind, "date": date,
         "reason": reason[:300], "lines": [], **body,
         "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
         "status": "draft", "required_perms": [await cb.required_perm(body["total"])],
@@ -312,6 +322,7 @@ async def create_note(payload: dict, *, user: dict) -> dict:
         await cb._assert_can_approve(user, doc["total"])
         await cb._sod("credit_note", doc, user, action="post_now")
         await cb.require_funds(refund_out(doc), doc["total"], user=user, reason=payload.get("low_funds_reason"))
+    doc["doc_no"] = await next_doc_no(KINDS[kind]["series"])      # paling akhir: yang ditahan di atas tidak memakan nomor
     await db.credit_notes.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="credit_note", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "kind": kind, "total": doc["total"]})
@@ -481,6 +492,9 @@ async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None
                 low_funds_reason: Optional[str] = None) -> dict:
     """Jaga saldo rekening refund (M-019), lalu posting."""
     n = await _get(nid)
+    if n["kind"] == "sales_refund" and n.get("ref"):     # penjualannya dibuka kembali tepat saat notanya dibuat
+        from services import outlet_reads
+        _assert_sale_final(await outlet_reads.get_sales(sales_id=n["ref"]["id"]) or {})
     async with cb.funds_guard(refund_out(n), n["total"], user=user, entity=("credit_note", nid),
                               reason=low_funds_reason) as low:
         return await _post_claimed(nid, user=user, from_status=from_status, note=note, extra=cb.low_funds_fields(n, low))
@@ -525,7 +539,7 @@ async def _post_claimed(nid: str, *, user: dict, from_status, note: Optional[str
 async def submit_note(nid: str, *, user: dict) -> dict:
     n = await _get(nid)
     if n["status"] != "draft":
-        raise ConflictError(f"Hanya draft yang bisa diajukan (sekarang {n['status']})")
+        raise ConflictError(moved_on("Nota ini", n["status"], "tidak bisa diajukan lagi"))
     await claim_transition("credit_notes", nid, "draft", "submitted", set_fields={"submitted_at": _now()})
     return serialize(await get_db().credit_notes.find_one({"id": nid}, {"_id": 0}))
 
@@ -534,7 +548,7 @@ async def approve_note(nid: str, *, user: dict, note: Optional[str] = None,
                        low_funds_reason: Optional[str] = None) -> dict:
     n = await _get(nid)
     if n["status"] not in ("submitted", "draft"):
-        raise ConflictError(f"Nota berstatus {n['status']} tidak bisa disetujui")
+        raise ConflictError(moved_on("Nota ini", n["status"], "tidak bisa disetujui"))
     await cb._assert_can_approve(user, n["total"])
     override = await cb._sod("credit_note", n, user)   # P2-5: pembuat ≠ penyetuju
     out = await _post(nid, user=user, from_status=("submitted", "draft"), note=note, low_funds_reason=low_funds_reason)
@@ -546,7 +560,7 @@ async def approve_note(nid: str, *, user: dict, note: Optional[str] = None,
 async def reject_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
     n = await _get(nid)
     if n["status"] != "submitted":
-        raise ConflictError(f"Hanya nota yang menunggu persetujuan bisa ditolak (sekarang {n['status']})")
+        raise ConflictError(moved_on("Nota ini", n["status"], "tidak bisa ditolak"))
     if not (reason or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
     await cb._assert_can_approve(user, n["total"])
@@ -559,7 +573,7 @@ async def void_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
     db = get_db()
     n = await _get(nid)
     if n["status"] in ("void", "rejected"):
-        raise ConflictError(f"Nota sudah {n['status']}")
+        raise ConflictError(moved_on("Nota ini", n["status"], "tidak bisa dibatalkan"))
     if not (reason or "").strip():
         raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
     base = {"void_reason": reason.strip(), "voided_by": user["id"]}

@@ -351,14 +351,13 @@ async def _notify_senders(draft: dict) -> None:
     from services._approval.notifications import _push_approval_notif
     from services._approval.permissions import involved_in
     from services._ar.draft import DRAFT_LINK
-    from utils.rupiah import rp
     senders = await users_with_any_perm(["finance.ar.send"],
                                         projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
     for u in senders:
         if u["id"] not in involved_in(draft) and has_group_scope(u):       # Piutang = modul tingkat Group (routers/ar.py)
             await _push_approval_notif(
                 user_id=u["id"], type_="warn", title=f"Invoice {draft['invoice_no']} menunggu Anda kirim",
-                body=f"{draft.get('customer_name') or 'Pelanggan'} · {rp(draft.get('total_amount'))}",
+                body=f"{draft.get('customer_name') or 'Pelanggan'}. Buka drafnya untuk memeriksa isi dan nominalnya, lalu kirim.",
                 entity_type="ar_invoice", entity_id=draft["id"], link=DRAFT_LINK.format(draft["id"]))
 
 
