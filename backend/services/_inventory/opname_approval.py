@@ -170,10 +170,10 @@ async def assert_not_counted(doc: dict) -> None:
 
 
 async def pending_waste(outlet_id: str, item_ids: Iterable[str]) -> list[str]:
-    """Barang terhitung yang punya catatan terbuang (toko) atau penyesuaian rusak/terbuang/kedaluwarsa (gudang) yang belum
-    disahkan: selisihnya akan ikut tampak kurang."""
+    """Barang terhitung yang punya catatan terbuang (toko) atau penyesuaian (gudang, alasan apa pun) yang belum disahkan:
+    isinya akan ikut tampak sebagai selisih."""
     want, out = set(item_ids), {}
-    async for d in get_db().adjustments.find({"outlet_id": outlet_id, "deleted_at": None, "reason": {"$in": list(MT.WASTE_REASONS)},
+    async for d in get_db().adjustments.find({"outlet_id": outlet_id, "deleted_at": None,
                                               "status": {"$in": ["submitted", "awaiting_approval"]}}, {"_id": 0, "lines": 1}):
         out.update({ln["item_id"]: ln.get("item_name") or ln["item_id"] for ln in d["lines"] if ln["item_id"] in want})
     return sorted(out.values())

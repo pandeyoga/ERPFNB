@@ -31,7 +31,7 @@ export default function SuggestPopover({ open, onClose, input, children, classNa
         onOpenAutoFocus={keepFocus} onCloseAutoFocus={keepFocus} onWheel={ownScroll} onTouchMove={ownScroll}
         onInteractOutside={(e) => { if (anchorRef.current?.contains(e.target)) e.preventDefault(); }}
         className="w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)] max-h-[min(20rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain p-0"
-        data-testid={testId}>
+        data-suggestions="" data-testid={testId}>
         {children}
       </PopoverContent>
     </Popover>

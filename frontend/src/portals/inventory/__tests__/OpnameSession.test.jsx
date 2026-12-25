@@ -238,7 +238,7 @@ test("opname bulan lalu: tanggal dihitung dan tanggal dicatat tampil terpisah, j
   expect(dlg).toHaveTextContent("Selisihnya dicatat per 30 Nov 2026 (periode November 2026, dihitung 02 Des 2026)");
   expect(screen.getByTestId("opn-submit-late")).toHaveTextContent(/1\.200\.000 dari 1 barang, yang dicatat per 05 Des 2026/);
   expect(screen.getByTestId("opn-submit-price-fix")).toHaveTextContent(/25\.000 mengurangi HPP, dicatat per 05 Des 2026/);
-  expect(screen.getByTestId("opn-submit-waste")).toHaveTextContent("Beras punya catatan barang terbuang atau rusak yang belum disahkan");
+  expect(screen.getByTestId("opn-submit-waste")).toHaveTextContent("Beras punya penyesuaian stok atau catatan barang terbuang yang belum disahkan");
 });
 
 test("barang yang bergerak sesudah dihitung disebut; 'Sudah ikut terhitung' mengirim ulang angkanya", async () => {

@@ -131,7 +131,7 @@ async def save_recipe(menu_item_id: str, payload: dict, *, user: dict) -> dict:
     lines = []
     for ln in payload.get("lines") or []:
         if not ln.get("item_id") or float(ln.get("qty") or 0) <= 0:
-            raise ValidationError("Setiap bahan butuh item_id dan qty > 0")
+            raise ValidationError("Pilih barang dan isi jumlahnya (lebih dari 0) untuk setiap bahan")
         waste = float(ln.get("waste_pct") or 0)
         if not 0 <= waste < 100:
             raise ValidationError("waste_pct harus 0–99")

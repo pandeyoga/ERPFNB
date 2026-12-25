@@ -1,6 +1,7 @@
 /** Selama isian jumlah masih bertanya ("1.500" = 1500 atau 1,5?) nilainya kosong bagi layar. Tombol lain ditahan dulu
- *  dengan penjelasan, supaya Simpan tidak mencatatnya sebagai kosong. Yang tetap jalan: jawabannya, isian lain, tautan,
- *  dan tombol keluar (Batal/Tutup).
+ *  dengan penjelasan, supaya Simpan tidak mencatatnya sebagai kosong. Yang tetap jalan: jawabannya, isian lain (juga
+ *  memilih dari daftar saran), tautan, tombol keluar (Batal/Tutup), dan jendela konfirmasi "Buang perubahan?" yang
+ *  menutupi pertanyaannya.
  */
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -11,6 +12,8 @@ export const QUESTION = { "data-qty-question": "" };
 export const hasOpenQuestion = () => !!document.querySelector("[data-qty-question]");
 
 const FIELD = "[role=combobox],[role=option],[role=checkbox],[role=radio],[role=switch]";
+/** Di luar jangkauan penahan: pertanyaannya sendiri, daftar saran (`SuggestPopover`), dan jendela `confirmDialog`. */
+const FREE = "[data-qty-question],[data-suggestions],[data-confirm]";
 const LEAVE = /^(batal|tutup|kembali|close)$/i;
 
 export function useAnswerFirst(text, inputRef) {
@@ -18,7 +21,7 @@ export function useAnswerFirst(text, inputRef) {
     if (!text) return undefined;
     const hold = (e) => {
       const el = e.type === "click" ? e.target.closest?.("button,[role=button],[role=menuitem]") : e.target;
-      if (!el || el.closest("[data-qty-question]") || el.matches(FIELD)) return;
+      if (!el || el.closest(FREE) || el.matches(FIELD)) return;
       if (LEAVE.test((el.getAttribute("aria-label") || el.textContent || "").trim())) return;
       e.preventDefault();
       e.stopImmediatePropagation();

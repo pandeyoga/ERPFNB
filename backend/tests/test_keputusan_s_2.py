@@ -321,19 +321,21 @@ def test_penyesuaian_disahkan_bersamaan_dengan_opname(app, db, monkeypatch, sumb
     run(go())
 
 
-def test_opname_menyebut_barang_rusak_dari_gudang_yang_belum_disahkan(app, db):
-    """Penyesuaian rusak dari gudang sama akibatnya dengan catatan toko: barangnya tidak terhitung dan tampak kurang."""
+def test_opname_menyebut_penyesuaian_gudang_yang_belum_disahkan(app, db):
+    """Penyesuaian gudang, apa pun alasan dan arahnya, sama akibatnya dengan catatan toko: tampak sebagai selisih, dan
+    pengesahannya ditahan begitu barangnya sudah dihitung."""
     async def go():
         for item in ("beras", "gula"):
             await buy("o1", item, 100)
 
         a = await adjust(app)
-        await adjust(app, 5, item="gula", reason="correction")                   # menambah stok: bukan barang rusak
+        g = await adjust(app, 5, item="gula", reason="correction")
         sid = await count(app, {"beras": 95, "gula": 100})
 
         async def warned():
             return (await ok(app, "GET", f"/api/inventory/opname/{sid}/submit-preview", by="staff"))["pending_waste"]
-        assert await warned() == ["Beras"]
+        assert await warned() == ["Beras", "Gula"]
+        await db.adjustments.update_one({"id": g["id"]}, {"$set": {"status": "rejected"}})
         await db.adjustments.update_one({"id": a["id"]}, {"$set": {"status": "awaiting_approval"}})      # jenjang pertama sudah setuju
         assert await warned() == ["Beras"]
         await ok(app, "POST", f"/api/inventory/adjustments/{a['id']}/approve", by="bos")

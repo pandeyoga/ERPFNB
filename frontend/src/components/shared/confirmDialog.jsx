@@ -100,7 +100,7 @@ export function ConfirmDialogHost() {
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) cancel(); }}>
-      <DialogContent className="max-w-md" data-testid={cfg.testId || (isPrompt ? "prompt-dialog" : "confirm-dialog")}>
+      <DialogContent data-confirm="" className="max-w-md" data-testid={cfg.testId || (isPrompt ? "prompt-dialog" : "confirm-dialog")}>
         <DialogHeader>
           <div className="flex items-start gap-3">
             {!isPrompt && (

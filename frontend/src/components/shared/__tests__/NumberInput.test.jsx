@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { MoneyInput, QtyInput, formatNumberText, rawNumber } from "../NumberInput";
+import SuggestPopover from "../SuggestPopover";
+import { ConfirmDialogHost, confirmDialog } from "../confirmDialog";
 
 const mockGalat = jest.fn();
 jest.mock("sonner", () => ({ toast: { error: (...a) => mockGalat(...a) } }));
@@ -125,6 +127,23 @@ test("selama jumlah masih ditanyakan, Simpan ditahan dengan penjelasan; isian la
   fireEvent.click(screen.getByText("Simpan"));
   fireEvent.submit(kotak().form);
   expect([simpan.mock.calls.length, kirim.mock.calls.length]).toEqual([1, 1]);
+});
+
+test("selama jumlah masih ditanyakan, saran barang tetap bisa dipilih dan Buang perubahan tetap jalan", async () => {
+  const pilih = jest.fn();
+  render(<><Uji Kotak={QtyInput} /><ConfirmDialogHost />
+    <SuggestPopover open onClose={() => {}} label="Saran" input={<input aria-label="barang" />}>
+      <button type="button" onClick={pilih}>Telur Ayam Negeri</button></SuggestPopover></>);
+  act(() => kotak().focus());
+  ketik("1.500");
+  mockGalat.mockClear();
+  fireEvent.click(screen.getByText("Telur Ayam Negeri"));
+  expect(pilih).toHaveBeenCalledTimes(1);
+  let jawab;
+  await act(async () => { confirmDialog({ title: "Buang perubahan?", confirmText: "Buang perubahan" }).then((v) => { jawab = v; }); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Buang perubahan" })); });
+  expect(jawab).toBe(true);
+  expect(mockGalat).not.toHaveBeenCalled();
 });
 
 test("jumlah: yang tidak meragukan tidak ditanya", () => {
