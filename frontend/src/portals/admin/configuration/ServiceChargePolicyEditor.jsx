@@ -1,7 +1,6 @@
 /** ServiceChargePolicyEditor — Dialog editor for service_charge_policy: % fields + live preview.
  * Cara membaginya tidak dipilih di sini: selalu menurut hari kerja yang diisi manajer toko (M-362, M-382).
  */
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QtyInput } from "@/components/shared/NumberInput";
 import RuleEditorShell from "./RuleEditorShell";
