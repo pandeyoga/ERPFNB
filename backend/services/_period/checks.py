@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from core.clock import today_local
+from core.clock import date_label, today_local
 from core.db import get_db
 from core.enums import OpnameStatus
 from core.money import HALF_UP, cents_to_float, to_cents
@@ -40,17 +40,30 @@ def _check(id_: str, label: str, status: str, *, count: Optional[int] = None, am
             "fix_link": fix_link, "blocker": blocker}
 
 
+def _reopened_text(rows: list[dict]) -> str:
+    days = ", ".join(f"{r['outlet_name']} {date_label(r['sales_date'])}" for r in rows[:3])
+    more = f", dan {len(rows) - 3} hari lain" if len(rows) > 3 else ""
+    return f"{days}{more} dibuka kembali dan belum disahkan lagi, jadi omzetnya belum ada di pembukuan"
+
+
 async def _module_checks(period: str) -> list[dict]:
     from services.ai_finance.close import close_items
     submitted = await outlet_reads.count_awaiting_validation(month=period)
+    reopened = await outlet_reads.find_reopened_sales(month=period)
     out = []
     for i in await close_items(period):
         status = _ITEM_STATUS[i["status"]]
         detail = i["rincian"] if status == "ok" else " · ".join(x for x in (i["judul"], i["rincian"]) if x)
+        link, sales = i["halaman"], i["key"] == "daily_sales"
+        if sales and reopened:                 # M-462: tautan membuka rincian hari pertama yang harus dibereskan
+            first = reopened[0]
+            detail = f"{_reopened_text(reopened)} · {detail}"
+            tab = "submitted" if first["status"] in ("submitted", "validating") else "rejected"
+            link = f"/finance/validation?status={tab}&id={first['id']}"
         out.append(_check(i["key"], _MODULE_LABELS.get(i["key"], i["judul"]), status, count=i["jumlah"],
-                          amount=i["nominal"], detail=detail or "Tidak ada yang tertunda", fix_link=i["halaman"],
+                          amount=i["nominal"], detail=detail or "Tidak ada yang tertunda", fix_link=link,
                           # CTL-08: setelah tutup, penjualan yang menunggu validasi tidak bisa divalidasi lagi
-                          blocker=i["key"] == "daily_sales" and submitted > 0))
+                          blocker=sales and (submitted > 0 or bool(reopened))))
     return out
 
 
