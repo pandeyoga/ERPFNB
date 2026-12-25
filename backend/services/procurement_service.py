@@ -20,7 +20,7 @@ from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
 from services._inventory.units import checked_lines, validate_line_units
 from services._money.spec import mark
-from services._procurement import pr_progress
+from services._procurement import line_prices, pr_progress
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
@@ -104,9 +104,8 @@ async def _checked_pr_lines(payload: dict) -> list[dict]:
             nama = f" ({ln['item_name']})" if ln.get("item_name") else ""
             raise ValidationError(f"Baris {i + 1}{nama}: jumlah harus lebih dari 0. Isi jumlahnya atau hapus barisnya.",
                                   field=f"lines.{i}.qty")
-        if ln.get("est_cost") is None and ln.get("unit_cost"):
-            ln["est_cost"] = ln["unit_cost"]  # SSOT-07: layar PR membaca `est_cost`
-    return (await checked_lines(lines))[0]     # M-162: satuan yang bisa diterima gudang
+    lines = (await checked_lines(lines))[0]     # M-162: satuan yang bisa diterima gudang
+    return await line_prices.fill_prices(lines, outlet_id=payload.get("outlet_id"))     # M-126: harga pembelian terakhir
 
 
 async def _check_pr_budget(pr: dict) -> None:
@@ -179,7 +178,7 @@ async def update_pr(id_: str, payload: dict, *, user: dict) -> dict:
         "outlet_id": outlet_id, "brand_id": payload.get("brand_id") or pr.get("brand_id"),
         "request_date": payload.get("request_date") or pr.get("request_date"),
         "needed_by": payload.get("needed_by"), "notes": payload.get("notes"),
-        "lines": await _checked_pr_lines(payload), "updated_by": user["id"],
+        "lines": await _checked_pr_lines({**payload, "outlet_id": outlet_id}), "updated_by": user["id"],
     }
     to = "submitted" if payload.get("status") == "submitted" else "draft"
     if to == "submitted":

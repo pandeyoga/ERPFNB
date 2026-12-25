@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from core.db import get_db
-from core.enums import GrStatus
+from core.enums import GrStatus, PoStatus
 from services.master_refs import item_labels
 from utils.query_parts import put, put_not, put_range
 
@@ -172,6 +172,21 @@ async def last_posted_gr_line_by_item(item_ids: list[str], *, outlet: Optional[s
         {"$group": {"_id": "$lines.item_id", "vendor_id": {"$first": "$vendor_id"},
                     "unit_cost": {"$first": "$lines.unit_cost"}, "unit": {"$first": "$lines.unit"}, "qty": {"$first": "$lines.qty_received"},
                     "received_date": {"$first": "$receive_date"}, "po_id": {"$first": "$po_id"}}},
+    ]).to_list(None)
+    return {r["_id"]: r for r in rows}
+
+
+async def last_sent_po_line_by_item(item_ids: list[str]) -> dict[str, dict]:
+    """PO terakhir yang sudah dikirim ke supplier per item (urut `order_date`, lalu `created_at`, menurun) — barangnya
+    mungkin belum datang: `{item_id: {vendor_id, unit_cost, unit, order_date}}`. `unit_cost` per `unit` baris PO."""
+    rows = await get_db().purchase_orders.aggregate([
+        {"$match": {"deleted_at": None, "lines.item_id": {"$in": item_ids},
+                    "status": {"$in": [PoStatus.SENT, PoStatus.PARTIAL, PoStatus.RECEIVED, PoStatus.CLOSED]}}},
+        {"$unwind": "$lines"},
+        {"$match": {"lines.item_id": {"$in": item_ids}}},
+        {"$sort": {"order_date": -1, "created_at": -1}},
+        {"$group": {"_id": "$lines.item_id", "vendor_id": {"$first": "$vendor_id"}, "unit_cost": {"$first": "$lines.unit_cost"},
+                    "unit": {"$first": "$lines.unit"}, "order_date": {"$first": "$order_date"}}},
     ]).to_list(None)
     return {r["_id"]: r for r in rows}
 

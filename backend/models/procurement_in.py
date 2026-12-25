@@ -54,6 +54,8 @@ class PrLineIn(BodyIn):
     est_cost: Optional[Money] = None             # PRForm
     estimated_price: Optional[Money] = None      # draf restock AI
     unit_cost: Optional[Money] = None
+    # M-126: asal harga perkiraan server (kosong = harga diketik pembuatnya); dari riwayat → dihitung ulang tiap disimpan
+    price_source: _choice("last_purchase", "reference", "offer", "estimate", "unknown") = None
     notes: Optional[Text] = None
     note: Optional[Text] = None                  # KDO/BDO
 
