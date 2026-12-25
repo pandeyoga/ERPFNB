@@ -91,6 +91,51 @@ def test_revenue_is_the_profit_and_loss_figure_on_every_screen(db, app):  # noqa
     run(go())
 
 
+def test_sales_reports_explain_revenue_without_a_store(db, app):  # noqa: F811
+    """Laporan per toko lebih kecil dari Laba Rugi bila ada pendapatan tanpa toko: selisihnya disebut, bukan dibiarkan."""
+    import io
+
+    from openpyxl import load_workbook
+    from services._finance.journals import post_manual_journal
+    from tests.test_p2_finance_controls import SOLO
+
+    async def income(ctx, amount, outlet=None):
+        await post_manual_journal({"entry_date": "2026-12-20", "description": "Pendapatan sewa", "lines": [
+            {"coa_id": ctx["coa"]["1110"], "dr": amount, "cr": 0},
+            {"coa_id": ctx["coa"]["4001"], "dr": 0, "cr": amount, **({"dim_outlet": outlet} if outlet else {})}]}, user=SOLO)
+
+    async def preview(uid="eks", more=""):
+        r = await _get(app, f"/api/reports/sales/daily-sales?date_from=2026-12-01&date_to=2026-12-31{more}", _u(uid))
+        assert r.status_code == 200, r.text
+        return r.json()["meta"]
+
+    async def last_line(path):
+        r = await _get(app, f"/api/reports/{path}?date_from=2026-12-01&date_to=2026-12-31", _u("eks"))
+        assert r.status_code == 200, r.text
+        ws = load_workbook(io.BytesIO(r.content)).active
+        return next(v for v in (ws.cell(row=i, column=1).value for i in range(ws.max_row, 0, -1)) if v)
+
+    async def go():
+        ctx = await _shops(db)
+        await _sell(db, O1, "2026-12-20", 1_000_000)
+        assert (await preview())["outside_note"] is None                # sama dengan Laba Rugi → tidak ada yang perlu dijelaskan
+        await income(ctx, 300_000)
+        note = "Revenue di Laba Rugi Rp 1.300.000. Tidak termasuk di laporan ini: Rp 300.000 pendapatan tanpa toko (Pusat)."
+        assert (await preview())["outside_note"] == note
+        assert await last_line("sales/daily-sales.xlsx") == note and await last_line("outlet/performance.xlsx") == note
+        await income(ctx, 50_000, O1)
+        assert (await preview())["outside_note"].endswith(
+            "Rp 300.000 pendapatan tanpa toko (Pusat) dan Rp 50.000 pendapatan toko dari jurnal, bukan penjualan harian.")
+        # laporan yang memang disaring atau pembaca satu toko: angka Group tidak ikut bocor
+        assert (await preview(more=f"&outlet_ids={O1}"))["outside_note"] is None
+        assert (await preview("satu"))["outside_note"] is None
+        await db.roles.insert_one({"id": "r-beli", "code": "UJI_BELI", "deleted_at": None, "permissions": ["procurement.vendor.scorecard"]})
+        await db.users.insert_one({"id": "beli", "email": "beli@uji.test", "full_name": "beli", "status": "active", "is_active": True,
+                                   "deleted_at": None, "role_ids": ["r-beli"], "outlet_ids": [O1, O2, O3]})
+        assert (await preview("beli"))["outside_note"] == "Pendapatan yang dicatat tanpa toko (Pusat) tidak termasuk di laporan ini."
+    run(go())
+
+
 def test_ai_sales_metric_is_net_sales(db):  # noqa: F811
     """Asisten AI: "penjualan" = net_sales; total yang dibayar tamu diberi nama total diterima."""
     from services.ai.agent import datasets

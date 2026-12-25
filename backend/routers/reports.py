@@ -32,6 +32,7 @@ from core.validators import (
 from models.reports_in import ReportBuilderRunIn, SavedReportIn  # G9 (P3)
 from services import reports_service
 from services._finance.scope import ledger_scope
+from services._finance.store_results import outside_daily_sales
 from services.executive_service import brand_limit
 from services.excel_export_service import workbook_to_bytes
 
@@ -225,6 +226,14 @@ async def delete_saved(saved_id: str,
 # EXCEL EXPORTS (Phase 4.1 — Sales & Outlet Reports)
 # ============================================================
 
+def _pl_amounts(user: dict, outlets: Optional[list[str]], brands: Optional[list[str]] = None) -> Optional[bool]:
+    """Keterangan "pendapatan yang tidak termasuk" (M-042) hanya untuk laporan semua toko tingkat Group (None = tidak ada);
+    nominalnya hanya untuk pembaca yang memang boleh melihat revenue Laba Rugi."""
+    if outlets is not None or brands is not None:
+        return None
+    return bool({"*", "finance.report.profit_loss", "executive.dashboard.read"} & set(user.get("permissions") or []))
+
+
 @router.get("/sales/daily-sales")
 async def daily_sales_preview(
     date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -237,17 +246,17 @@ async def daily_sales_preview(
     """Pratinjau Daily Sales di layar — baris & filter sama persis dengan daily-sales.xlsx."""
     o_ids = [s.strip() for s in outlet_ids.split(",") if s.strip()] if outlet_ids else None
     b_ids = [s.strip() for s in brand_ids.split(",") if s.strip()] if brand_ids else None
-    rows = await reports_service.daily_sales_rows(
-        date_from=date_from,
-        date_to=date_to,
-        outlet_ids=_scope_outlets(user, o_ids),
-        brand_ids=await _scope_brands(user, b_ids),
-    )
+    outlets, brands = _scope_outlets(user, o_ids), await _scope_brands(user, b_ids)
+    rows = await reports_service.daily_sales_rows(date_from=date_from, date_to=date_to, outlet_ids=outlets, brand_ids=brands)
+    totals = {k: sum(to_cents(r[k], rounding=HALF_UP) for r in rows)   # Σ sen
+              for k in ("net_sales", "service_charge", "tax_amount", "grand_total")}
+    amounts = _pl_amounts(user, outlets, brands)
     return ok_envelope(rows[:limit], {
         "total": len(rows),
         "limit": limit,
-        **{k: cents_to_float(sum(to_cents(r[k], rounding=HALF_UP) for r in rows))   # Σ sen
-           for k in ("net_sales", "service_charge", "tax_amount", "grand_total")},
+        **{k: cents_to_float(v) for k, v in totals.items()},
+        "outside_note": None if amounts is None else await outside_daily_sales(
+            date_from, date_to, reported_sen=totals["net_sales"], amounts=amounts),
         "transaction_count": sum(r["transaction_count"] for r in rows),
     })
 
@@ -264,11 +273,10 @@ async def daily_sales_excel(
     o_ids = [s.strip() for s in outlet_ids.split(",") if s.strip()] if outlet_ids else None
     b_ids = [s.strip() for s in brand_ids.split(",") if s.strip()] if brand_ids else None
     
+    outlets, brands = _scope_outlets(user, o_ids), await _scope_brands(user, b_ids)
     wb = await reports_service.generate_daily_sales_excel(
-        date_from=date_from,
-        date_to=date_to,
-        outlet_ids=_scope_outlets(user, o_ids),
-        brand_ids=await _scope_brands(user, b_ids),
+        date_from=date_from, date_to=date_to, outlet_ids=outlets, brand_ids=brands,
+        pl_amounts=_pl_amounts(user, outlets, brands),
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -291,10 +299,9 @@ async def outlet_performance_excel(
     """Generate Outlet Performance Excel report."""
     o_ids = [s.strip() for s in outlet_ids.split(",") if s.strip()] if outlet_ids else None
     
+    outlets = _scope_outlets(user, o_ids)
     wb = await reports_service.generate_outlet_performance_excel(
-        date_from=date_from,
-        date_to=date_to,
-        outlet_ids=_scope_outlets(user, o_ids),
+        date_from=date_from, date_to=date_to, outlet_ids=outlets, pl_amounts=_pl_amounts(user, outlets),
     )
     
     file_bytes = workbook_to_bytes(wb)

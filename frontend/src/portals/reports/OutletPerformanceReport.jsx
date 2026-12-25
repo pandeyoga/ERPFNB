@@ -51,6 +51,10 @@ export default function OutletPerformanceReport() {
         options={toOptions(scopedOutlets)} value={selectedOutlets} onChange={setSelectedOutlets}
         testIdFor={o => `outlet-filter-${o.code || o.value}`}
       />
+      <p className="text-xs text-muted-foreground" data-testid="outlet-perf-outside-note">
+        Isinya penjualan harian per toko. Pendapatan yang dicatat tanpa toko (Pusat) tidak termasuk, jadi totalnya bisa lebih
+        kecil dari Laba Rugi. Bila semua toko diekspor, selisihnya tertulis di bawah total file Excel.
+      </p>
     </ReportPage>
   );
 }

@@ -58,12 +58,22 @@ async def daily_sales_rows(
     return rows
 
 
+async def _write_outside_note(ws, row: int, *, date_from, date_to, reported_sen: int, pl_amounts: Optional[bool]) -> None:
+    """Baris keterangan di bawah total laporan semua toko: pendapatan Laba Rugi yang tidak termasuk (M-042). Ditulis sesudah
+    lebar kolom diatur. `pl_amounts` None = laporan disaring atau pembaca berlingkup toko, tanpa keterangan."""
+    from services._finance.store_results import outside_daily_sales
+    if pl_amounts is not None:
+        ws.cell(row=row, column=1).value = await outside_daily_sales(date_from or None, date_to or None, reported_sen=reported_sen,
+                                                                     amounts=pl_amounts)
+
+
 async def generate_daily_sales_excel(
     *,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     outlet_ids: Optional[list[str]] = None,
     brand_ids: Optional[list[str]] = None,
+    pl_amounts: Optional[bool] = None,
 ):
     """Generate Daily Sales Summary Excel report.
     
@@ -135,6 +145,8 @@ async def generate_daily_sales_excel(
         apply_currency_format(ws, col, current_row - len(sales_rows), current_row, currency="Rp")
     autosize_columns(ws)
     freeze_header_row(ws, header_row=current_row - len(sales_rows) - 1)
+    await _write_outside_note(ws, current_row + 2, date_from=date_from, date_to=date_to, reported_sen=totals_sen["net_sales"],
+                              pl_amounts=pl_amounts)
     
     return wb
 
@@ -144,6 +156,7 @@ async def generate_outlet_performance_excel(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     outlet_ids: Optional[list[str]] = None,
+    pl_amounts: Optional[bool] = None,
 ):
     """Generate Outlet Performance Excel report.
     
@@ -233,6 +246,8 @@ async def generate_outlet_performance_excel(
     apply_currency_format(ws, 4, data_start_row, current_row, currency="Rp")
     autosize_columns(ws)
     freeze_header_row(ws, header_row=data_start_row - 1)
+    await _write_outside_note(ws, current_row + 2, date_from=date_from, date_to=date_to, reported_sen=grand_total_sen,
+                              pl_amounts=pl_amounts)
     
     # Add bar chart (Total Sales)
     if results and len(results) > 1:

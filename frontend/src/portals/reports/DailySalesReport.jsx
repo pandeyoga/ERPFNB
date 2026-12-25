@@ -141,6 +141,12 @@ function DailySalesPreview({ rows, meta, loading, error }) {
           empty={<EmptyState title="Tidak ada sales tervalidasi" description="Ubah rentang tanggal atau filter outlet/brand." />}
         />
       )}
+      {/* M-042: laporan ini per toko, jadi bisa lebih kecil dari Laba Rugi; kalimatnya dari server */}
+      {!error && meta?.outside_note && (
+        <p className="px-4 py-2.5 border-t border-border/50 text-xs text-muted-foreground" data-testid="daily-sales-outside-note">
+          {meta.outside_note}
+        </p>
+      )}
       {!error && total > rows.length && (
         <p className="px-4 py-2.5 border-t border-border/50 text-xs text-muted-foreground" data-testid="daily-sales-preview-more">
           Menampilkan {rows.length} dari {fmtNumber(total)} baris — ekspor Excel untuk seluruh baris.
