@@ -21,8 +21,12 @@ from services._outlet_budget import (  # noqa: F401
     find_active_budget,
     current_periods_for_outlet,
     current_periods_for_outlets,
-    # PR hook
+    # Pemeriksaan saat pembelian diajukan (PR, PO, belanja mendadak)
+    check_po_against_budget,
     check_pr_against_budget,
+    check_purchase,
+    ensure_allowed,
+    spend_lock,
     # Increase requests
     create_increase_request,
     list_increase_requests,

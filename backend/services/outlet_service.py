@@ -887,10 +887,9 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         _logging.getLogger("aurora.forecast_guard").exception("guard pre-check failed for UP")
 
     from utils.number_series import next_doc_no
-    doc_no = await next_doc_no("UP")
     doc = {
         "id": str(uuid.uuid4()),
-        "doc_no": doc_no,
+        "doc_no": None,         # diisi sesudah lolos cek anggaran
         "outlet_id": outlet_id,
         "purchase_date": payload["purchase_date"],
         "vendor_id": payload.get("vendor_id"),
@@ -909,7 +908,12 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
-    await db.urgent_purchases.insert_one(doc)
+    from services import outlet_budget_service
+    async with outlet_budget_service.spend_lock(outlet_id):         # M-082: belanja mendadak ikut memakai anggaran toko
+        outlet_budget_service.ensure_allowed(await outlet_budget_service.check_purchase(
+            outlet_id=outlet_id, bucket="other", amount_c=total_c, on_date=payload["purchase_date"], noun="Belanja ini"))
+        doc["doc_no"] = await next_doc_no("UP")
+        await db.urgent_purchases.insert_one(doc)
     await upload_service.link_receipt(doc["receipt_url"], source_type="urgent_purchase", source_id=doc["id"], user=user)
     await audit_log(user_id=user["id"], entity_type="urgent_purchase",
                     entity_id=doc["id"], action="create")
@@ -922,7 +926,7 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
                 verdict=pre_check_verdict,
                 source_type="urgent_purchase",
                 source_id=doc["id"],
-                source_doc_no=doc_no,
+                source_doc_no=doc["doc_no"],
                 reason=forecast_guard_reason,
                 user_id=user["id"],
             )

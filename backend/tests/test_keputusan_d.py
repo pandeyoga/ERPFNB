@@ -195,6 +195,189 @@ def test_m126_pr_lama_yang_sudah_disetujui_tetap_terbaca_seperti_dulu(db):
     run(go())
 
 
+# ───────────────────────────── M-082 ─────────────────────────────
+
+JT = 1_000_000
+
+
+def belanja(total, **kw) -> dict:
+    return {"outlet_id": "o-1", "purchase_date": hari(), "vendor_text": "Warung",
+            "items": [{"name": "Gas", "qty": 1, "total": total}], **kw}
+
+
+async def terpakai(outlet="o-1") -> dict:
+    """Bagian terpakai bulan ini, seperti yang dibaca layar Budget."""
+    from models.outlet_budget import month_range
+    from services import outlet_budget_service
+    awal, akhir = month_range(today_local())
+    out = await outlet_budget_service.compute_actuals(outlet, awal.isoformat(), akhir.isoformat())
+    assert round(sum(out[k] for k in ("kdo", "bdo", "fdo", "other", "urgent")), 2) == out["total"] == out["combined"]
+    return {k: v for k, v in out.items() if v and k not in ("total", "combined", "count")}
+
+
+async def setujui_pr(app, u, pr) -> None:
+    from services import approval_service
+    for _ in (await approval_service.evaluate("purchase_request", pr))["steps"]:
+        for siapa in ("pm", "fm", "exec"):
+            r = await call(app, "POST", f"{PR}/{pr['id']}/approve", {}, user=u[siapa])
+            if r.status_code == 200:
+                break
+        else:
+            raise AssertionError(r.text)
+
+
+async def buat_po(app, u, lines, pr_ids=(), ajukan=True):
+    """PO oleh staf pembelian; `ajukan` → respons pengajuannya."""
+    po = await ok(app, "POST", PO, {"vendor_id": "v-1", "outlet_id": "o-1", "pr_ids": list(pr_ids), "lines": lines}, user=u["staff"])
+    return po, (await call(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"]) if ajukan else None)
+
+
+def test_m082_terpakai_menghitung_semua_pembelian_toko_sekali_saja(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 20 * JT, "bdo_budget": 5 * JT, "other_budget": 25 * JT})
+        await minta(app, u, baris(100, est_cost=10_000), siapa="dapur", path="/api/outlet/kdo")                    # dapur 1 jt
+        pr = await minta(app, u, baris(100, est_cost=20_000))                                                      # lain 2 jt
+        await minta(app, u, baris(1, est_cost=9 * JT), status="draft")                                             # draf: tidak dihitung
+        await ok(app, "POST", UP, belanja(300_000), user=u["mgr"])
+        assert await terpakai() == {"kdo": 1 * JT, "other": 2 * JT, "urgent": 300_000}
+        # PO dari PR itu menggantikan perkiraannya (bukan menambah), juga sesudah barangnya datang
+        await setujui_pr(app, u, pr)
+        po, r = await buat_po(app, u, [baris(100, unit_cost=18_000)], [pr["id"]])
+        assert r.status_code == 200, r.text
+        assert await terpakai() == {"kdo": 1 * JT, "other": 1_800_000, "urgent": 300_000}
+        await ok(app, "POST", f"{PO}/{po['id']}/approve", {}, user=u["pm"])
+        await ok(app, "POST", f"{PO}/{po['id']}/send", user=u["pm"])
+        await ok(app, "POST", GR, terima(po, 100, inv="D-1", harga=18_000), user=u["gudang"])
+        assert (await terpakai())["other"] == 1_800_000
+        # PO langsung & barang datang tanpa PO ikut; PO draf, yang batal, dan toko lain tidak
+        langsung, r = await buat_po(app, u, [baris(10, unit_cost=50_000)])
+        assert r.status_code == 200, r.text
+        await buat_po(app, u, [baris(1, unit_cost=7 * JT)], ajukan=False)
+        await beli(app, u, 40_000, qty=5)
+        await po_datang(app, u, outlet="o-2")
+        assert (await terpakai())["other"] == 1_800_000 + 500_000 + 200_000
+        await ok(app, "POST", f"{PO}/{langsung['id']}/reject", {"reason": "tidak jadi"}, user=u["pm"])
+        assert (await terpakai())["other"] == 2_000_000
+        # belanja mendadak yang ditolak keluar lagi
+        up = await ok(app, "POST", UP, belanja(700_000), user=u["mgr"])
+        assert (await terpakai())["urgent"] == 1_000_000
+        await ok(app, "POST", f"{UP}/{up['id']}/reject", {"reason": "bukan untuk toko"}, user=u["fm"])
+        assert (await terpakai())["urgent"] == 300_000
+    run(go())
+
+
+def test_m082_satu_po_untuk_dua_bagian_dibagi_dan_sisa_ditutup(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 20 * JT, "bdo_budget": 20 * JT})
+        dapur = await minta(app, u, baris(30, est_cost=10_000), siapa="dapur", path="/api/outlet/kdo")
+        lain = await minta(app, u, baris(10, est_cost=10_000))
+        for pr in (dapur, lain):
+            await setujui_pr(app, u, pr)
+        po, r = await buat_po(app, u, [baris(40, unit_cost=12_000)], [dapur["id"], lain["id"]])
+        assert r.status_code == 200, r.text
+        assert await terpakai() == {"kdo": 360_000, "other": 120_000}        # Rp 480.000 dibagi 3 : 1
+        # datang sebagian lalu sisanya ditutup: yang dihitung hanya yang benar-benar datang
+        await ok(app, "POST", f"{PO}/{po['id']}/approve", {}, user=u["pm"])
+        await ok(app, "POST", f"{PO}/{po['id']}/send", user=u["pm"])
+        await ok(app, "POST", GR, terima(po, 20, inv="D-2"), user=u["mgr"])
+        await ok(app, "POST", f"{PO}/{po['id']}/close", {"reason": "sisa tidak dikirim"}, user=u["pm"])
+        assert await terpakai() == {"kdo": 180_000, "other": 60_000}
+    run(go())
+
+
+@pytest.mark.parametrize("jalur", ["pr", "belanja mendadak", "po"])
+def test_m082_semua_jalur_diperiksa_batas_yang_sama(app, db, jalur):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT, "other_budget": 1 * JT})
+        await minta(app, u, baris(50, est_cost=10_000), siapa="dapur", path="/api/outlet/kdo")       # sisa toko 1,5 jt
+
+        async def beli_lewat(nilai):
+            if jalur == "pr":
+                return await call(app, "POST", PR, {"outlet_id": "o-1", "lines": [baris(1, est_cost=nilai)]}, user=u["staff"])
+            if jalur == "po":
+                return (await buat_po(app, u, [baris(1, unit_cost=nilai)]))[1]
+            return await call(app, "POST", UP, belanja(nilai), user=u["mgr"])
+
+        r = await beli_lewat(1_500_001)
+        assert (r.status_code, r.json()["errors"][0]["code"], r.json()["errors"][0]["field"]) == (422, "OUTLET_BUDGET_BLOCK", "OVER_BUDGET")
+        assert "melebihi sisa budget toko (Rp 1.500.000)" in pesan(r) and "Ajukan tambahan budget" in pesan(r), pesan(r)
+        assert await terpakai() == {"kdo": 500_000}                 # yang ditolak tidak tersimpan sebagai belanja
+        assert (await beli_lewat(1_499_999)).status_code == 200
+        assert (await beli_lewat(1)).status_code == 200              # tepat di batas
+        assert (await beli_lewat(1)).status_code == 422
+        # dapur masih punya sisa bagiannya sendiri, tetapi total toko sudah habis
+        r = await call(app, "POST", "/api/outlet/kdo", {"outlet_id": "o-1", "lines": [baris(1, est_cost=10_000)]}, user=u["dapur"])
+        assert r.status_code == 422 and "sisa budget toko (Rp 0)" in pesan(r)
+    run(go())
+
+
+def test_m082_po_dari_pr_hanya_diperiksa_kelebihannya(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT, "other_budget": 0})
+        pr = await minta(app, u, baris(90, est_cost=10_000), siapa="dapur", path="/api/outlet/kdo")
+        await setujui_pr(app, u, pr)
+        po, r = await buat_po(app, u, [baris(90, unit_cost=12_000)], [pr["id"]])        # +180 rb, sisa 100 rb
+        assert r.status_code == 422 and "Kelebihan harga PO ini dari perkiraan PR-nya Rp 180.000" in pesan(r), r.text
+        await ok(app, "POST", f"{PO}/{po['id']}/cancel", {"reason": "harga terlalu tinggi"}, user=u["staff"])
+        po, r = await buat_po(app, u, [baris(90, unit_cost=11_000)], [pr["id"]])        # +90 rb: cukup
+        assert r.status_code == 200, r.text
+        assert await terpakai() == {"kdo": 990_000}
+    run(go())
+
+
+def test_m082_dua_pengajuan_bersamaan_tidak_sama_sama_lolos(app, db, monkeypatch):
+    async def go():
+        from tests.race import race, yield_db_ops
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT})
+        yield_db_ops(monkeypatch)
+        hasil, galat = await race(
+            call(app, "POST", PR, {"outlet_id": "o-1", "lines": [baris(1, est_cost=600_000)]}, user=u["staff"]),
+            call(app, "POST", UP, belanja(600_000), user=u["mgr"]))
+        assert not galat and sorted(r.status_code for r in hasil) == [200, 422], (hasil, galat)
+        assert [r.json()["errors"][0]["code"] for r in hasil if r.status_code == 422] == ["OUTLET_BUDGET_BLOCK"]
+        assert sum((await terpakai()).values()) == 600_000
+    run(go())
+
+
+def test_m082_toko_tanpa_anggaran_dan_bulan_yang_belum_dianggarkan(app, db):
+    async def go():
+        u = await siap(db)
+        # gudang/toko yang tidak pernah dianggarkan tetap bisa membeli; pesanan dapur tetap wajib punya anggaran
+        await minta(app, u, baris(1, est_cost=9 * JT))
+        r = await call(app, "POST", "/api/outlet/kdo", {"outlet_id": "o-1", "lines": [baris(1, est_cost=1_000)]}, user=u["dapur"])
+        assert r.status_code == 422 and r.json()["errors"][0]["field"] == "NO_BUDGET"
+        # toko yang sudah memakai anggaran tidak lolos hanya karena bulan ini belum diisi
+        from services import outlet_budget_service
+        await outlet_budget_service.set_budget({"outlet_id": "o-1", "period_type": "monthly", "period_key": "2020-01", "kdo_budget": JT,
+                                                "period_start": "2020-01-01", "period_end": "2020-01-31"}, user={"id": "u-exec"})
+        r = await call(app, "POST", UP, belanja(10_000), user=u["mgr"])
+        assert r.status_code == 422 and "Belum ada" in pesan(r) and "budget toko" in pesan(r)
+    run(go())
+
+
+def test_m082_tambahan_budget_toko_menambah_total_saja_dan_bertahan(app, db):
+    async def go():
+        from services import outlet_budget_service as svc
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT})
+        [b] = await svc.list_budgets(outlet_ids=["o-1"])
+        assert (b["total_budget"], b["other_budget"]) == (1 * JT, 0)
+        minta_tambah = {"outlet_id": "o-1", "budget_id": b["id"], "bucket": "other", "requested_amount": 500_000,
+                        "reason": "belanja kebersihan bulan ini"}
+        req = await ok(app, "POST", "/api/outlet-budget/increase-requests", minta_tambah, user=u["mgr"])
+        kabar = await db.notifications.find_one({"source_id": req["id"]})
+        assert "TOKO (UMUM)" in kabar["title"]
+        await ok(app, "POST", f"/api/outlet-budget/increase-requests/{req['id']}/approve", {}, user=u["exec"])
+        b = await svc.get_budget(b["id"])
+        assert (b["kdo_budget"], b["other_budget"], b["total_budget"]) == (1 * JT, 500_000, 1_500_000)
+        # menyimpan ulang alokasi tanpa menyebut bagian lain tidak menghapus tambahan itu
+        await pasang_anggaran(kdo_budget=2 * JT)
+        b = await svc.get_budget(b["id"])
+        assert (b["kdo_budget"], b["other_budget"], b["total_budget"]) == (2 * JT, 500_000, 2_500_000)
+        [baris_layar] = (await svc.current_periods_for_outlets(["o-1"]))
+        assert baris_layar["monthly"]["pace"]["combined"]["budget"] == 2_500_000
+    run(go())
+
+
 # ───────────────────────────── M-160 ─────────────────────────────
 
 TUNGGU = "/api/procurement/receivable-pos"
