@@ -160,3 +160,12 @@ test.each([[["outlet_budget.request_increase"], true], [[], false]])("PR melebih
   expect(screen.queryByTestId("block-btn-submit") !== null).toBe(boleh);
   expect(screen.queryByTestId("block-no-permission") !== null).toBe(!boleh);
 });
+
+test("rincian sisa budget tidak terbaca → pesan server tetap tampil, bukan dialog tanpa angka", async () => {
+  mockPost.mockImplementation((url) => Promise.reject({ response: { status: url === "/outlet-budget/precheck-pr" ? 500 : 422,
+    data: { errors: [{ code: "OUTLET_BUDGET_BLOCK", message: "Pesanan ini melebihi sisa budget toko" }] } } }));
+  aksi({});
+  await klik("pr-submit-draft");
+  expect(toast.error).toHaveBeenCalledWith("Pesanan ini melebihi sisa budget toko");
+  expect(screen.queryByTestId("block-bucket")).toBeNull();
+});
