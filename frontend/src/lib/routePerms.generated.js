@@ -188,6 +188,10 @@ export const ROUTE_PERMS = {
     "finance.refund.create",
     "finance.refund.read"
   ],
+  "/finance/staff-pay": [
+    "finance.advance.disburse",
+    "finance.staff_pay.approve"
+  ],
   "/finance/tax": [
     "finance.journal_entry",
     "finance.report"
@@ -255,18 +259,10 @@ export const ROUTE_PERMS = {
     "inventory.view"
   ],
   "/inventory/opname": [
-    "inventory.opname",
-    "outlet.opname.execute"
+    "inventory.opname"
   ],
   "/inventory/opname/:id": [
-    "inventory.opname",
-    "outlet.opname.execute"
-  ],
-  "/inventory/receiving": [
-    "procurement.gr.receive"
-  ],
-  "/inventory/receiving/new": [
-    "procurement.gr.receive"
+    "inventory.opname"
   ],
   "/inventory/transfers/:id": [
     "inventory.transfer"
@@ -317,9 +313,6 @@ export const ROUTE_PERMS = {
   "/outlet/inventory/usage": [
     "inventory.movement.read"
   ],
-  "/outlet/inventory/waste": [
-    "outlet.waste"
-  ],
   "/outlet/loyalty/input-poin": [
     "loyalty.transaction.create"
   ],
@@ -331,12 +324,6 @@ export const ROUTE_PERMS = {
     "finance.cash.update",
     "outlet.daily_close.execute",
     "outlet.petty_cash.read"
-  ],
-  "/outlet/receiving": [
-    "procurement.gr.receive"
-  ],
-  "/outlet/receiving/new": [
-    "procurement.gr.receive"
   ],
   "/outlet/reservations": [
     "outlet.manager",
