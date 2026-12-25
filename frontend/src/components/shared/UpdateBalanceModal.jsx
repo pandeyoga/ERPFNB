@@ -15,6 +15,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import SimpleSelect from "@/components/shared/SimpleSelect";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import api from "@/lib/api";
 import { fmtDate, fmtRp } from "@/lib/format";
 import { toast } from "sonner";
@@ -179,7 +180,7 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
               )}
               <div>
                 <Label htmlFor="cash-opening">Saldo pembukaan</Label>
-                <Input id="cash-opening" value={form.opening_balance} onChange={(e) => updateField("opening_balance", e.target.value)} type="number" data-testid="cash-modal-opening-balance" />
+                <MoneyInput id="cash-opening" value={form.opening_balance} onValueChange={(v) => updateField("opening_balance", v)} data-testid="cash-modal-opening-balance" />
                 <p className="mt-1 text-xs text-muted-foreground">Saldo pada awal pencatatan (untuk riwayat). Kosongkan bila sama dengan 0.</p>
               </div>
             </>
@@ -187,7 +188,7 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
 
           <div>
             <Label htmlFor="cash-current">Saldo menurut bank *</Label>
-            <Input id="cash-current" value={form.current_balance} onChange={(e) => updateField("current_balance", e.target.value)} type="number" placeholder="0" data-testid="cash-modal-current-balance" />
+            <MoneyInput id="cash-current" value={form.current_balance} onValueChange={(v) => updateField("current_balance", v)} data-testid="cash-modal-current-balance" />
           </div>
 
           <div>

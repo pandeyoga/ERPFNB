@@ -2,7 +2,8 @@
  *
  * Struktur: Zona → (link | grup modul) → seksi → item.
  *  - Grup modul (portal) berupa accordion: satu grup terbuka, otomatis grup route aktif.
- *  - Seksi dengan 1 item DIRATAKAN menjadi link langsung (aturan flatten_rule).
+ *  - Seksi dengan 1 item DIRATAKAN menjadi link langsung bernama itemnya: staf dapur mencari "Bahan Terbuang", bukan
+ *    "Outlet Inventory".
  *  - Leaf-only active model: hanya route terdalam yang mendapat background aktif.
  *  - Favorit (pin) per user, maks 6, disimpan di localStorage.
  */
@@ -144,7 +145,7 @@ export default function NavTree({ onNavigate }) {
         aria-current={active ? "page" : undefined}
       >
         {Icon && <Icon className="h-4 w-4 shrink-0" />}
-        <span className="flex-1 truncate">{opts.label || item.name}</span>
+        <span className="flex-1 truncate">{item.name}</span>
         {item.badge && (
           <span className="text-xs leading-none font-semibold px-1.5 py-0.5 rounded bg-foreground/10 text-foreground/70">{item.badge}</span>
         )}
@@ -165,7 +166,7 @@ export default function NavTree({ onNavigate }) {
           </p>
           <div className="space-y-0.5 mb-2">
             {favItems.map((it) =>
-              renderLeaf(it.portalId, it, { icon: it.icon, testId: `nav-fav-${it.portalId}-${it.id}`, label: `${it.name}`, isFavorite: true })
+              renderLeaf(it.portalId, it, { icon: it.icon, testId: `nav-fav-${it.portalId}-${it.id}`, isFavorite: true })
             )}
           </div>
         </div>
@@ -228,7 +229,6 @@ export default function NavTree({ onNavigate }) {
                     const only = section.items[0];
                     return renderLeaf(entry.id, only, {
                       icon: SIcon,
-                      label: section.name,
                       testId: `sidebar-section-${section.id}`,
                     });
                   }

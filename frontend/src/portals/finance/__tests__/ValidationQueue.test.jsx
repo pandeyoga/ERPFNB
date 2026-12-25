@@ -26,6 +26,10 @@ let mockQuery = "";
 const mockSetParams = jest.fn();
 jest.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(mockQuery), (...a) => mockSetParams(...a)], Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a> }), { virtual: true });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title }) => <h1>{title}</h1> }));
+const mockSetOutlet = jest.fn();
+let mockOutlet = "";
+jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({ outletId: mockOutlet, setOutletId: mockSetOutlet,
+  storeFilter: { storeId: mockOutlet, setStoreId: mockSetOutlet, options: [{ id: "o1", name: "Toko 1" }, { id: "o2", name: "Toko 2" }], allLabel: "Semua toko (2)" } }) }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
 const buka = async (row = ROW) => {
@@ -35,7 +39,7 @@ const buka = async (row = ROW) => {
 };
 const klik = async (testId) => { await act(async () => { fireEvent.click(screen.getAllByTestId(testId)[0]); }); };
 
-beforeEach(() => { mockQuery = ""; mockPerms = ["finance.sales.validate"]; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
+beforeEach(() => { mockQuery = ""; mockOutlet = ""; mockPerms = ["finance.sales.validate"]; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
 
 test("Detail membuka rincian channel & pembayaran di layar yang sama", async () => {
   await buka();
@@ -81,6 +85,22 @@ test("tautan notifikasi tutup harian: tab Tervalidasi, rincian terbuka, slip set
   expect(await screen.findByTestId("vq-daily-close-slip")).toHaveAttribute("href", expect.stringContaining("/api/uploads/s1"));
   expect(screen.getByTestId("vq-detail-dialog")).toHaveTextContent("Toko 1");
   expect(mockSetParams).toHaveBeenCalled();
+});
+
+test("filter tanggal dan toko diteruskan ke server, kembali ke halaman pertama, dan bisa dihapus", async () => {
+  const terakhir = () => mockGet.mock.calls.filter(([u]) => u === "/finance/validation-queue").at(-1)[1].params;
+  mockGet.mockImplementation((url) => jawab(url).then((r) => { r.data.meta.total = 420; return r; }));
+  mockQuery = "status=validated";
+  mockOutlet = "o2";
+  await buka({ ...ROW, status: "validated" });
+  await klik("vq-page-next");
+  expect(terakhir()).toEqual({ page: 2, per_page: 50, status: "validated", outlet_id: "o2" });
+  await act(async () => { fireEvent.change(screen.getByTestId("vq-date-from"), { target: { value: "2026-12-24" } }); });
+  await act(async () => { fireEvent.change(screen.getByTestId("vq-date-to"), { target: { value: "2026-12-25" } }); });
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", outlet_id: "o2", date_from: "2026-12-24", date_to: "2026-12-25" });
+  await klik("vq-filter-clear");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", outlet_id: "o2" });
+  expect(mockSetOutlet).toHaveBeenCalledWith("");
 });
 
 describe("M-462 buka kembali penjualan", () => {

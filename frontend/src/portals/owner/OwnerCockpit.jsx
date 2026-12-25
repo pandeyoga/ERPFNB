@@ -31,8 +31,8 @@ import { useAuth } from "@/lib/auth";
 import { approvalDocPath } from "@/lib/unifiedNav";
 import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
-import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
+import { approveBody, confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
 const PRESET_SECTIONS = {
@@ -77,7 +77,7 @@ function PendingApprovalsWidget() {
     }
     setBusy(`${item.entity_id}-${action}`);
     try {
-      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
+      if (!(await postMoneyOut("/approvals/quick-action", action === "approve" ? approveBody(item, ok, body) : body))) return;
       const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} \u2014 ${itemTitle(item)}`);
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));

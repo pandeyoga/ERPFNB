@@ -14,15 +14,19 @@ async def sales_validation_queue(
     outlet_id: Optional[str] = None,
     outlet_ids: Optional[list[str]] = None,
     status: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], dict]:
-    """Queue of daily sales waiting for Finance validation."""
+    """Queue of daily sales waiting for Finance validation. Yang menunggu: terlama dulu (dikerjakan berurutan);
+    yang sudah diproses: terbaru dulu."""
     db = get_db()
     crit = {"month": period or None, "outlet": outlet_ids if outlet_ids is not None else (outlet_id or None),
-            "status": status or ["submitted", "validated", "rejected"]}
+            "date_from": date_from or None, "date_to": date_to or None, "status": status or ["submitted", "validated", "rejected"]}
+    order = 1 if status == outlet_reads.SALES_AWAITING_VALIDATION else -1
     skip = (page - 1) * per_page
-    items = await outlet_reads.find_sales(**crit, sort=[("sales_date", 1)], skip=skip, limit=per_page)
+    items = await outlet_reads.find_sales(**crit, sort=[("sales_date", order), ("outlet_id", 1)], skip=skip, limit=per_page)
     total = await outlet_reads.count_sales(**crit)
     outlet_ids = list({d.get("outlet_id") for d in items if d.get("outlet_id")})
     outlet_names: dict[str, str] = {}

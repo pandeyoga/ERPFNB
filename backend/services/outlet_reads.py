@@ -18,7 +18,7 @@ from typing import Any, Optional
 from core.clock import date_label, local_date_str, month_bounds
 from core.db import get_db
 from core.money import read_cents
-from utils.query_parts import put, put_not, put_range
+from utils.query_parts import put, put_budget_range, put_not, put_range
 
 SALES_VALIDATED = "validated"
 SALES_AWAITING_VALIDATION = "submitted"   # antrean validasi Finance (dulu sebagian konsumen memakai "pending_validation")
@@ -128,6 +128,19 @@ async def find_sales_to_fix(*, outlet: Any = None, limit: int = 0) -> list[dict]
     q["$or"] = [{"status": "rejected"}, {"status": "draft", "rejected_reason": {"$nin": [None, ""]}}]
     return await get_db().daily_sales.find(q, {"_id": 0, "id": 1, "outlet_id": 1, "sales_date": 1, "status": 1,
                                                "rejected_reason": 1, "reopened_reason": 1}).sort([("sales_date", -1)]).to_list(limit or None)
+
+
+async def find_reopened_sales(*, month: str) -> list[dict]:
+    """M-462: hari yang pernah disahkan, dibuka kembali, dan belum disahkan lagi (sedang diperbaiki, sudah diajukan, atau
+    ditolak lagi). Jurnalnya sudah dibalik, jadi omzetnya tidak ada di pembukuan. Terlama dulu, dengan nama tokonya."""
+    q = _sales_q(month=month, status_not=SALES_VALIDATED)
+    q["reopen_history.0"] = {"$exists": True}
+    db = get_db()
+    rows = await db.daily_sales.find(q, {"_id": 0, "id": 1, "outlet_id": 1, "sales_date": 1, "status": 1}) \
+        .sort([("sales_date", 1), ("outlet_id", 1)]).to_list(None)
+    names = {o["id"]: o.get("name") async for o in db.outlets.find(
+        {"id": {"$in": sorted({r["outlet_id"] for r in rows})}}, {"_id": 0, "id": 1, "name": 1})} if rows else {}
+    return [{**r, "outlet_name": names.get(r["outlet_id"]) or "Toko"} for r in rows]
 
 
 async def count_awaiting_validation(**crit) -> int:
@@ -247,10 +260,12 @@ async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
 # ───────────────────────────── urgent purchase ─────────────────────────────
 
 def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, on: Optional[str] = None,
-          date_from: Optional[str] = None, date_before: Optional[str] = None) -> dict:
+          date_from: Optional[str] = None, date_before: Optional[str] = None, budget_from: Optional[str] = None,
+          budget_to: Optional[str] = None) -> dict:
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "status", list(URGENT_PENDING_STATUSES) if pending else status)
+    put_budget_range(q, "purchase_date", budget_from, budget_to)
     put_range(q, "purchase_date", on=on, gte=date_from, lt=date_before)
     return q
 

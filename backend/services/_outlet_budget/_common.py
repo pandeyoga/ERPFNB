@@ -67,6 +67,15 @@ def pr_estimate_sen(lines: Optional[Iterable[dict]], *, price_keys: Iterable[str
     return round_sen(total * 100)
 
 
+def budget_day(*dates: Optional[str]) -> str:
+    """Hari anggaran satu pembelian yang diajukan SEKARANG (M-082): tanggal dokumennya (yang paling awal bila ada tanggal
+    dibutuhkan), tetapi tidak pernah sebelum hari ini. Tanggal mundur tetap sah sebagai catatan (belanja kemarin baru
+    diajukan hari ini), hanya tidak bisa dipakai untuk mengambil sisa anggaran bulan lalu; pesanan yang memang untuk bulan
+    depan memakai anggaran bulan depan. Disimpan di dokumen sebagai `budget_date`."""
+    today = _today().isoformat()
+    return max(today, min((str(d)[:10] for d in dates if d), default=today))
+
+
 def _today() -> date:
     """L-37: tanggal bisnis WIB (anggaran bulan berjalan), bukan tanggal UTC (00:00–07:00 WIB = kemarin)."""
     return today_local()

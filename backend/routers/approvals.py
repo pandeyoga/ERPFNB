@@ -213,6 +213,12 @@ async def quick_action(body: QuickActionIn,
         from services._inventory import transfer_shortage
         res = await (transfer_shortage.approve_shortage(eid, user=user, note=note) if action == "approve"
                      else transfer_shortage.reject_shortage(eid, user=user, reason=reason))
+    elif et == "gr_price_variance":
+        if action != "approve":
+            raise ValidationError("Selisih harga tidak ditolak dari sini. Selama belum disetujui, hutangnya tidak bisa dibayar. "
+                                  "Minta vendor membetulkan invoicenya, atau batalkan penerimaan barang (GR) itu.", field="action")
+        from services import procurement_service
+        res = await procurement_service.approve_match_variance(eid, user=user, note=note or "")
     elif et == "payment_cancellation":
         from services._finance import payment_cancellation as pc
         res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
