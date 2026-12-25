@@ -20,11 +20,13 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import { fmtRp, fmtDate, fmtQty, todayJakartaISO } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import ListHeader from "./ListHeader";
+import { transferLineProblem } from "./transferLines";
 
 /** `embedded` = dirender sebagai tab di Stock Movements hub (tanpa <h1> sendiri). */
 export default function TransferList({ embedded = false }) {
@@ -199,8 +201,10 @@ function TransferLines({ t }) {
 function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [tried, setTried] = useState(false);                  // baris yang salah ditandai sesudah mencoba menyimpan
   useEffect(() => {
     if (open) {
+      setTried(false);
       setForm({
         ...emptyForm(),
         transfer_date: todayJakartaISO(),
@@ -224,10 +228,13 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
     setForm(f => ({ ...f, lines: f.lines.filter((_, idx) => idx !== i) }));
   }
 
+  const problems = form.lines.map((l) => transferLineProblem(l, l.item_name));
   const submit = async () => {
+    setTried(true);
     if (!form.from_outlet_id || !form.to_outlet_id) { toast.error("Outlet asal & tujuan wajib"); return; }
     if (form.from_outlet_id === form.to_outlet_id) { toast.error("Outlet asal & tujuan harus berbeda"); return; }
-    if (form.lines.some(l => !l.item_id || !(Number(l.qty) > 0))) { toast.error("Pilih barang dari daftar dan isi jumlah lebih dari 0 di setiap baris"); return; }
+    const wrong = problems.findIndex(Boolean);
+    if (wrong >= 0) { toast.error(`Baris ${wrong + 1} belum benar. ${problems[wrong]}`); return; }
     setSaving(true);
     try {
       await api.post("/inventory/transfers", {
@@ -311,13 +318,14 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
                 />
               </div>
               <QtyInput value={ln.qty} onValueChange={v => setLine(i, "qty", v)}
-                className="glass-input col-span-2"
-                placeholder="Qty" aria-label={`Qty baris ${i + 1}`} data-testid={`trf-line-qty-${i}`} />
+                className={cn("glass-input col-span-2", tried && !(Number(ln.qty) > 0) && "border-destructive")}
+                placeholder="Qty" aria-label={`Qty baris ${i + 1}`} aria-invalid={tried && !(Number(ln.qty) > 0)} data-testid={`trf-line-qty-${i}`} />
               <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-2" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
               <Button type="button" variant="ghost" size="icon" onClick={() => removeLine(i)} disabled={form.lines.length <= 1}
                 className="col-span-1 hover:bg-destructive/10 hover:text-destructive" aria-label={`Hapus baris ${i + 1}`} data-testid={`trf-line-remove-${i}`}>
                 <Trash2 />
               </Button>
+              {tried && problems[i] && <p className="col-span-12 text-xs text-destructive" data-testid={`trf-line-error-${i}`}>{problems[i]}</p>}
             </div>
           ))}
         </div>

@@ -76,3 +76,25 @@ test.each(["2,5", "2.5"])("jumlah %s terkirim 2,5 — bukan 25", async (teks) =>
   await klik("transfer-create-submit");
   expect(mockPost.mock.calls[0][1]).toEqual({ from_outlet_id: "o2", to_outlet_id: "o1", lines: [{ item_id: "i1", item_name: "Kopi", qty: 2.5, unit: "kg" }] });
 });
+
+test("baris berjumlah kosong, 0, minus, atau tanpa barang ditandai dan menahan simpan — tidak dibuang diam-diam", async () => {
+  render(<StockTransfers />);
+  await klik("transfers-new");
+  pilih("transfer-to", "Toko A");
+  pilih("transfer-item-0", "Kopi");
+  await klik("transfer-add-line");
+  await klik("transfer-create-submit");
+  expect(screen.getByTestId("transfer-line-error-1")).toHaveTextContent("Pilih barangnya, atau hapus baris ini");
+  pilih("transfer-item-1", "Susu");
+  for (const isi of ["-3", "0", ""]) {
+    fireEvent.change(screen.getByTestId("transfer-qty-1"), { target: { value: isi } });
+    await klik("transfer-create-submit");
+    expect(screen.getByTestId("transfer-line-error-1")).toHaveTextContent("Isi jumlah Susu lebih dari 0");
+    expect(screen.getByTestId("transfer-qty-1")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByTestId("transfer-line-error-0")).toBeNull();
+  }
+  expect(mockPost).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("transfer-qty-1"), { target: { value: "3" } });
+  await klik("transfer-create-submit");
+  expect(mockPost.mock.calls[0][1].lines.map((l) => [l.item_name, l.qty])).toEqual([["Kopi", 1], ["Susu", 3]]);
+});
