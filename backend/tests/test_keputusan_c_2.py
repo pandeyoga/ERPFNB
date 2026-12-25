@@ -534,3 +534,95 @@ def test_m309_izin_baru_sampai_ke_instalasi_lama_dan_seed_produksi(db):  # noqa:
         punya = {r["code"] async for r in db.roles.find({"permissions": IZIN[0]})}
         assert {"OUTLET_MANAGER", "GM", "OWNER"} <= punya and "OUTLET_STAFF" not in punya
     run(go())
+
+
+# ───────────────────────────── kuota formulir situs (S6) & pesan kembar (R10) ─────────────────────────────
+
+LIHAT = ("/api/public/analytics/track", "/api/admin/cms/analytics/track")
+LUPA, DAFTAR = "/api/loyalty/password/forgot", "/api/loyalty/register"
+
+
+def _hp(i: int) -> str:
+    return f"0812{i:08d}"
+
+
+async def _status_kirim(c, url: str, isi) -> list[int]:
+    return [(await c.post(url, json=b)).status_code for b in isi]
+
+
+def test_kuota_formulir_tidak_dimakan_kunjungan_halaman_atau_formulir_lain(db):  # noqa: F811
+    """Beberapa tamu di satu Wi-Fi toko: melihat halaman tidak memakan kuota formulir, dan tiap formulir berkuota sendiri."""
+    async def go():
+        async with client() as c:
+            for url in LIHAT:
+                assert set(await _status_kirim(c, url, [{"content_type": "page", "content_id": "beranda"}] * 30)) == {200}
+            assert set(await _status_kirim(c, LUPA, [{"phone": _hp(i)} for i in range(6)])) == {200}
+            pesan = [{**ISI, "phone": _hp(i), "message": f"Pesan {i}"} for i in range(12)]
+            hasil = await _status_kirim(c, KIRIM, pesan)
+            assert hasil[:8] == [200] * 8 and hasil[-1] == 429                       # tetap ada batas per jaringan
+            assert (await c.post(LUPA, json={"phone": _hp(99)})).status_code == 200
+    run(go())
+
+
+def test_kuota_per_nomor_berlaku_dari_jaringan_mana_pun(db, monkeypatch):  # noqa: F811
+    """Satu nomor tidak bisa dibanjiri dari banyak jaringan atau dengan menulis nomornya berbeda-beda."""
+    from core import middleware
+    ip = iter(range(10_000))
+    monkeypatch.setattr(middleware, "client_ip", lambda _r: f"198.51.100.{next(ip)}")
+    tulis = ["0812 3456 7890", "+62 812-3456-7890", "6281234567890", "81234567890", "+62 (0)812 3456 7890"]
+    nomor = (tulis * 2)[:8]
+
+    async def go():
+        async with client() as c:
+            for url, isi in ((LUPA, [{"phone": p} for p in nomor]),
+                             (KIRIM, [{**ISI, "phone": p, "message": f"Pesan {i}"} for i, p in enumerate(nomor)]),
+                             (DAFTAR, [{"email": f"uji{i}@example.com", "full_name": "Uji", "phone": p, "password": "lemah",
+                                        "consent_membership": True} for i, p in enumerate(nomor)])):
+                hasil = await _status_kirim(c, url, isi)
+                assert hasil[-3:] == [429] * 3 and 429 not in hasil[:5], (url, hasil)
+                r = await c.post(url, json=isi[-1])
+                assert r.json()["errors"][0]["code"] == "RATE_LIMIT_EXCEEDED" and "menit" in r.json()["errors"][0]["message"]
+            # tamu lain tidak ikut tertahan
+            assert (await c.post(KIRIM, json={**ISI, "phone": _hp(5)})).status_code == 200
+    run(go())
+
+
+def test_kuota_reservasi_per_nomor_dan_per_jam(db, monkeypatch):  # noqa: F811
+    from core import middleware
+    from core.rate_limiter import limiter
+    from tests.test_uat_j import FUTURE, _erp_outlet
+
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "S6", "Toko Kuota")
+
+            def isi(i, phone):
+                return {"outlet_id": oid, "reservation_date": FUTURE, "reservation_time": f"{10 + i}:00", "pax": 2,
+                        "customer_name": "Tamu", "customer_phone": phone}
+            hasil = await _status_kirim(c, "/api/public/reservations", [isi(i, "081234567890") for i in range(7)])
+            assert hasil == [200] * 5 + [429] * 2
+            assert await db.reservations.count_documents({}) == 5
+            # penebak nomor yang sabar: kuota per jam lebih ketat daripada kuota per menit yang diulang terus
+            monkeypatch.setitem(limiter.buckets, "public_form", (10_000, 60))
+            monkeypatch.setattr(middleware, "client_ip", lambda _r: "203.0.113.9")
+            hasil = await _status_kirim(c, LUPA, [{"phone": _hp(i)} for i in range(70)])
+            assert hasil[:50] == [200] * 50 and hasil[-1] == 429
+    run(go())
+
+
+def test_m309_pesan_yang_persis_sama_tersimpan_dan_dikabarkan_sekali(db, monkeypatch):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            yield_db_ops(monkeypatch)
+            await asyncio.gather(*(_kirim(c) for _ in range(5)))
+            rows, _ = await _daftar(c, adm)
+            kabar = [n["user_id"] for n in await db.notifications.find({"source_type": "site_message"}).to_list(None)]
+            assert len(rows) == 1 and kabar and len(kabar) == len(set(kabar))
+            await _kirim(c, message="Pertanyaan lain")
+            # sesudah ditangani, pesan yang sama = tamu bertanya lagi
+            _ok(await c.post(f"{PESAN}/{rows[0]['id']}/status", headers=adm, json={"status": "replied"}))
+            await _kirim(c)
+            assert (await _daftar(c, adm))[1]["total"] == 3
+    run(go())

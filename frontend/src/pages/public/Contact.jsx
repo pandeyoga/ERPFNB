@@ -31,8 +31,7 @@ export default function Contact() {
         body: JSON.stringify(Object.fromEntries(Object.entries(form).filter(([, v]) => v.trim()))) });
       const body = await res.json().catch(() => null);
       if (body?.data?.saved) { setSent(true); setForm(EMPTY); }        // hanya bila server menyimpannya
-      else setError(res.status === 429 ? "Terlalu banyak pesan dari jaringan ini. Tunggu satu menit, lalu kirim lagi."
-        : body?.errors?.[0]?.message || "Pesan belum terkirim karena ada gangguan di server. Coba lagi sebentar lagi.");
+      else setError(body?.errors?.[0]?.message || "Pesan belum terkirim karena ada gangguan di server. Coba lagi sebentar lagi.");
     } catch { setError("Pesan belum terkirim. Periksa koneksi internet Anda, lalu kirim lagi."); }
     finally { setSubmitting(false); }
   };

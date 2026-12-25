@@ -1,7 +1,7 @@
 """Laporan galat klien (`POST /api/errors/client`, server.py) — ErrorBoundary & `logger.error` frontend.
 
 Endpoint publik tanpa login (halaman publik & layar login juga bisa crash), jadi dijaga di sini:
-- rate limit: bucket `public_form` (core/middleware.py, 5/menit per IP); frontend sendiri maks. 3/menit per tab;
+- rate limit: bucket `public_form` (core/middleware.py, kuota sendiri per IP); frontend sendiri maks. 3/menit per tab;
 - ukuran: body > `MAX_BODY_BYTES` tidak dibaca (dibaca bertahap, berhenti di batas) — tidak bisa membanjiri memori/log;
 - tanpa data sensitif: hanya dicatat ke log aplikasi (tidak ada koleksi baru), field dipotong, karakter kontrol/baris baru
   (termasuk pemisah baris Unicode) dibuang (log injection), surrogate tunggal dibuang (UnicodeEncodeError di handler log
