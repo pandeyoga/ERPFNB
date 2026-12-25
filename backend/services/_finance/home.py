@@ -5,7 +5,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float
-from services import outlet_reads
+from services import cash_count_service, daily_close_service, outlet_reads
 
 
 async def sales_validation_queue(
@@ -32,9 +32,11 @@ async def sales_validation_queue(
     outlet_names: dict[str, str] = {}
     async for o in db.outlets.find({"id": {"$in": outlet_ids}}):
         outlet_names[o["id"]] = o.get("name", o["id"])
+    cash_counts = await daily_close_service.cash_counts_of(items)     # M-228: angka yang sama dengan rinciannya
     result = []
     for d in items:
-        r = serialize(d)
+        r = {k: v for k, v in serialize(d).items() if k.removesuffix("_sen") not in cash_count_service.STORED_FIELDS}
+        r["cash_count"] = cash_counts.get(d["id"])
         r["outlet_name"] = outlet_names.get(r.get("outlet_id"), r.get("outlet_id", ""))
         result.append(r)
     return result, {"page": page, "per_page": per_page, "total": total}
