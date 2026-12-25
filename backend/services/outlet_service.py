@@ -18,6 +18,7 @@ from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
 from services import journal_service, outlet_reads, petty_cash_rules, upload_service, urgent_purchase_accounts
+from services._finance import cash_balances
 from utils.rupiah import rp
 from core.clock import now_iso as _now
 
@@ -428,6 +429,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
         "journal_entry_id": je["id"]}, extra_filter={"validating_at": s["validating_at"]},
         message="Daily sales sedang divalidasi proses lain (klaim diambil alih) — muat ulang lalu periksa")
     await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="validate")
+    await cash_balances.refresh_screens()
     # Phase 7D — Real-time sales anomaly check (best-effort, non-blocking)
     try:
         from services import anomaly_service

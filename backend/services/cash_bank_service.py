@@ -35,6 +35,7 @@ from core.db import get_db, serialize
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
+from services._finance import cash_balances
 from services._money.spec import mark as money_mark
 from services.master_refs import account_gl_slot, bank_gl_account
 from utils.rupiah import rp
@@ -137,7 +138,6 @@ async def _compare_with_bank(rows: list[dict]) -> None:
     """M-005: total layar Rekening = saldo resmi. Tambah saldo menurut bank per rekening (`bank_compare`; `bank` = nama
     banknya) dan baris akun kas/bank di pembukuan yang belum didaftarkan sebagai rekening (`unregistered`)."""
     from services import cash_position_service
-    from services._finance import cash_balances
     book = await cash_balances.cash_rows()
     banks = await cash_balances.bank_comparison(book, await cash_position_service.list_accounts())
     own = {b["bank_account_id"]: banks.get(b["key"]) for b in book if b["bank_account_id"] and not b["split"]}
@@ -493,6 +493,7 @@ async def _post_voucher(vid: str, *, user: dict, from_status=("submitted", "draf
             je = await _post_voucher_effects(db, v, user=user)
             done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now(),
                          **low_funds_fields(v, low)})
+    await cash_balances.refresh_screens()
     await audit_log(user_id=user["id"], entity_type="cash_voucher", entity_id=vid, action="post",
                     after={"journal": done.get("journal_doc_no")})
     return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
@@ -684,6 +685,7 @@ async def _post_transfer(tid: str, *, user: dict, low_funds_reason: Optional[str
             je = await _post_transfer_journal(t, user=user)
             done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now(),
                          **low_funds_fields(t, low)})
+    await cash_balances.refresh_screens()
     return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
 
 

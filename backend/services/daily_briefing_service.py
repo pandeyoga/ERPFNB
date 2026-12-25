@@ -20,8 +20,8 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
-from services import outlet_reads, sales_days
-from services._finance import cash_balances, reads as finance_reads, store_results
+from services import cash_position_service, outlet_reads, sales_days
+from services._finance import reads as finance_reads, store_results
 from core.clock import month_bounds, period_now, today_local
 from core.clock import now_iso as _now
 from services.period_compare import compare_window
@@ -154,7 +154,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
               for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    cash_total = await cash_balances.total_cash_sen()      # M-005: saldo menurut pembukuan
+    cash_total, bank = await cash_position_service.group_cash()      # M-005: saldo menurut pembukuan, dibanding bank
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service
@@ -176,7 +176,8 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "mtd_delta_pct": mtd_delta_pct,
         "mtd_compare_label": window.label,
         "opname": await store_results.opname_note(*month_bounds(period_now())),      # M-030
-        "cash_total": cents_to_float(cash_total),
+        "cash_total": cash_total,
+        "bank_summary": bank,
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
         "top_ap_due": top_ap,
@@ -236,7 +237,7 @@ DATA HARI INI ({time_of_day}):
 - Outlet yang perlu perhatian: {attn['outlet_name'] + ' (turun ' + str(round(abs(attn.get('delta_pct', 0)), 1)) + '%)' if attn else 'tidak ada'}
 - Revenue MTD: {_format_idr(data['mtd_revenue'])}{mtd_delta_phrase}
 - Laba bulan ini: {f"BELUM FINAL — {data['opname']['note']}" if not data["opname"]["final"] else "HPP sudah dibukukan"}
-- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}
+- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}. {data['bank_summary']['text']}
 - AP jatuh tempo 7 hari: {ap_phrase or 'tidak ada urgensi'}
 - Stock alert: {stock_phrase or 'tidak ada'}
 - Anomali: {ano_phrase or 'tidak ada'}

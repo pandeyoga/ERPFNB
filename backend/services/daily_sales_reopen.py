@@ -15,6 +15,7 @@ from core.exceptions import ConflictError, ValidationError
 from core.money import dual, read_cents
 from core.tx import run_in_transaction
 from services import credit_note_service, daily_close_service, outlet_service
+from services._finance import cash_balances
 from services._finance.journals import reverse_journal
 
 _NOT_VALIDATED = "Hanya penjualan yang sudah disahkan yang bisa dibuka kembali. Muat ulang halaman."
@@ -70,6 +71,7 @@ async def reopen(id_: str, *, user: dict, reason: str) -> dict:
         if blocked:
             raise ConflictError(blocked, code="DAILY_SALES_FINAL")
         keys = await _reopen(s, user=user, reason=reason)
+    await cash_balances.refresh_screens()
     await outbox.flush(keys)
     return await outlet_service.get_daily_sales(id_)
 
