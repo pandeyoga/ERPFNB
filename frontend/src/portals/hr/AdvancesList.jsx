@@ -271,6 +271,7 @@ function AdvanceSchedule({ it }) {
             </div>
             <div className="font-semibold tabular-nums">{fmtRp(s.amount)}</div>
             <div className="text-muted-foreground">jatuh tempo {fmtDate(s.due_date)}</div>
+            {s.note && <div className="text-muted-foreground">{s.note}</div>}
           </div>
         ))}
       </div>

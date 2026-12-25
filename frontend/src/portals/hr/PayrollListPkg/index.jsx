@@ -240,7 +240,7 @@ export default function PayrollList({ embedded = false }) {
       <PayrollFormDialog open={showForm} onOpenChange={setShowForm}
         outlets={outlets} onCreated={async (p) => {
           setShowForm(false);
-          if (p?.unposted_variable?.length) setDetailId(p.id); // peringatannya dibaca sebelum disetujui
+          if (p?.unposted_variable?.length || p?.negative_pay?.length) setDetailId(p.id); // peringatannya dibaca sebelum disetujui
           await refetchCycles();
         }} />
       <PayrollDetailDialog pid={detailId} open={!!detailId}

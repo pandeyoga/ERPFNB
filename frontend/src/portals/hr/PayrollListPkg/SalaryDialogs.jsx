@@ -46,6 +46,7 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           basic_salary: d?.basic_salary ?? smData.basic_salary ?? 0,
           components: merged,
           bpjs_enrolled: d?.bpjs_enrolled ?? true,
+          bpjs_start_period: d?.bpjs_start_period ?? "", bpjs_end_period: d?.bpjs_end_period ?? "",
           ptkp_status: d?.ptkp_status ?? "TK/0",
           npwp: d?.npwp ?? "",
           notes: d?.notes ?? "",
@@ -56,6 +57,7 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           basic_salary: smData.basic_salary ?? 0,
           components: STD_COMPONENTS.map(s => ({ ...s })),
           bpjs_enrolled: smData.bpjs_enrolled ?? true,
+          bpjs_start_period: "", bpjs_end_period: "",
           ptkp_status: smData.ptkp_status ?? "TK/0",
           npwp: smData.npwp ?? "",
           notes: "",
@@ -164,6 +166,22 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
               </div>
             </div>
           </div>
+
+          {form.bpjs_enrolled && (
+            <div className="grid grid-cols-2 gap-3">
+              {[["bpjs_start_period", "Iuran BPJS mulai"], ["bpjs_end_period", "Iuran BPJS terakhir"]].map(([key, label]) => (
+                <div key={key} className="space-y-1">
+                  <Label htmlFor={`sm-${key}`}>{label}</Label>
+                  <Input id={`sm-${key}`} type="month" value={form[key]}
+                         onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                         data-testid={`sm-${key.replaceAll("_", "-")}`} />
+                </div>
+              ))}
+              <p className="col-span-2 text-xs text-muted-foreground">
+                Kosongkan bila iurannya ikut tiap bulan. Di luar bulan ini payroll tidak memotong dan tidak mencatat iuran perusahaan.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-1">
             <Label htmlFor="sm-notes">Catatan</Label>
