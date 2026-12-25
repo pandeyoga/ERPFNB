@@ -128,28 +128,45 @@ async def assert_fits_stock(sess: dict, specs: list[tuple[str, dict]]) -> None:
 
 
 async def assert_not_counted(doc: dict) -> None:
-    """Barang terbuang, rusak, atau kedaluwarsa (catatan toko maupun penyesuaian gudang) yang sudah tidak ikut terhitung di
-    opname: selisihnya sudah/akan dibukukan di sana, jadi pengesahannya ditahan supaya tidak dikurangi dua kali. Panggil di
-    dalam `stock_lock` barangnya.
-    Sudah tidak ikut terhitung = dihitung pada hari sesudah tanggal kejadiannya, atau pada hari itu juga sesudah dicatat."""
-    if MT.normalize_reason(doc.get("reason")) not in MT.WASTE_REASONS:
-        return
-    items = {ln["item_id"] for ln in doc["lines"] if float(ln.get("qty_delta") or 0) < 0}
+    """Penyesuaian (gudang, maupun catatan bahan terbuang toko) yang kejadiannya sebelum barangnya dihitung opname sudah
+    tercermin di jumlah fisik itu, apa pun alasannya dan ke arah mana pun. Selisihnya sudah/akan dibukukan opname, jadi
+    pengesahannya ditahan supaya tidak dihitung dua kali. Panggil di dalam `stock_lock` barangnya.
+    Sebelum dihitung = tanggal kejadiannya sebelum hari menghitung, atau hari itu juga dan dicatat lebih dulu. Baris yang
+    menunjuk batch hanya tertahan bila batch itu ikut dihitung."""
+    lines = [ln for ln in doc["lines"] if float(ln.get("qty_delta") or 0)]
     day, noted = str(doc["adjustment_date"])[:10], doc["created_at"]
 
-    def gone(ln: dict) -> bool:
-        at = ln.get("counted_at") or ""
-        on = local_date_str(at) or ""
-        return on > day or (on == day and at > noted)
+    def counted_on(row: dict, batch_id: Optional[str]) -> Optional[str]:
+        at = row.get("counted_at") or ""
+        if batch_id and row.get("batches"):
+            b = next((b for b in row["batches"] if b.get("batch_id") == batch_id and b.get("counted_qty") is not None), None)
+            at = b and (b.get("counted_at") or at)
+        on = local_date_str(at)
+        return on if on and (on > day or (on == day and at > noted)) else None
+    hits: dict[int, tuple[str, str, str]] = {}
     async for o in get_db().opname_sessions.find(
             {"outlet_id": doc["outlet_id"], "deleted_at": None, "status": {"$ne": St.CANCELLED},
-             "lines": {"$elemMatch": {"item_id": {"$in": list(items)}, "counted_at": {"$gte": business_day_bounds(day)[0]}}}},
+             "lines": {"$elemMatch": {"item_id": {"$in": [ln["item_id"] for ln in lines]},
+                                      "counted_at": {"$gte": business_day_bounds(day)[0]}}}},
             {"_id": 0, "doc_no": 1, "status": 1, "lines": 1}):
-        for i, ln in _counted(o).items():
-            if i in items and gone(ln) and (o["status"] != St.IN_PROGRESS or _frozen(ln)):
-                raise ConflictError(f"{ln.get('item_name') or i} sudah dihitung di opname {o.get('doc_no')} tanpa barang yang "
-                                    f"{MT.reason_label(doc['reason']).lower()} ini, jadi stoknya sudah disesuaikan di sana. Tolak "
-                                    "catatan ini supaya tidak dikurangi dua kali.", code="WASTE_ALREADY_COUNTED")
+        rows = _counted(o)
+        for n, ln in enumerate(lines):
+            row = rows.get(ln["item_id"])
+            on = row and (o["status"] != St.IN_PROGRESS or _frozen(row)) and counted_on(row, ln.get("batch_id"))
+            if on:
+                hits[n] = (row.get("item_name") or ln["item_id"], o.get("doc_no"), on)
+    if not hits:
+        return
+    name, doc_no, on = next(iter(hits.values()))
+    names = {h[0] for h in hits.values()}
+    signs = {float(lines[n]["qty_delta"]) > 0 for n in hits}
+    verb = "mengubah" if len(signs) > 1 else "menambah" if signs == {True} else "mengurangi"
+    again = ", lalu buat lagi tanpa barang itu" if len(hits) < len(lines) else ""
+    wrong = "" if MT.normalize_reason(doc.get("reason")) in MT.WASTE_REASONS else \
+        " Bila hitungan opnamenya yang salah, buat koreksi baru bertanggal hari ini."
+    raise ConflictError(f"{name}{f' dan {len(names) - 1} barang lain' if len(names) > 1 else ''} sudah dihitung di opname {doc_no} "
+                        f"pada {date_label(on)}, jadi stoknya mengikuti jumlah fisik itu. Catatan bertanggal {date_label(day)} ini "
+                        f"akan {verb} stoknya sekali lagi. Tolak catatan ini{again}.{wrong}", code="WASTE_ALREADY_COUNTED")
 
 
 async def pending_waste(outlet_id: str, item_ids: Iterable[str]) -> list[str]:
