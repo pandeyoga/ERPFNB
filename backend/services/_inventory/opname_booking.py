@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.clock import month_bounds, period_label, period_now, shift_period, today_str
+from core.clock import date_label, month_bounds, period_label, period_now, shift_period, today_str
 from core.exceptions import ValidationError
 from services._inventory import batches, reads
 
@@ -126,7 +126,8 @@ async def moved_since_count(sess: dict) -> dict[str, dict]:
 async def place(outlet_id: str, specs: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """Tanggal tiap mutasi selisih. Kekurangan yang melebihi stok terendah sejak tanggal pembukuan (barang itu, dan batch itu)
     dipecah: sisanya bertanggal hari ini (barangnya belum ada per tanggal itu, jadi pasti habis sesudahnya). Kelebihan di batch
-    lain barang yang sama menutup kekurangan batch dulu: itu label batch yang tertukar, bukan barang hilang."""
+    lain barang yang sama menutup kekurangan batch dulu: itu label batch yang tertukar, bukan barang hilang.
+    Tiap barang yang dicatat mundur diikuti koreksi harga (`price_fix`; tidak tercatat bila nol)."""
     today = today_str()
     if not specs or specs[0][1]["movement_date"] >= today:
         return specs
@@ -137,7 +138,7 @@ async def place(outlet_id: str, specs: list[tuple[str, dict]]) -> list[tuple[str
     for iid, sp in specs:
         swap[iid] = swap.get(iid, 0.0) + max(float(sp["qty"]), 0.0)
     room = {iid: max(room.get(iid, 0.0), 0.0) + extra for iid, extra in swap.items()}
-    out = []
+    out, fixes, after = [], {}, []
     for iid, sp in specs:
         qty = float(sp["qty"])
         own = batch_room.get(sp.get("batch_id"), room[iid])
@@ -149,6 +150,9 @@ async def place(outlet_id: str, specs: list[tuple[str, dict]]) -> list[tuple[str
             swap[iid] = max(swap[iid] - max(-qty - late - own, 0.0), 0.0)
         if abs(qty + late) > EPS:
             out.append((iid, {**sp, "qty": round(qty + late, 6), "at_past_cost": True}))
+            fixes[iid] = (iid, {k: v for k, v in sp.items() if not k.startswith("batch")} | {
+                "qty": 0.0, "movement_date": today, "price_fix": day, "remarks": f"Koreksi harga opname per {date_label(day)}"})
         if late:
-            out.append((iid, {**sp, "qty": -late, "movement_date": today}))
-    return out
+            after.append((iid, {**sp, "qty": -late, "movement_date": today}))
+    out.sort(key=lambda x: x[1]["qty"] < 0)      # kelebihan dulu, supaya habis atau tidaknya dinilai dari jumlah akhir
+    return out + list(fixes.values()) + after

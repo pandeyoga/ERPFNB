@@ -19,6 +19,8 @@ sepakat. Satuan qty juga campur (pak vs gram). Pemilik memilih metode rata-rata 
 - Saldo biaya per (toko, item) di `inventory_cost_balances`, diperbarui atomik dengan update berversi (diulang bila
   kalah balapan; ikut transaksi ADR-0001). Saldo = turunan buku mutasi; `rebuild_balances` menghitung ulang
   (migrasi startup idempoten).
+- Selisih opname bulan lalu dinilai pada rata-rata per akhir bulan itu. Bila akibatnya harga stok sekarang keluar dari
+  rentang harga belinya, koreksinya dicatat per hari dibukukan sebagai mutasi tanpa qty (`price_fix`) dan masuk HPP.
 - Pembaca nilai stok hanya `stock_rows`, `unit_cost(s)`, `item_avg_costs` (HPP resep) — tidak menghitung sendiri.
 
 ## Konsekuensi

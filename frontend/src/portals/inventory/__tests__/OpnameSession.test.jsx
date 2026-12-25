@@ -227,7 +227,7 @@ const dengan = (sesi) => mockGet.mockImplementation((url) => Promise.resolve(bun
 test("opname bulan lalu: tanggal dihitung dan tanggal dicatat tampil terpisah, juga di konfirmasi", async () => {
   dengan(NOV);
   preview = { ...preview, large: [], loss_value: 2200000, gain_value: 0, period: "2026-11", book_date: "2026-11-30", counted_on: "2026-12-02",
-    today: "2026-12-05", late_items: 1, late_value: 1200000, needs_approval: false };
+    today: "2026-12-05", late_items: 1, late_value: 1200000, price_fix_value: -25000, needs_approval: false, pending_waste: ["Beras"] };
   await buka();
   const info = screen.getByTestId("opn-sess-info");
   expect(info).toHaveTextContent("Dihitung02 Des 2026");
@@ -237,6 +237,8 @@ test("opname bulan lalu: tanggal dihitung dan tanggal dicatat tampil terpisah, j
   const dlg = await screen.findByTestId("opn-submit-booking");
   expect(dlg).toHaveTextContent("Selisihnya dicatat per 30 Nov 2026 (periode November 2026, dihitung 02 Des 2026)");
   expect(screen.getByTestId("opn-submit-late")).toHaveTextContent(/1\.200\.000 dari 1 barang, yang dicatat per 05 Des 2026/);
+  expect(screen.getByTestId("opn-submit-price-fix")).toHaveTextContent(/25\.000 mengurangi HPP, dicatat per 05 Des 2026/);
+  expect(screen.getByTestId("opn-submit-waste")).toHaveTextContent("Beras punya catatan barang terbuang atau rusak yang belum disahkan");
 });
 
 test("barang yang bergerak sesudah dihitung disebut; 'Sudah ikut terhitung' mengirim ulang angkanya", async () => {

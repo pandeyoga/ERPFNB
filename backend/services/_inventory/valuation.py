@@ -16,7 +16,8 @@ menjatuhkan nilai item, dan laporan/eksekutif/AI/GL tidak pernah sepakat. Sekara
   berjalan untuk menilai keluar), `item_avg_costs` (HPP resep). Karena setiap mutasi keluar dinilai pada rata-rata
   berjalan, Σ total_cost = qty × rata-rata — angka yang sama dengan saldo GL persediaan per transaksi.
 - Mutasi `at_past_cost` (selisih opname bulan lalu, M-030) dinilai pada rata-rata per akhir tanggalnya (`_past_value`),
-  supaya harga barang yang masuk sesudahnya tidak ikut ke HPP dan nilai stok bulan itu.
+  supaya harga barang yang masuk sesudahnya tidak ikut ke HPP dan nilai stok bulan itu. Akibatnya pada stok sekarang
+  dirapikan mutasi `price_fix` (qty 0, hanya nilai; `_price_fix`), bertanggal hari dibukukan.
 - `inventory_cost_balances` adalah turunan buku besar mutasi (Σ qty, Σ total_cost) + rata-rata terakhir; `rebuild_balances`
   menghitung ulang dari mutasi (dipanggil migrasi startup `migrate_inventory_ledger`, idempoten) sehingga data yang
   masuk lewat jalur lama/seed tidak membuat saldo biaya menyimpang.
@@ -148,23 +149,31 @@ async def _past_positions(db, movs: Iterable[dict]) -> dict[tuple, dict]:
     return out
 
 
-def _past_value(past: Optional[dict], qty: float, q0: float, v0: int) -> Optional[int]:
-    """Nilai mutasi pada rata-rata per akhir tanggalnya. None = pakai rata-rata berjalan: belum ada stok waktu itu, stok
-    sekarang habis (seluruh nilai sisa ikut keluar), atau barang yang tersisa akan berharga di luar harga belinya (sesudah
-    tanggal itu sudah ada yang keluar dengan rata-rata campuran)."""
-    if not past or past["q"] <= EPS or past["v"] <= 0:
+def _past_value(past: Optional[dict], qty: float) -> Optional[int]:
+    """Nilai mutasi pada rata-rata per akhir tanggalnya; stok per tanggal itu habis → seluruh nilainya. None = pakai rata-rata
+    berjalan: waktu itu belum ada stok, atau stoknya belum berharga."""
+    if not past or past["q"] <= EPS or (past["v"] <= 0 and past["q"] + qty > EPS):
         return None
-    dv = _value_out(qty, past["q"], past["v"], 0.0)
-    q1 = q0 + qty
-    if q1 <= EPS:
-        return None
-    rates = [rate_of(past["v"], past["q"]), *past["rates"]]
-    return dv if min(rates) * 0.999 <= rate_of(v0 + dv, q1) <= max(rates) * 1.001 else None
+    return _value_out(qty, past["q"], past["v"], 0.0)
+
+
+def _price_fix(q0: float, v0: int, past: Optional[dict]) -> int:
+    """Koreksi nilai (sen) stok sekarang sesudah mutasi `at_past_cost`: 0 bila harganya masih di antara harga per tanggal itu
+    dan harga barang yang masuk sesudahnya. Di luar itu ada barang yang telanjur keluar dengan harga campuran, jadi nilainya
+    dikembalikan ke rentang itu (stok sekarang habis → seluruh nilai sisa)."""
+    if not past:
+        return 0
+    if q0 <= EPS:
+        return -v0
+    rates = [*([rate_of(past["v"], past["q"])] if past["q"] > EPS and past["v"] > 0 else []), *past["rates"]]
+    if not rates or min(rates) * 0.999 <= rate_of(v0, q0) <= max(rates) * 1.001:
+        return 0
+    return amount_sen(q0, min(max(rate_of(v0, q0), min(rates)), max(rates))) - v0
 
 
 def _price(qty: float, q0: float, v0: int, a0: float, past: Optional[dict]) -> tuple[float, int]:
     """(tarif per satuan, nilai sen bertanda) mutasi yang dinilai server, dari saldo (q0, v0, a0) saat ini."""
-    dv = _past_value(past, qty, q0, v0)
+    dv = _past_value(past, qty)
     if dv is not None:
         return rate_of(abs(dv), abs(qty)), dv
     return (rate_of(v0, q0) if q0 > EPS else a0), _value_out(qty, q0, v0, a0)
@@ -190,9 +199,10 @@ async def quote(movs: Iterable[dict]) -> list[int]:
             doc = await _ensure_balance(db, *key)
             bal[key] = [_f(doc.get("qty")), read_cents(doc, "value"), _f(doc.get("avg_cost"))]
         q0, v0, a0 = bal[key]
-        pos = past.get((*key, m["movement_date"])) if m.get("at_past_cost") else None
-        _, dv = _price(qty, q0, v0, a0, pos)
-        _advance(pos, qty, dv)
+        pos = past.get((*key, m.get("price_fix") or m["movement_date"])) if m.get("at_past_cost") or m.get("price_fix") else None
+        dv = _price_fix(q0, v0, pos) if m.get("price_fix") else _price(qty, q0, v0, a0, pos)[1]
+        if m.get("at_past_cost"):
+            _advance(pos, qty, dv)
         q1 = round(q0 + qty, 6)
         bal[key] = [q1, v0 + dv, rate_of(v0 + dv, q1) if q1 > EPS else a0]
         out.append(dv)
@@ -200,12 +210,12 @@ async def quote(movs: Iterable[dict]) -> list[int]:
 
 
 async def _apply(db, outlet_id: str, item_id: str, qty: float, *, total_sen: Optional[int] = None,
-                 past: Optional[dict] = None) -> tuple[float, int]:
+                 past: Optional[dict] = None, price_fix: bool = False) -> tuple[float, int]:
     """Terapkan satu mutasi ke saldo biaya; kembalikan (biaya per satuan, nilai bertanda dalam sen) yang dicatat.
 
     `total_sen` diisi = nilai dari dokumen sumber (jenis COST_BEARING atau pembalikan tepat). Kosong = dinilai pada
     rata-rata berjalan (`_value_out`; keluar habis → seluruh nilai sisa ikut keluar, tanpa sisa pembulatan), atau rata-rata
-    per akhir tanggalnya bila `past` diisi (`_past_value`).
+    per akhir tanggalnya bila `past` diisi (`_past_value`). `price_fix` = qty 0, hanya nilainya yang berubah (`_price_fix`).
     Update berversi: kalah balapan → baca ulang & hitung ulang (bukan menimpa hasil transaksi lain)."""
     key = balance_id(outlet_id, item_id)
     for attempt in range(_MAX_RETRY):
@@ -215,6 +225,8 @@ async def _apply(db, outlet_id: str, item_id: str, qty: float, *, total_sen: Opt
         if total_sen is not None:
             dv = require_cents(total_sen, "total_cost_sen")
             uc = rate_of(abs(dv), abs(qty))
+        elif price_fix:
+            uc, dv = 0.0, _price_fix(q0, v0, past)
         else:
             uc, dv = _price(qty, q0, v0, a0, past)
         q1, v1 = round(q0 + qty, 6), v0 + dv
@@ -264,7 +276,8 @@ async def record_movements(movs: Iterable[dict]) -> list[dict]:
             except ValueError as e:
                 raise ValidationError(str(e), field="movement_type") from e
             qty_in = _f(m.get("qty"))
-            if abs(qty_in) <= EPS:
+            fix = m.pop("price_fix", None)      # tanggal lampau yang stoknya habis: mutasi tanpa qty, hanya koreksi nilai
+            if abs(qty_in) <= EPS and not fix:
                 continue
             if (kind in mt.INBOUND and qty_in < 0) or (kind in mt.OUTBOUND and qty_in > 0):
                 raise ValidationError(f"Arah qty tidak sesuai jenis mutasi {kind}", field="qty")
@@ -282,9 +295,12 @@ async def record_movements(movs: Iterable[dict]) -> list[dict]:
             else:
                 for k in ("unit_cost", "total_cost", "total_cost_sen"):
                     m.pop(k, None)
-                pos = past.get((m["outlet_id"], m.get("item_id"), m.get("movement_date"))) if m.pop("at_past_cost", None) else None
-                uc, dv = await _apply(db, m["outlet_id"], m.get("item_id"), qty, past=pos)
-                _advance(pos, qty, dv)
+                pos = past.get((m["outlet_id"], m.get("item_id"), fix or m.get("movement_date"))) \
+                    if m.pop("at_past_cost", None) or fix else None
+                uc, dv = await _apply(db, m["outlet_id"], m.get("item_id"), qty, past=pos, price_fix=bool(fix))
+                if fix and not dv:
+                    continue
+                _advance(None if fix else pos, qty, dv)
             applied.append((m["outlet_id"], m.get("item_id"), qty, dv))
             allocs = await inv_batches.apply_movement(m, item, qty, kind)
             if allocs:
@@ -343,7 +359,7 @@ async def reverse_movements(*, ids: Optional[list[str]] = None, ref_type: Option
     docs = await db.inventory_movements.find(q, {"_id": 0}).to_list(None)
     reversed_batches: dict[str, list[dict]] = {}
     for d in docs:
-        if d.get("outlet_id") and abs(_f(d.get("qty"))) > EPS:
+        if d.get("outlet_id") and (abs(_f(d.get("qty"))) > EPS or read_cents(d, "total_cost", default=0)):
             dv = read_cents(d, "total_cost", default=None)
             if dv is None:
                 dv = amount_sen(d.get("qty"), d.get("unit_cost"))

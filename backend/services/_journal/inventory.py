@@ -56,8 +56,8 @@ async def post_for_opname(session: dict, *, user_id: str, late_date: Optional[st
     """Opname variance per arah (nilai rata-rata tertimbang, L-15):
        kurang (`variance_loss_value`) → Dr COGS, Cr Inventory
        lebih  (`variance_gain_value`) → Dr Inventory, Cr COGS (contra, RPT-09)
-    `late_date` = bagian yang baru terjadi sesudah `opname_date` (opname bulan lalu, `_inventory/opname_booking.place`):
-    jurnal terpisah bertanggal itu.
+    `late_date` = bagian yang baru terjadi sesudah `opname_date` (opname bulan lalu, `_inventory/opname_booking.place`:
+    kekurangan yang melebihi stok waktu itu, dan koreksi harga): jurnal terpisah bertanggal itu.
     Dokumen lama tanpa rincian arah → dari `total_variance_value` bertanda."""
     gain, loss = _dir(session, "variance_gain_value", "variance_loss_value", "total_variance_value")
     if gain <= 0 and loss <= 0:
@@ -78,7 +78,7 @@ async def post_for_opname(session: dict, *, user_id: str, late_date: Optional[st
     return await _post_journal(
         entry_date=late_date or session["opname_date"],
         description=f"Opname {session.get('doc_no','')} periode {session['period']}"
-                    + (f", kekurangan sesudah {session['opname_date']}" if late_date else ""),
+                    + (f", bagian sesudah {session['opname_date']}" if late_date else ""),
         source_type="opname",
         source_id=f"{session['id']}:sesudah" if late_date else session["id"],
         lines=lines,

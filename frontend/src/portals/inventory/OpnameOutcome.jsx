@@ -20,7 +20,7 @@ function outcome(sess) {
     case "posted":
       return { tone: "border-emerald-500", icon: CheckCircle2,
         text: <>Stok sudah disesuaikan{sess.posted_at ? ` ${fmtDateTime(sess.posted_at)}` : ""}, dicatat per {fmtDate(sess.opname_date)}. {sess.late_booked_on
-          ? `Kekurangan yang melebihi stok per tanggal itu dicatat per ${fmtDate(sess.late_booked_on)}. ` : ""}{by ? `Disahkan ${by}.` : sess.variance_abs_value != null ? `Selisihnya tidak melewati batas ${limit}, jadi langsung dibukukan.` : ""}</> };
+          ? `Bagian yang terjadi sesudah tanggal itu dicatat per ${fmtDate(sess.late_booked_on)}. ` : ""}{by ? `Disahkan ${by}.` : sess.variance_abs_value != null ? `Selisihnya tidak melewati batas ${limit}, jadi langsung dibukukan.` : ""}</> };
     case "cancelled":
       return { tone: "border-muted-foreground", icon: AlertTriangle, text: `Sesi ini dibatalkan${sess.cancelled_reason ? ` (${sess.cancelled_reason})` : ""}. Hitungannya tidak dibukukan.` };
     default:
