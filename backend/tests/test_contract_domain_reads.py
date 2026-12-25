@@ -162,6 +162,28 @@ def test_legacy_kdo_bdo_orders_migration_is_idempotent(db):
     run(go())
 
 
+def test_old_demo_payroll_does_not_stop_startup(db):
+    """Pasang di server 2026-12-25: data demo lama menulis tunjangan karyawan sebagai angka 0, bukan daftar, sehingga
+    `money_sen.payroll_cycles` menolak dan aplikasi tidak menyala. Urutan di sini = urutan server.lifespan."""
+    from services import data_migrations
+    from services._money.migrate import backfill
+    from services._money.spec import MONEY_SPEC
+
+    async def go():
+        tunjangan = [{"code": "MKN", "name": "Makan", "amount": 250000.0}]
+        await db.payroll_cycles.insert_one({"id": "pc-lama", "period": "2026-10", "total_gross": 5250000.0, "employees": [
+            {"employee_id": "e1", "basic": 3000000.0, "allowances_total": 0, "allowances": 0, "gross": 3000000.0},
+            {"employee_id": "e2", "basic": 2000000.0, "allowances_total": 250000.0, "allowances": tunjangan, "gross": 2250000.0}]})
+        assert (await data_migrations.legacy_seed_field_names())["payroll_cycles"] == 1
+        assert (await data_migrations.legacy_seed_field_names())["payroll_cycles"] == 0             # boot berikutnya: tidak ada kerja
+        await backfill("payroll_cycles", MONEY_SPEC["payroll_cycles"])
+        e1, e2 = (await db.payroll_cycles.find_one({"id": "pc-lama"}))["employees"]
+        assert (e1["allowances"], e1["basic_sen"]) == ([], 300000000)
+        assert [(a["name"], a["amount_sen"]) for a in e2["allowances"]] == [("Makan", 25000000)]    # daftar asli tidak tersentuh
+
+    run(go())
+
+
 # ── B7: lowongan (produsen: CMS) → form karier publik → lamaran ──────────────────────────────────────────────
 def test_job_application_keeps_listing_title(db):
     from routers._admin_cms.uploads import JobListingCreate, create_job_listing
