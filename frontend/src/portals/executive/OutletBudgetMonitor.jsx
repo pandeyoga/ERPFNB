@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtPct } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -219,7 +219,7 @@ export default function OutletBudgetMonitor() {
                     <YAxis
                       stroke="#94a3b8"
                       tick={{ fontSize: 12 }}
-                      tickFormatter={(v) => `${(v / 1_000_000).toFixed(0)}jt`}
+                      tickFormatter={(v) => `${fmtNumber(v / 1_000_000)}jt`}
                     />
                     <Tooltip content={<GlassTooltip valueFormatter={fmtRp} />} />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -248,7 +248,7 @@ export default function OutletBudgetMonitor() {
                   <BarChart data={paceData} barGap={2}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb33" />
                     <XAxis dataKey="name" stroke="#94a3b8" tick={{ fontSize: 12 }} />
-                    <YAxis stroke="#94a3b8" tick={{ fontSize: 12 }} tickFormatter={(v) => `${(v / 1_000_000).toFixed(0)}jt`} />
+                    <YAxis stroke="#94a3b8" tick={{ fontSize: 12 }} tickFormatter={(v) => `${fmtNumber(v / 1_000_000)}jt`} />
                     <Tooltip content={<GlassTooltip valueFormatter={fmtRp} />} />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Bar dataKey="ideal" fill="#94a3b8" fillOpacity={0.5} name="Ideal (run-rate)" radius={[3, 3, 0, 0]} />
@@ -292,7 +292,7 @@ export default function OutletBudgetMonitor() {
                         return (
                           <div className="tabular-nums text-xs">
                             <div>{fmtRp(cell.budget)} / {fmtRp(cell.actual)}</div>
-                            <div className={paceColor(cell.status)}>{cell.pct_used?.toFixed(1)}%</div>
+                            <div className={paceColor(cell.status)}>{fmtPct(cell.pct_used)}</div>
                           </div>
                         );
                       },
@@ -305,7 +305,7 @@ export default function OutletBudgetMonitor() {
                       const summary = it.pace?.summary || {};
                       const totalPct = summary.total_budget > 0 ? (summary.total_actual / summary.total_budget * 100) : 0;
                       const tone = summary.any_red ? "red" : summary.any_amber ? "amber" : "green";
-                      return <Badge variant="outline" className={paceBg(tone)}>{totalPct.toFixed(1)}%</Badge>;
+                      return <Badge variant="outline" className={paceBg(tone)}>{fmtPct(totalPct)}</Badge>;
                     } },
                   ]}
                 />
@@ -357,7 +357,7 @@ function HeatmapView({ heatmap, outletsById }) {
                   const cell = heatmap.matrix[row._id][k];
                   return (
                     <div className={`rounded-md px-2 py-2 text-center font-mono ${colorFor(cell)}`}>
-                      {cell ? `${cell.pct.toFixed(0)}%` : "—"}
+                      {cell ? fmtPct(cell.pct, 0) : "—"}
                     </div>
                   );
                 },

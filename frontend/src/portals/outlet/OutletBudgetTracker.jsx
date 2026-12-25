@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtRp, todayJakartaISO, fmtPct } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/shared/StatusPill";
@@ -361,7 +361,7 @@ function CombinedBudgetCard({ pace, onRequestIncrease }) {
       <CardHeader>
         <CardTitle className="flex items-center justify-between">
           <span className="text-sky-700 dark:text-sky-400">Budget Gabungan</span>
-          <Badge variant="outline" className={paceColor(status)}>{pct.toFixed(0)}%</Badge>
+          <Badge variant="outline" className={paceColor(status)}>{fmtPct(pct, 0)}</Badge>
         </CardTitle>
         <CardDescription className="text-xs">
           Satu budget yang dipakai bersama oleh semua pembelian toko.
@@ -419,7 +419,7 @@ function BucketCard({ bucket, pace, usable, onRequestIncrease }) {
           <span className="inline-flex items-center gap-2 uppercase tracking-wide">
             <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} aria-hidden />{bucket}
           </span>
-          <Badge variant="outline" className={paceColor(status)}>{pct.toFixed(0)}%</Badge>
+          <Badge variant="outline" className={paceColor(status)}>{fmtPct(pct, 0)}</Badge>
         </CardTitle>
         <CardDescription className="text-xs">{label}</CardDescription>
       </CardHeader>

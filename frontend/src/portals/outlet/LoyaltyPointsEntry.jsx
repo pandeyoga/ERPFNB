@@ -12,6 +12,7 @@ import { toast } from "sonner";
 // Klien `api` bersama: token akses pendek (S-15) → 401 otomatis di-refresh, tidak dianggap "member tidak ditemukan"
 import api from "@/lib/api";
 import { useOutletScopeCtx } from "@/portals/outlet/OutletScopeContext";
+import { fmtNumber } from "@/lib/format";
 
 
 // Warna tier = warna data loyalty (sama dengan CRM Hub); tanpa emoji di UI.
@@ -242,7 +243,7 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading,
               </div>
               <div className="text-right text-xs text-muted-foreground">
                 <p>Rp {formatRupiah(rawAmount)} ÷ 10.000</p>
-                <p>× {customer?.multiplier?.toFixed(1) ?? "1.0"} ({tier.label})</p>
+                <p>× {fmtNumber(customer?.multiplier ?? 1, 1)} ({tier.label})</p>
               </div>
             </div>
           </motion.div>

@@ -8,9 +8,10 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from "recharts";
 import { CATEGORICAL, GlassTooltip, ChartEmpty, axisProps, gridProps, fmtCompact } from "@/components/shared/charts/chartKit";
+import { fmtPct } from "@/lib/format";
 
 export function chartFormatter(unit) {
-  if (unit === "pct") return (v) => (v == null ? "-" : `${Number(v).toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`);
+  if (unit === "pct") return (v) => fmtPct(v);
   if (unit === "rp") return (v) => (v == null ? "-" : `Rp ${Number(v).toLocaleString("id-ID", { maximumFractionDigits: 0 })}`);
   return (v) => (v == null ? "-" : Number(v).toLocaleString("id-ID", { maximumFractionDigits: 2 }));
 }
@@ -48,7 +49,7 @@ export default function ChartBlock({ spec, height = 260 }) {
         <Chart {...common}>
           <CartesianGrid {...gridProps} />
           <XAxis dataKey="__x" {...axisProps} interval="preserveStartEnd" minTickGap={12} />
-          <YAxis {...axisProps} width={56} tickFormatter={(v) => (unit === "pct" ? `${v}%` : fmtCompact(v))} />
+          <YAxis {...axisProps} width={56} tickFormatter={(v) => (unit === "pct" ? fmtPct(v) : fmtCompact(v))} />
           <Tooltip content={<GlassTooltip valueFormatter={fmt} />} />
           {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
           {series.map((s, i) => {

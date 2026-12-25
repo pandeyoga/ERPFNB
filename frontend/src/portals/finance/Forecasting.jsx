@@ -10,7 +10,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, fmtNumber, fmtPct, fmtPctChange } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -171,7 +171,7 @@ export default function Forecasting({ embedded = false }) {
               color={growth > 0 ? "aurora-4" : growth < 0 ? "aurora-6" : "aurora-1"}
               tone={growth > 0 ? "success" : growth < 0 ? "danger" : "default"}
               label="Pertumbuhan"
-              value={growth == null ? "—" : `${growth >= 0 ? "+" : ""}${growth}%`}
+              value={growth == null ? "—" : fmtPctChange(growth, 2)}
               sub={growth == null
                 ? (quality && !quality.sufficient ? "Data belum cukup untuk dihitung" : "Tidak ada pembanding")
                 : `rata-rata/hari vs histori · ±${fmtRp(data.confidence_band)} (CI 95%)`}
@@ -182,7 +182,7 @@ export default function Forecasting({ embedded = false }) {
               color="aurora-5"
               tone={mape == null ? "default" : mape <= 10 ? "success" : mape <= 20 ? "warning" : "danger"}
               label="Akurasi backtest"
-              value={mape == null ? "—" : `${mape}%`}
+              value={mape == null ? "—" : fmtPct(mape, 2)}
               sub={`MAPE 30 hari (${data.method}) — ${grade}`}
               testId="forecast-accuracy-kpi"
             />
@@ -242,7 +242,7 @@ export default function Forecasting({ embedded = false }) {
                     </div>
                     <div className="text-lg font-semibold tabular-nums">{fmtRp(total)}</div>
                     <div className="text-xs text-muted-foreground mt-1">
-                      {fc.map(f => `${monthLabel(f)}${partDays(f) ? ` (${partDays(f)})` : ""} ${(f.value / 1e6).toFixed(0)}jt`).join(" · ")}
+                      {fc.map(f => `${monthLabel(f)}${partDays(f) ? ` (${partDays(f)})` : ""} ${fmtNumber(f.value / 1e6)}jt`).join(" · ")}
                     </div>
                   </div>
                 );
@@ -274,7 +274,7 @@ export default function Forecasting({ embedded = false }) {
                   { key: "accuracy_mape", label: "MAPE", numeric: true, sortable: true,
                     render: (o) => (
                       <span className={cn("text-xs px-2 py-0.5 rounded-full font-semibold", mapeColor(o.accuracy_mape))}>
-                        {o.accuracy_mape == null ? "—" : `${o.accuracy_mape}%`}
+                        {o.accuracy_mape == null ? "—" : fmtPct(o.accuracy_mape, 2)}
                       </span>
                     ) },
                 ]}
@@ -288,7 +288,7 @@ export default function Forecasting({ embedded = false }) {
                     <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">±{fmtRp(dashboard.consolidated.confidence_band)}</td>
                     <td className="px-4 py-2.5 text-right">
                       <span className={cn("text-xs px-2 py-0.5 rounded-full font-semibold", mapeColor(dashboard.consolidated.accuracy_mape))}>
-                        {dashboard.consolidated.accuracy_mape == null ? "—" : `${dashboard.consolidated.accuracy_mape}%`}
+                        {dashboard.consolidated.accuracy_mape == null ? "—" : fmtPct(dashboard.consolidated.accuracy_mape, 2)}
                       </span>
                     </td>
                   </tr>
@@ -355,7 +355,7 @@ function GrowthBadge({ pct }) {
     : "text-muted-foreground bg-muted/40";
   return (
     <span className={cn("text-xs px-2 py-0.5 rounded-full font-semibold tabular-nums", cls)}>
-      {positive ? "+" : ""}{pct}%
+      {fmtPctChange(pct, 2)}
     </span>
   );
 }
@@ -440,7 +440,7 @@ function ForecastChart({ history, forecast, band, color }) {
               <line x1={PAD_L} y1={y} x2={W - 10} y2={y}
                 stroke="currentColor" strokeOpacity="0.08" strokeDasharray="2 4" />
               <text x={PAD_L - 6} y={y + 4} textAnchor="end" fontSize="12" className="fill-current opacity-60 tabular-nums">
-                {(t / 1e6).toFixed(0)}jt
+                {fmtNumber(t / 1e6)}jt
               </text>
             </g>
           );
@@ -496,7 +496,7 @@ function MonthlyBars({ history, forecast, color }) {
         const key = `${r.type}-${r.period}`;
         return (
           <div key={key} className="flex flex-col items-center gap-1.5 min-w-[92px]" data-testid={`month-bar-${key}`}>
-            <div className="text-xs tabular-nums text-foreground font-semibold">{(r.value / 1e6).toFixed(0)}jt</div>
+            <div className="text-xs tabular-nums text-foreground font-semibold">{fmtNumber(r.value / 1e6)}jt</div>
             <div className="w-12 rounded-t-md transition-all"
               style={{
                 height: `${Math.max(4, h)}px`,

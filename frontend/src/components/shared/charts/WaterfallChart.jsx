@@ -14,7 +14,7 @@
  */
 import { useLayoutEffect, useRef, useState } from "react";
 import { TrendingDown, TrendingUp } from "lucide-react";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SEMANTIC, fmtCompact, ChartEmpty } from "./chartKit";
 
@@ -159,7 +159,7 @@ export default function WaterfallChart({ stages = [], height = 380, valueFormatt
           {hovered.delta_pct != null && (
             <div className={cn("flex items-center gap-1 pt-0.5", hovered.delta_pct >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
               {hovered.delta_pct >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-              <span className="font-mono font-semibold">{hovered.delta_pct >= 0 ? "+" : ""}{hovered.delta_pct}% vs compare</span>
+              <span className="font-mono font-semibold">{fmtPctChange(hovered.delta_pct, 2)} vs compare</span>
             </div>
           )}
         </div>

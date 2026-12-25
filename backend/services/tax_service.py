@@ -24,6 +24,7 @@ from services._money.spec import mark as money_mark
 from utils.mongo_regex import prefix_match
 from models.tax import PPH_TYPES
 from services.system_settings_service import get_value
+from utils.rupiah import persen
 
 logger = logging.getLogger("aurora.tax")
 WH_MONEY = ("gross_amount", "wh_amount", "net_amount")   # nominal `withholding_transactions` (MONEY_SPEC, ADR-0012)
@@ -412,7 +413,7 @@ def withholding_issue(wh_type: Optional[str], wh_subtype: Optional[str], rate_fr
         if issue:
             return "wh_subtype", issue
     if rate_frac <= 0 and (obj is None or obj["tarif_pct"] > 0):
-        ref = f" ({obj['label']}: {obj['tarif_pct']}%)" if obj else ""
+        ref = f" ({obj['label']}: {persen(obj['tarif_pct'], 2)})" if obj else ""
         return "wh_rate", (f"Tarif PPh wajib lebih dari 0%{ref} — isi tarifnya, atau kosongkan Jenis PPh bila "
                            "pembayaran ini tidak dipotong PPh")
     return None

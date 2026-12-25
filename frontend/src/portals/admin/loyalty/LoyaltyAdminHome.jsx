@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import CompactStatCard from "@/components/shared/CompactStatCard";
+import { fmtPct } from "@/lib/format";
 
 function TierDistributionCard({ distribution }) {
   const total = (distribution.bronze || 0) + (distribution.silver || 0) + (distribution.gold || 0);
@@ -31,7 +32,7 @@ function TierDistributionCard({ distribution }) {
               <div className="flex items-center justify-between text-sm mb-1">
                 <span className="font-medium">{r.label}</span>
                 <span className="text-muted-foreground tabular-nums">
-                  {r.count} <span className="text-xs">({pct}%)</span>
+                  {r.count} <span className="text-xs">({fmtPct(pct, 2)})</span>
                 </span>
               </div>
               <div className="h-2 rounded-full bg-muted overflow-hidden">

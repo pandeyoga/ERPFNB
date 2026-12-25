@@ -34,6 +34,7 @@ import {
   RadioGroup, RadioGroupItem,
 } from "@/components/ui/radio-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { fmtPct } from "@/lib/format";
 
 // ─── Status enum ───────────────────────────────────────────────────────────────
 const STATUS = {
@@ -430,7 +431,7 @@ export default function BulkOptimizeDialog({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold">Progress</span>
                   <span className="text-muted-foreground">
-                    {stats.done + stats.failed}/{stats.total} • {stats.pct}%
+                    {stats.done + stats.failed}/{stats.total} • {fmtPct(stats.pct, 2)}
                   </span>
                 </div>
                 <Progress value={stats.pct} className="h-1.5" />

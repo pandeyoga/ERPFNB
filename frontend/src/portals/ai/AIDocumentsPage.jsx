@@ -14,12 +14,12 @@ import RowActions from "@/components/shared/RowActions";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { downloadAgentFile } from "@/components/ai/useAgentChat";
 import api, { unwrap, unwrapError } from "@/lib/api";
-import { fmtDateTime } from "@/lib/format";
+import { fmtDateTime, fmtNumber } from "@/lib/format";
 
 const SOURCE = { create_report: "Laporan", query_data: "Ekspor data", automation: "Otomasi" };
 const DOC_TYPE = { price_list: "Price list", invoice: "Invoice/struk", mutasi_bank: "Mutasi bank", ekspor_penjualan: "Ekspor penjualan", lainnya: "Lainnya" };
 const INBOX_STATUS = { baru: ["new", "Baru"], diproses: ["confirmed", "Diproses"], diabaikan: ["draft", "Diabaikan"] };
-const kb = (n) => (n ? `${(n / 1024).toFixed(n > 102400 ? 0 : 1)} KB` : "—");
+const kb = (n) => (n ? `${fmtNumber(n / 1024, n > 102400 ? 0 : 1)} KB` : "—");
 
 /** embedded: tab "File" di panel hasil Beranda (tanpa header halaman; dimuat ulang saat AI membuat file baru). */
 export default function AIDocumentsPage({ embedded = false }) {

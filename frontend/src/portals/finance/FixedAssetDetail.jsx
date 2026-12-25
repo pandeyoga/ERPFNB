@@ -21,7 +21,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency, periodJakarta } from "@/lib/format";
+import { formatCurrency, periodJakarta, fmtPct } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canOpenPath } from "@/lib/unifiedNav";
@@ -212,7 +212,7 @@ export default function FixedAssetDetail() {
           sub={`Tanggal: ${asset.purchase_date || "-"}`} />
         <CompactStatCard testId="asset-summary-accum-dep" label="Akumulasi depresiasi" icon={TrendingDown} color="aurora-6" tone="danger"
           value={<span data-testid="asset-accumulated-dep">({formatCurrency(asset.accumulated_dep)})</span>}
-          sub={`${depPct}% dari harga perolehan`} />
+          sub={`${fmtPct(depPct, 2)} dari harga perolehan`} />
         <CompactStatCard testId="asset-summary-book" label="Nilai buku" icon={BookOpen} color="aurora-4" tone="success"
           value={<span data-testid="asset-book-value">{formatCurrency(asset.book_value)}</span>}
           sub={`Masa manfaat: ${asset.useful_life_years} tahun`} />

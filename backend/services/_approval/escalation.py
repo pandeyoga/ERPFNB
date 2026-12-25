@@ -14,6 +14,7 @@ from services._approval.notifications import (
     _push_approval_notif,
     _resolve_eligible_approvers,
 )
+from utils.rupiah import angka
 
 
 async def check_and_escalate() -> int:
@@ -69,7 +70,7 @@ async def check_and_escalate() -> int:
                 approvers = await _resolve_eligible_approvers({"any_of_perms": escalate_to})
                 link = _entity_link(entity_type, entity.get("id", ""))
                 title = f"[ESKALASI] {_doc_descriptor(entity_type, entity)} — {step.get('label')}"
-                body = f"Pending {elapsed_hours:.1f} jam, melebihi batas {deadline_hours} jam"
+                body = f"Pending {angka(elapsed_hours)} jam, melebihi batas {deadline_hours} jam"
                 for u in approvers:
                     await _push_approval_notif(
                         user_id=u["id"], type_="urgent", title=title, body=body,

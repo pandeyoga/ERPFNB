@@ -12,7 +12,7 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
+import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -129,13 +129,13 @@ export default function VendorScorecard() {
     { key: "total_spend", label: "Spend", numeric: true, sortable: true,
       render: (r) => <span className="font-medium whitespace-nowrap">{fmtRp(r.total_spend)}</span> },
     { key: "on_time_pct", label: "On-Time", numeric: true, sortable: true,
-      render: (r) => `${r.on_time_pct ?? "-"}%` },
+      render: (r) => fmtPct(r.on_time_pct) },
     { key: "avg_lead_time_days", label: "Lead (d)", numeric: true, sortable: true,
-      render: (r) => r.avg_lead_time_days ?? "-" },
+      render: (r) => fmtNumber(r.avg_lead_time_days, 1) },
     { key: "defect_rate_pct", label: "Kurang kirim", numeric: true, sortable: true,
-      render: (r) => r.defect_rate_pct != null ? `${r.defect_rate_pct}%` : "-" },
+      render: (r) => r.defect_rate_pct != null ? fmtPct(r.defect_rate_pct, 2) : "-" },
     { key: "reject_rate_pct", label: "Ditolak", numeric: true, sortable: true,
-      render: (r) => r.reject_rate_pct != null ? `${r.reject_rate_pct}%` : "-" },
+      render: (r) => r.reject_rate_pct != null ? fmtPct(r.reject_rate_pct, 2) : "-" },
     { key: "composite_score", label: "Score", numeric: true, sortable: true,
       render: (r) => (
         <div className="flex items-center justify-end gap-2">
@@ -183,7 +183,7 @@ export default function VendorScorecard() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <CompactStatCard icon={Users} color="aurora-1" label="Vendors" value={fmtNumber(data.summary.vendor_count)} sub="dievaluasi" />
             <CompactStatCard icon={BadgeCheck} color="aurora-2" label="Total spend" value={fmtRp(data.summary.total_spend)} sub="periode terpilih" />
-            <CompactStatCard icon={Clock} color="aurora-3" label="Avg on-time" value={`${data.summary.avg_on_time_pct ?? "-"}%`} sub="rata-rata pengiriman" />
+            <CompactStatCard icon={Clock} color="aurora-3" label="Avg on-time" value={fmtPct(data.summary.avg_on_time_pct)} sub="rata-rata pengiriman" />
             <CompactStatCard icon={Award} color="aurora-4" tone="success" label="Vendor grade A" value={fmtNumber(data.vendors.filter(v => (v.composite_score ?? 0) >= 85).length)} sub="score ≥ 85" />
           </div>
 

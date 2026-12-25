@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import re
 
+from utils.rupiah import persen
+
 MAX_CHUNK = 3500
 
 
@@ -118,7 +120,7 @@ def chunks(text: str, size: int = MAX_CHUNK) -> list[str]:
 def _fmt(v: float, unit: str) -> str:
     a = abs(v)
     if unit == "pct":
-        return f"{v:.1f}%".replace(".", ",")
+        return persen(v)
     if a >= 1e9:
         s = f"{v / 1e9:.1f} M".replace(".", ",")
     elif a >= 1e6:

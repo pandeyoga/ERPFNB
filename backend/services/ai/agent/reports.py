@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.exceptions import ValidationError
+from utils.rupiah import persen
 
 WIB = timezone(timedelta(hours=7))
 MAX_SECTIONS = 30
@@ -39,7 +40,7 @@ def fmt_id(v: Any, kind: str = "num") -> str:
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         return "" if v is None else str(v)
     if kind == "pct":
-        return f"{v:,.1f}%".replace(",", "X").replace(".", ",").replace("X", ".")
+        return persen(v)
     s = f"{v:,.0f}".replace(",", ".")
     return f"Rp {s}" if kind == "rp" else s
 

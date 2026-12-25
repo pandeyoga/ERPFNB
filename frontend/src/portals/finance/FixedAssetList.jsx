@@ -18,7 +18,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { fmtDate, formatCurrency, periodJakarta } from "@/lib/format";
+import { fmtDate, formatCurrency, periodJakarta, fmtPct } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import ListToolbar from "@/components/shared/ListToolbar";
@@ -168,10 +168,10 @@ export default function FixedAssetList() {
             sub={`${assets.length} aset`} />
           <CompactStatCard testId="asset-summary-book" label="Total nilai buku" icon={BookOpen} color="aurora-4" tone="success"
             value={<span data-testid="asset-total-book">{formatCurrency(totalBook)}</span>}
-            sub={`${100 - depPct}% dari harga perolehan`} />
+            sub={`${fmtPct(100 - depPct, 2)} dari harga perolehan`} />
           <CompactStatCard testId="asset-summary-dep" label="Total akum. depresiasi" icon={TrendingDown} color="aurora-6" tone="danger"
             value={<span data-testid="asset-total-dep">({formatCurrency(totalCost - totalBook)})</span>}
-            sub={`${depPct}% telah disusutkan`} />
+            sub={`${fmtPct(depPct, 2)} telah disusutkan`} />
         </div>
       )}
 

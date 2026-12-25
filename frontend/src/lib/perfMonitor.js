@@ -1,4 +1,5 @@
-/**
+
+import { fmtPct } from "@/lib/format";/**
  * Performance Monitoring Utility
  * 
  * Provides lightweight client-side performance tracking for:
@@ -162,7 +163,7 @@ class PerformanceMonitor {
     
     if (stats.cache) {
       console.group('💾 React Query Cache');
-      console.log(`Hit Rate: ${stats.cache.hitRate}%`);
+      console.log(`Hit Rate: ${fmtPct(stats.cache.hitRate, 2)}`);
       console.log(`Queries: ${stats.cache.queryCount}`);
       console.log(`Mutations: ${stats.cache.mutationCount}`);
       console.groupEnd();

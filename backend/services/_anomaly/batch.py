@@ -21,6 +21,7 @@ from services._anomaly.detectors import (
 )
 from services._anomaly.live import check_sales_live, check_gr_live
 from services._anomaly.storage_notif import upsert_event, dispatch_event_notification
+from utils.rupiah import persen
 
 logger = logging.getLogger("aurora.anomaly")
 
@@ -74,7 +75,7 @@ async def scan_ap_cash(*, period: Optional[str] = None,
         )
         if d.get("severity", "none") == "none":
             return
-        title = f"Kas/AP {label} — proyeksi +{d.get('deviation_pct', 0):.1f}% vs baseline"
+        title = f"Kas/AP {label} — proyeksi +{persen(d.get('deviation_pct', 0))} vs baseline"
         message = (
             f"Proyeksi bulan {period}: {_format_rp(d.get('observed', 0))} — "
             f"MTD: {_format_rp(d.get('mtd', 0))}, baseline 3-bulan: {_format_rp(d.get('baseline_mean', 0))}."

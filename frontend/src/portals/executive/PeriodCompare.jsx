@@ -21,8 +21,8 @@ import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { ChartEmpty } from "@/components/shared/charts/chartKit";
 import OpnameNote from "@/components/shared/OpnameNote";
-import CompareNote, { signedPct } from "./CompareNote";
-import { fmtRp } from "@/lib/format";
+import CompareNote from "./CompareNote";
+import { fmtRp, fmtNumber, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -185,8 +185,8 @@ export default function PeriodCompare({ embedded = false }) {
                     <YAxis
                       tick={{ fontSize: 12 }}
                       tickFormatter={(v) => {
-                        if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-                        if (v >= 1_000) return `${(v / 1_000).toFixed(0)}K`;
+                        if (v >= 1_000_000) return `${fmtNumber(v / 1_000_000, 1)}M`;
+                        if (v >= 1_000) return `${fmtNumber(v / 1_000)}K`;
                         return v;
                       }}
                     />
@@ -263,7 +263,7 @@ export default function PeriodCompare({ embedded = false }) {
                     return (
                       <span className={cn("font-mono", good ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
                         {delta >= 0 ? "+" : ""}{fmtRp(delta)}
-                        {pct != null && <span className="text-xs ml-1">({signedPct(pct)})</span>}
+                        {pct != null && <span className="text-xs ml-1">({fmtPctChange(pct)})</span>}
                       </span>
                     );
                   },

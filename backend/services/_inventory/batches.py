@@ -34,6 +34,7 @@ from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.tx import tx_active
 from core.clock import now_iso as _now
+from utils.rupiah import angka
 
 logger = logging.getLogger("aurora.inventory.batches")
 
@@ -184,7 +185,7 @@ async def check_lines(outlet_id: str, lines: list[dict], *, qty_field: str = "qt
         q = _f(ln.get(qty_field))
         if q < 0 and -q > _f(b.get("qty_remaining")) + EPS:
             raise ValidationError(f"Baris {i}: batch {b.get('batch_no') or '(tanpa nomor)'} tersisa "
-                                  f"{_f(b.get('qty_remaining')):g}", field=qty_field, code=SHORT_CODE)
+                                  f"{angka(_f(b.get('qty_remaining')), 3)}", field=qty_field, code=SHORT_CODE)
 
 
 # ───────────────────────────── tulis (dipanggil valuation) ─────────────────────────────
@@ -266,8 +267,8 @@ async def _take(db, outlet_id: str, item_id: str, need: float, *, item_name: str
             if avail >= left - EPS:
                 raise ConflictError("Stok batch sedang diubah transaksi lain — coba lagi")
             have = round(need - left + avail, 6)
-            raise ValidationError(f"Stok batch {item_name or item_id} tidak mencukupi: butuh {need:g}, tersedia "
-                                  f"{have:g}", field="batch_id" if only else "qty", code=SHORT_CODE)
+            raise ValidationError(f"Stok batch {item_name or item_id} tidak mencukupi: butuh {angka(need, 3)}, tersedia "
+                                  f"{angka(have, 3)}", field="batch_id" if only else "qty", code=SHORT_CODE)
     except BaseException:
         if taken and not tx_active():
             await _undo(db, [{"batch_id": b["id"], "qty": -t} for b, t in taken])
@@ -539,7 +540,7 @@ async def _recipients(outlet_id: str) -> list[str]:
 
 def _summary(rows: list[dict], n: int = 5) -> str:
     parts = [f"{r.get('item_name') or r.get('item_id')} {r.get('batch_no') or '(tanpa nomor)'} "
-             f"exp {r.get('expiry_date')} sisa {_f(r.get('qty_remaining')):g} {r.get('unit') or ''}".strip()
+             f"exp {r.get('expiry_date')} sisa {angka(_f(r.get('qty_remaining')), 3)} {r.get('unit') or ''}".strip()
              for r in rows[:n]]
     more = len(rows) - n
     return "; ".join(parts) + (f"; +{more} batch lain" if more > 0 else "")

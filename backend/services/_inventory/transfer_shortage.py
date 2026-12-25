@@ -25,6 +25,7 @@ from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import notices
 from services._inventory import valuation as inv_val
+from utils.rupiah import angka
 
 ENTITY = "transfer_shortage"
 LINK = "/inventory/transfers/{}"
@@ -200,7 +201,7 @@ async def fix_shortage(id_: str, *, user: dict, side: str, lines: list[dict], re
             raise ValidationError("Baris kiriman tidak dikenal", field="lines")
         short = float(t["lines"][i].get("qty_short") or 0)
         if float(p["qty"]) > short + EPS:
-            raise ValidationError(f"{t['lines'][i].get('item_name') or 'Barang'}: paling banyak {short:g} (yang masih kurang)",
+            raise ValidationError(f"{t['lines'][i].get('item_name') or 'Barang'}: paling banyak {angka(short, 3)} (yang masih kurang)",
                                   field="lines")
         found[i] = min(float(p["qty"]), short)
     out, moved = [], []

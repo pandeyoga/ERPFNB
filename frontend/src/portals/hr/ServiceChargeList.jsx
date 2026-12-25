@@ -24,7 +24,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { STAFF_PAY_EFFECT, confirmApprove } from "@/components/shared/approvalDecision";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
-import { fmtQty, fmtRp, periodJakarta, periodLabel } from "@/lib/format";
+import { fmtQty, fmtRp, periodJakarta, periodLabel, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -274,7 +274,7 @@ export default function ServiceChargeList() {
 }
 
 const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group", default: "bawaan sistem" };
-const pctText = (v) => `${Number((Number(v || 0) * 100).toFixed(2))}%`;
+const pctText = (v) => fmtPct(Number(v || 0) * 100, 2);
 
 /** Potongan yang berlaku + asalnya; keduanya bisa berasal dari aturan yang berbeda (toko → brand → Group → bawaan). */
 function policyText({ lb_pct: lb, ld_pct: ld, source, sources }) {
@@ -451,8 +451,8 @@ function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }
             )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <CompactStatCard size="sm" label="Service charge" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
-              <CompactStatCard size="sm" label={`L&B (${(data.lb_pct*100).toFixed(1)}%)`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
-              <CompactStatCard size="sm" label={`L&D (${(data.ld_pct*100).toFixed(1)}%)`} value={fmtRp(data.ld_amount)} testId="hr-sc-detail-ld" />
+              <CompactStatCard size="sm" label={`L&B (${fmtPct(data.lb_pct*100)})`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
+              <CompactStatCard size="sm" label={`L&D (${fmtPct(data.ld_pct*100)})`} value={fmtRp(data.ld_amount)} testId="hr-sc-detail-ld" />
               <CompactStatCard size="sm" label="Untuk karyawan" value={fmtRp(data.distributable)} tone="success" testId="hr-sc-detail-distributable" />
             </div>
             <div>
@@ -474,7 +474,7 @@ function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }
                       <tr key={idx} className="border-b border-white/5">
                         <td className="px-3 py-2">{a.employee_name || a.employee_id?.slice(0,8)}</td>
                         <td className="px-3 py-2 text-center">{fmtQty(a.days_worked)}</td>
-                        <td className="px-3 py-2 text-right text-xs">{Number(a.share_pct || 0).toFixed(2)}%</td>
+                        <td className="px-3 py-2 text-right text-xs">{fmtPct(a.share_pct || 0, 2)}</td>
                         <td className="px-3 py-2 text-right tabular-nums font-medium">{fmtRp(a.amount)}</td>
                       </tr>
                     ))}
