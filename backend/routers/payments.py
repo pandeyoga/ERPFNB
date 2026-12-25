@@ -4,10 +4,11 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import enforce_outlet_scope, require_perm
-from models.money_in import (MoneyOutApproveIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
+from core.security import enforce_outlet_scope, require_any_perm, require_perm
+from models.money_in import (MoneyOutApproveIn, NoteIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
                              ReasonIn)
 from services import approval_service, payment_service
+from services._finance import payment_cancellation
 
 router = APIRouter(prefix="/api/finance/payments", tags=["finance-payments"])
 
@@ -98,3 +99,29 @@ async def cancel_payment(pay_id: str, body: ReasonIn,
     return ok_envelope(await payment_service.cancel_payment(
         pay_id, user=user, reason=body.reason or "",
     ))
+
+
+# ── Pembatalan Payment yang sudah dibayar (M-467): diajukan orang keuangan, disahkan orang kedua ──
+_can_ask = require_any_perm("finance.payment.create", "finance.payment.mark_paid")
+
+
+@router.post("/{pay_id}/cancellation")
+async def request_cancellation(pay_id: str, body: ReasonIn, user: dict = Depends(_can_ask)):
+    return ok_envelope(await payment_cancellation.request_cancellation(pay_id, user=user, reason=body.reason))
+
+
+@router.post("/{pay_id}/cancellation/withdraw")
+async def withdraw_cancellation(pay_id: str, user: dict = Depends(_can_ask)):
+    return ok_envelope(await payment_cancellation.withdraw_cancellation(pay_id, user=user))
+
+
+@router.post("/{pay_id}/cancellation/approve")
+async def approve_cancellation(pay_id: str, body: Optional[NoteIn] = Body(None),
+                               user: dict = Depends(approval_service.require_approver("payment_cancellation"))):
+    return ok_envelope(await payment_cancellation.approve_cancellation(pay_id, user=user, note=body.note if body else None))
+
+
+@router.post("/{pay_id}/cancellation/reject")
+async def reject_cancellation(pay_id: str, body: ReasonIn,
+                              user: dict = Depends(approval_service.require_approver("payment_cancellation"))):
+    return ok_envelope(await payment_cancellation.reject_cancellation(pay_id, user=user, reason=body.reason))

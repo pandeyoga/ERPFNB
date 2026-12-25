@@ -113,6 +113,7 @@ FINANCE_SOD_TYPES: dict[str, str] = {
     "ar_write_off": "write-off piutang",
     "credit_note": "nota kredit/debit & refund",
     "payment_request": "Payment",
+    "payment_cancellation": "pembatalan Payment",
     "payment_run": "payment run",
     "cash_voucher": "voucher kas/bank",
     "fund_transfer": "pemindahan dana",

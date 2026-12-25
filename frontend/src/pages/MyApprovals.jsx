@@ -57,6 +57,7 @@ const ENTITY_ICONS = {
   budget:            PiggyBank,
   ar_invoice:        FileText,
   ar_invoice_send:   Send,
+  payment_cancellation: Undo2,
   item_master:       Package,
 };
 

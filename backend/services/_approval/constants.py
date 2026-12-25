@@ -1,6 +1,6 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
 
-from core.enums import ArStatus, payment_only
+from core.enums import ArStatus, PayStatus, payment_only
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 
@@ -22,6 +22,7 @@ ENTITY_COLLECTIONS: dict[str, str] = {
 # juga menyimpan PR mingguan lama (hanya-baca) — tidak masuk antrean & tidak bisa di-approve/reject sebagai Payment.
 ENTITY_FILTERS: dict[str, dict] = {
     "payment_request": payment_only(),
+    "payment_cancellation": payment_only({"status": PayStatus.PAID}),
 }
 
 
@@ -30,6 +31,10 @@ def entity_view(entity_type: str, doc: dict) -> dict:
     bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
     if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
         return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+    if entity_type == "payment_cancellation":       # M-467: yang diputus = pengajuan batalnya; pengaju ≠ pembuat Payment
+        status = doc.get("cancellation_status") if doc.get("status") == PayStatus.PAID else doc.get("status")
+        return {**doc, "status": status, "approval_chain": [], "created_by": doc.get("cancellation_requested_by"),
+                "created_by_name": None, "submitted_at": doc.get("cancellation_requested_at")}
     return doc
 
 # Entities that use a non-standard field name for approval status

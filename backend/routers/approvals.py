@@ -198,6 +198,10 @@ async def quick_action(body: QuickActionIn,
                                   "Finance › Piutang (AR)", field="action")
         from services import _ar as ar_service
         res = await ar_service.send_invoice(eid, user_id=user["id"], user=user)
+    elif et == "payment_cancellation":
+        from services._finance import payment_cancellation as pc
+        res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
+                     else pc.reject_cancellation(eid, user=user, reason=body.reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)
