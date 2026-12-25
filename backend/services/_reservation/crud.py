@@ -9,6 +9,7 @@ from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents
 from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
+from services import public_form_limits
 from services._money.spec import mark
 from services._reservation import guest_message as guest
 from services._reservation._common import (
@@ -178,6 +179,8 @@ async def create_reservation(
             created_by=created_by,
         ), **dual("deposit_amount", dep_sen), **mark("reservations")}
 
+        if not trusted:
+            await public_form_limits.take("reservation", phone)
         doc["guest_message"] = await guest.new_message("received") if trusted else await guest.site_message(phone)
         recipients = [] if trusted else await _store_recipients(outlet_id)
 

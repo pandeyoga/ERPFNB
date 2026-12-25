@@ -6,12 +6,15 @@ Isi dan kontak tamu hanya untuk pemegang `PERM`; notifikasi tidak memuatnya. Dis
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
+from datetime import timedelta
 from typing import Optional
 
 from core import outbox
 from core.audit import log as audit_log
-from core.claims import claim_transition
+from core.claims import claim_transition, short_lock
 from core.clock import now_utc
 from core.db import get_db, serialize
 from core.enums import SiteMessageStatus
@@ -19,6 +22,7 @@ from core.exceptions import ConflictError, ValidationError
 from core.security import (get_user_permissions, has_group_scope, load_scoped, outlet_in_scope, scoped_query,
                            users_with_any_perm)
 from core.tx import run_in_transaction
+from services import public_form_limits
 from services.cms.outlet_link import linked_erp_outlet_id, site_outlet_name
 from services.customer_service import phone_e164, phone_key, require_phone
 from utils.mongo_regex import contains_ci
@@ -39,10 +43,10 @@ async def submit(form: dict) -> str:
         require_phone(form["phone"])
     site_id, now = form.get("outlet_id"), now_utc()
     outlet_id = await linked_erp_outlet_id(site_id) if site_id else None
-    doc = {"id": str(uuid.uuid4()), "outlet_id": outlet_id, "outlet_name": await site_outlet_name(site_id) if site_id else None,
-           "name": form["name"], "email": form.get("email"), "phone": phone_e164(form.get("phone")),
-           "phone_key": phone_key(form.get("phone")), "subject": form["subject"], "message": form["message"],
-           "status": NEW, "history": [], "created_at": now, "updated_at": now, "deleted_at": None}
+    content = {"outlet_id": outlet_id, "name": form["name"], "email": form.get("email"), "phone_key": phone_key(form.get("phone")),
+               "subject": form["subject"], "message": form["message"]}
+    doc = {**content, "id": str(uuid.uuid4()), "outlet_name": await site_outlet_name(site_id) if site_id else None,
+           "phone": phone_e164(form.get("phone")), "status": NEW, "history": [], "created_at": now, "updated_at": now, "deleted_at": None}
     recipients = await _recipients(outlet_id)
 
     async def _write() -> list[str]:
@@ -53,7 +57,16 @@ async def submit(form: dict) -> str:
              "body": "Seorang tamu menunggu balasan. Buka untuk membaca dan membalasnya.",
              "link": f"/outlet/site-messages?open={doc['id']}", "source_type": "site_message", "source_id": doc["id"]},
             key=f"site-message:{doc['id']}:{uid}", source_type="site_message", source_id=doc["id"]) for uid in recipients]
-    await outbox.flush(await run_in_transaction(_write))
+    # R10: tombol Kirim yang ditekan berkali-kali = satu pesan, selama yang pertama belum ditangani
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    async with short_lock(f"site-message:{digest}", message="Pesan Anda sedang dikirim. Tunggu sebentar."):
+        same = await get_db().site_messages.find_one(
+            {**content, "status": NEW, "deleted_at": None, "created_at": {"$gte": now - timedelta(days=1)}}, {"_id": 0, "id": 1})
+        if same:
+            return same["id"]
+        await public_form_limits.take("contact", form.get("phone") or form["email"])
+        keys = await run_in_transaction(_write)
+    await outbox.flush(keys)
     return doc["id"]
 
 
