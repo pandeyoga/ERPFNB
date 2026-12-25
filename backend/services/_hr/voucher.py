@@ -15,6 +15,7 @@ from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, to_cents
+from core.status_labels import status_label
 from core.tx import run_in_transaction
 from services import journal_service, outlet_reads
 from services._money.spec import mark
@@ -160,7 +161,7 @@ async def why_unusable(v: dict, *, on: str) -> Optional[tuple[str, str]]:
         return "expired", f"Voucher {code} sudah kedaluwarsa. Masa berlakunya sampai {date_label(v['expire_date'])}."
     # `expired` tetapi masih berlaku pada `on`: penjualan hari terakhir yang baru divalidasi sesudah job harian menandainya
     if v["status"] not in ("issued", "expired"):
-        return "invalid", f"Voucher {code} tidak aktif (status: {v['status']})."
+        return "invalid", f"Voucher {code} tidak bisa dipakai: statusnya {status_label(v['status'])}."
     return None
 
 

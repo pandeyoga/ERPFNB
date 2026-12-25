@@ -132,6 +132,16 @@ test("keuangan menyetujui dari baris, menolak dengan alasan, dan tidak memutus h
   await screen.findByTestId("hr-sc-detail-reject");
   await klik("hr-sc-detail-reject");
   expect(mockPost).toHaveBeenLastCalledWith("/hr/service-charges/s3/reject", { reason: "Hari kerja Satu keliru" });
+  expect(mockPrompt.mock.calls[0][0].minLength).toBe(5);
+});
+
+test("klik ganda pada Setujui: satu pertanyaan, satu permintaan", async () => {
+  mockConfirm.mockResolvedValue(true);
+  render(<ServiceChargeList />);
+  const btn = (await screen.findAllByTestId("hr-sc-approve-s3"))[0];
+  await act(async () => { fireEvent.click(btn); fireEvent.click(btn, { detail: 2 }); });
+  expect(mockConfirm).toHaveBeenCalledTimes(1);
+  expect(mockPost.mock.calls.filter(([url]) => url.endsWith("/approve"))).toHaveLength(1);
 });
 
 test("toko tanpa karyawan: sebabnya terlihat dan tombol setujui mati", async () => {

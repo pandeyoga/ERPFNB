@@ -64,3 +64,11 @@ async def get_limits(*, outlet_id: Optional[str] = None, brand_id: Optional[str]
     """Batas yang berlaku untuk toko ini (brand diambil dari tokonya bila tidak diberikan). Tanpa toko = tingkat Group."""
     from services.business_rules_service import resolve     # impor lokal: hindari siklus dengan validasi aturan
     return (await resolve(RULE_TYPE, outlet_id=outlet_id, brand_id=brand_id, on_date=on_date)).values
+
+
+async def get_limit(key: str, *, outlet_id: Optional[str] = None, brand_id: Optional[str] = None,
+                    on_date: Optional[str] = None) -> tuple[Any, Optional[dict]]:
+    """Satu batas beserta aturan asalnya (None = masih bawaan), untuk pesan yang menyebut sejak kapan batas itu berlaku."""
+    from services.business_rules_service import resolve     # impor lokal: hindari siklus dengan validasi aturan
+    eff = await resolve(RULE_TYPE, outlet_id=outlet_id, brand_id=brand_id, on_date=on_date)
+    return eff.values[key], eff.sources[key]

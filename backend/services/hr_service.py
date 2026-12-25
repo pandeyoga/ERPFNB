@@ -35,6 +35,7 @@ from services._hr import (  # noqa: F401
     service_charge_policy,
     # Incentive
     list_schemes,
+    update_scheme,
     create_scheme,
     list_runs,
     get_run,

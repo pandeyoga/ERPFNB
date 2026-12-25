@@ -17,11 +17,17 @@ from core.exceptions import (
 )
 from core.money import MoneyError, cents_to_float, dual, legacy_to_cents, read_cents, require_cents, round_sen
 from services._money.spec import mark as money_mark
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from services import approval_service
 from utils.rupiah import rp as rupiah
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
+
+
+def _on_screen(status: str) -> str:
+    """Status kasbon menurut layar (`advanceStatus`): disetujui HR = uangnya masih menunggu keuangan."""
+    return "to_disburse" if status == "approved" else status
 
 
 def _unpaid_sen(adv: dict) -> int:
@@ -232,7 +238,7 @@ async def submit_advance_for_approval(adv_id: str, *, user: dict) -> dict:
     if not d:
         raise NotFoundError("Employee advance tidak ditemukan")
     if d["status"] != "draft":
-        raise ValidationError(f"Hanya draft yang bisa di-submit. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Kasbon ini", _on_screen(d["status"]), "tidak bisa diajukan lagi"))
     # P1-7 (audit data 2026-12-12, L-27): transisi atomik — submit ganda tidak memberi notifikasi ganda
     await claim_transition("employee_advances", adv_id, "draft", "awaiting_approval",
                            set_fields={"submitted_at": _now()})
@@ -259,7 +265,7 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
         raise NotFoundError("Employee advance tidak ditemukan")
     # Engine accepts draft / submitted / awaiting_approval
     if d["status"] not in ("submitted", "awaiting_approval"):
-        raise ValidationError(f"Status saat ini: {d['status']} tidak bisa di-approve (submit dulu)")
+        raise ValidationError(moved_on("Kasbon ini", _on_screen(d["status"]), "tidak sedang menunggu persetujuan"))
     # P0-12 / SEC-04: wewenang diperiksa di service (juga untuk quick-action & jalur tanpa matriks) — satu aturan dengan
     # antrean dan mesin persetujuan (`_approval/authority.decide`): izin/langkah matriks/delegasi, pembuat ≠ penyetuju.
     from core.exceptions import ForbiddenError
@@ -359,7 +365,7 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
         "employees.advance_lines": {"$elemMatch": {"advance_id": adv_id, "period": period}}}, {"doc_no": 1, "status": 1})
     if pay:
         raise ValidationError(
-            f"Cicilan {period} sudah dijadwalkan dipotong di payroll {pay.get('doc_no')} ({pay.get('status')}). "
+            f"Cicilan {period} sudah dijadwalkan dipotong di payroll {pay.get('doc_no')} ({status_label(pay.get('status'))}). "
             "Batalkan payroll tersebut dulu jika ingin dibayar tunai.")
     amount = read_cents(found, "amount")
 

@@ -4,13 +4,14 @@ import IncentiveList from "../IncentiveList";
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
+const mockPatch = jest.fn();
 const mockConfirm = jest.fn();
 const mockPrompt = jest.fn();
 let mockPerms = [];
 const RUN = { id: "r1", doc_no: "INC-1", scheme_name: "Skema A", period: "2026-11", status: "approved", total_amount: 500000,
   base_sales: 10000000, calculated_by: "u-hr", allocations: [{ employee_id: "e1", employee_name: "Satu", amount: 500000 }] };
 jest.mock("@/lib/api", () => ({
-  __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, fetchAll: (...a) => mockGet(...a),
+  __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a), patch: (...a) => mockPatch(...a) }, fetchAll: (...a) => mockGet(...a),
   unwrap: (r) => r.data.data, unwrapError: (e) => e?.message || "galat",
 }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u-fin" }, can: (p) => mockPerms.includes(p) }) }));
@@ -22,6 +23,7 @@ jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) =>
 jest.mock("../WorkdaysDialog", () => ({ __esModule: true, default: () => null }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
+Element.prototype.scrollIntoView = () => {};       // Radix Select di jsdom
 const klik = (el) => act(async () => { fireEvent.click(el); });
 beforeEach(() => {
   mockGet.mockReset().mockImplementation((url) => Promise.resolve({ data: { data: url.endsWith("/r1") ? RUN : url === "/hr/incentive-runs" ? [RUN] : [] } }));
@@ -70,6 +72,7 @@ test("yang sudah diposting bisa dibatalkan dengan alasan, hanya oleh yang berizi
   expect(mockPost).not.toHaveBeenCalled();
   await klik(screen.getByTestId("hr-inc-detail-cancel"));
   expect(mockPost).toHaveBeenCalledWith("/hr/incentive-runs/r1/cancel", { reason: "Penjualan keliru" });
+  expect(mockPrompt.mock.calls[0][0].minLength).toBe(5);
   unmount();
   mockPerms = ["hr.incentive.calculate"];
   render(<IncentiveList />);
@@ -89,4 +92,47 @@ test("HR: skema tanpa penerima ditolak di layar, dan tidak ada tombol setujui at
   fireEvent.change(screen.getByTestId("hr-inc-scheme-name"), { target: { value: "Skema A" } });
   await klik(screen.getByTestId("hr-inc-scheme-submit"));
   expect(mockPost).not.toHaveBeenCalled();
+});
+
+const SCHEMES = [
+  { id: "s1", code: "PCT", name: "Persen", scope_type: "global", rule_type: "pct_of_sales", rule_data: { pct: 0.025 }, employee_ids: ["e1"], active: true },
+  { id: "s2", code: "LAMA", name: "Skema lama", scope_type: "global", rule_type: "pct_of_sales", rule_data: { pct: 0.01 }, employee_ids: ["e1"], active: false }];
+const openSchemes = async () => {
+  mockPerms = ["hr.incentive.calculate"];
+  mockPatch.mockReset().mockResolvedValue({ data: { data: {} } });
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/hr/incentive-schemes" ? SCHEMES
+    : url === "/master/employees" ? [{ id: "e1", code: "E1", full_name: "Satu", status: "active" }] : [] } }));
+  render(<IncentiveList />);
+  await screen.findByTestId("hr-inc-tab-runs");
+  fireEvent.mouseDown(screen.getByTestId("hr-inc-tab-schemes"), { button: 0 });
+};
+
+test("persen skema diisi sebagai persen: 2,5 berarti 2,5%", async () => {
+  await openSchemes();
+  await klik(await screen.findByTestId("hr-inc-scheme-create"));
+  fireEvent.change(screen.getByTestId("hr-inc-scheme-code"), { target: { value: "A" } });
+  fireEvent.change(screen.getByTestId("hr-inc-scheme-name"), { target: { value: "Skema A" } });
+  fireEvent.change(screen.getByTestId("hr-inc-scheme-pct"), { target: { value: "2,5" } });
+  await klik(screen.getByRole("checkbox"));
+  await klik(screen.getByTestId("hr-inc-scheme-submit"));
+  expect(mockPost.mock.calls[0][1]).toMatchObject({ code: "A", rule_data: { pct: 0.025 }, employee_ids: ["e1"] });
+});
+
+test("skema bisa diubah dan dimatikan; yang mati tidak ditawarkan saat menghitung", async () => {
+  await openSchemes();
+  expect((await screen.findAllByText("2,5% dari penjualan")).length).toBeGreaterThan(0);
+  await klik(screen.getAllByTestId("hr-inc-scheme-edit-s1")[0]);
+  expect(screen.getByTestId("hr-inc-scheme-pct")).toHaveValue("2,5");
+  expect(screen.getByTestId("hr-inc-scheme-code")).toBeDisabled();
+  fireEvent.change(screen.getByTestId("hr-inc-scheme-pct"), { target: { value: "3" } });
+  await klik(screen.getByTestId("hr-inc-scheme-submit"));
+  expect(mockPatch).toHaveBeenCalledWith("/hr/incentive-schemes/s1", { name: "Persen", rule_data: { pct: 0.03 }, employee_ids: ["e1"] });
+  mockConfirm.mockResolvedValueOnce(true);
+  fireEvent.keyDown(screen.getAllByTestId("hr-inc-scheme-actions-s1-more")[0], { key: "Enter" });
+  await klik(await screen.findByTestId("hr-inc-scheme-toggle-s1"));
+  expect(mockPatch).toHaveBeenLastCalledWith("/hr/incentive-schemes/s1", { active: false });
+  fireEvent.mouseDown(screen.getByTestId("hr-inc-tab-runs"), { button: 0 });
+  await klik(await screen.findByTestId("hr-inc-calc-btn"));
+  fireEvent.keyDown(screen.getByTestId("hr-inc-calc-scheme"), { key: "Enter" });
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Persen (PCT)"]);
 });

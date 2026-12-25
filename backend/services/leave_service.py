@@ -9,6 +9,7 @@ from core.db import get_db, serialize
 from core.clock import now_local
 from utils.mongo_regex import prefix_match
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.status_labels import moved_on
 from models.leave_request import LEAVE_TYPES, make_leave_request
 from services import approval_service
 from core.clock import now_iso as _now
@@ -334,7 +335,7 @@ async def submit_leave_request(leave_id: str, *, user_id: str) -> dict:
         raise NotFoundError("Leave request")
     await _assert_can_manage_leave(user_id, doc)
     if doc.get("status") != "draft":
-        raise ValidationError(f"Status saat ini tidak dapat diajukan: {doc.get('status')}")
+        raise ValidationError(moved_on("Cuti ini", doc.get("status"), "tidak bisa diajukan lagi"))
     now = _now()
     # P1-7 (audit data 2026-12-12, L-27): ajukan ganda → satu yang menang (notifikasi penyetuju sekali)
     await claim_transition("leave_requests", leave_id, "draft", "submitted",

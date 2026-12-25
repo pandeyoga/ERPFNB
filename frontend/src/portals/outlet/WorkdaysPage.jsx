@@ -1,5 +1,6 @@
 /** /outlet/workdays — hari kerja tim per bulan, diisi manajer toko lalu dikirim ke HR (M-362).
- *  `?period=YYYY-MM` dari tautan notifikasi; bawaannya bulan lalu, sebab diisi sesudah bulannya selesai. */
+ *  `?period=YYYY-MM` dari tautan notifikasi; tanpa itu bulan yang terakhir dipilih di sesi ini, bawaannya bulan lalu sebab
+ *  diisi sesudah bulannya selesai. */
 import { useSearchParams } from "react-router-dom";
 import { CalendarCheck, Store } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -11,13 +12,19 @@ import WorkdaysSheet from "@/components/shared/WorkdaysSheet";
 import { periodJakarta } from "@/lib/format";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
+const SS_KEY = "outlet_workdays_period";
+const remembered = () => { try { return sessionStorage.getItem(SS_KEY) || ""; } catch { return ""; } };
+const remember = (value) => { try { sessionStorage.setItem(SS_KEY, value); } catch { /* mode privat */ } };
+
 export default function WorkdaysPage() {
   const { outletId } = useOutletScopeCtx();
   const [params, setParams] = useSearchParams();
-  const asked = params.get("period") || "";
+  const asked = params.get("period") || remembered();
   const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? asked : periodJakarta(1);
   const pick = async (value) => {
-    if (value && value <= periodJakarta() && (await confirmDiscard())) setParams({ period: value }, { replace: true });
+    if (!value || value > periodJakarta() || !(await confirmDiscard())) return;
+    remember(value);
+    setParams({ period: value }, { replace: true });
   };
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="outlet-workdays-page">
