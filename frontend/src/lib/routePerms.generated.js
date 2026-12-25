@@ -255,10 +255,12 @@ export const ROUTE_PERMS = {
     "inventory.view"
   ],
   "/inventory/opname": [
-    "inventory.opname"
+    "inventory.opname",
+    "outlet.opname.execute"
   ],
   "/inventory/opname/:id": [
-    "inventory.opname"
+    "inventory.opname",
+    "outlet.opname.execute"
   ],
   "/inventory/receiving": [
     "procurement.gr.receive"
@@ -314,6 +316,9 @@ export const ROUTE_PERMS = {
   ],
   "/outlet/inventory/usage": [
     "inventory.movement.read"
+  ],
+  "/outlet/inventory/waste": [
+    "outlet.waste"
   ],
   "/outlet/loyalty/input-poin": [
     "loyalty.transaction.create"
