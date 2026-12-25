@@ -64,6 +64,17 @@ test("jumlah: titik papan ketik HP = koma desimal, 2.5 tidak menjadi 25", () => 
   expect(kotak()).toHaveValue("2,5");
 });
 
+test("beberapa huruf sekaligus (saran papan klip HP): 2.5 dan 2,5 tetap 2,5", () => {
+  render(<Uji Kotak={QtyInput} />);
+  const sekaligus = (data) => fireEvent(kotak(), createEvent.input(kotak(), { target: { value: data }, inputType: "insertText", data }));
+  for (const teks of ["2.5", "2,5"]) {
+    sekaligus(teks);
+    expect(kotak()).toHaveValue("2,5");
+    expect(lihat).toHaveBeenLastCalledWith("2.5");
+    sekaligus("7");
+  }
+});
+
 test("uang: titik yang diketik diabaikan; menghapus dan menyisip di tengah tetap benar", () => {
   render(<Uji />);
   const el = kotak();

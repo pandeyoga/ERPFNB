@@ -15,6 +15,7 @@ import { permitted } from "@/lib/portalGate";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import PageHeader from "@/components/shared/PageHeader";
@@ -152,8 +153,8 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
                 <SimpleSelect value={l.coa_id} onValueChange={(v) => setLine(i, "coa_id", v)}
                   options={[{ value: "", label: "— pilih akun —" }, ...coas.filter((c) => c.id !== acc?.gl_account_id).map(coaOption)]}
                   ariaLabel={`Akun baris ${i + 1}`} testId={`cb-voucher-line-coa-${i}`} />
-                <Input type="number" min="0" inputMode="numeric" value={l.amount} disabled={lockedLines}
-                  onChange={(e) => setLine(i, "amount", e.target.value)} className="text-right tabular-nums"
+                <MoneyInput value={l.amount} disabled={lockedLines}
+                  onValueChange={(v) => setLine(i, "amount", v)} className="text-right tabular-nums"
                   aria-label={`Nominal baris ${i + 1}`} data-testid={`cb-voucher-line-amount-${i}`} />
                 <Input value={l.memo} onChange={(e) => setLine(i, "memo", e.target.value)} placeholder="Memo"
                   className="hidden sm:block" aria-label={`Memo baris ${i + 1}`} data-testid={`cb-voucher-line-memo-${i}`} />

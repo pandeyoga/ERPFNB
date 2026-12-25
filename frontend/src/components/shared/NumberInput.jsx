@@ -77,7 +77,9 @@ const NumberInput = forwardRef(function NumberInput(
     const el = e.target;
     let next = el.value;
     const how = e.nativeEvent?.inputType || "";
-    const typed = /^(insertText|insertCompositionText|delete)/.test(how);
+    // Lebih dari satu huruf sekaligus (saran papan klip HP, dikte, isi otomatis) = tempelan: "2.5" utuh tidak menjadi 25.
+    const whole = how === "insertText" && (e.nativeEvent.data || "").length > 1;
+    const typed = !whole && /^(insertText|insertCompositionText|delete)/.test(how);
     const at = el.selectionStart ?? next.length;
     if (!typed) next = normalizePaste(next);
     else if (next[at - 1] === "." && next.length > shown.length) {   // titik yang baru diketik

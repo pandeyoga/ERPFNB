@@ -1,5 +1,5 @@
 /** M-161: barang PO yang belum datang boleh diisi 0 — tidak dikirim, tidak dicatat "ditolak". */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import GRForm from "../GRForm";
 
 const mockGet = jest.fn();
@@ -42,6 +42,28 @@ test("qty 0 = belum datang: baris tidak dikirim; semua 0 ditolak dengan petunjuk
   expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("minimal untuk satu barang"));
 });
 
+/** Ketik huruf demi huruf seperti papan ketik HP (peristiwa `input` peramban). */
+function ketik(id, teks) {
+  const el = screen.getAllByTestId(id)[0];
+  act(() => el.focus());
+  el.setSelectionRange(0, el.value.length);
+  for (const h of teks) {
+    const at = el.selectionStart;
+    const ev = createEvent.input(el, { target: { value: el.value.slice(0, at) + h + el.value.slice(el.selectionEnd) }, inputType: "insertText", data: h });
+    el.setSelectionRange(at + 1, at + 1);
+    fireEvent(el, ev);
+  }
+}
+
+test.each(["2,5", "2.5"])("jumlah %s terkirim 2,5 (bukan 25), harga 64.000 terkirim 64000", async (teks) => {
+  render(<GRForm />);
+  await screen.findAllByTestId("gr-line-qty-0");
+  ketik("gr-line-qty-0", teks);
+  ketik("gr-line-cost-0", "64.000");
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockPost.mock.calls[0][1].lines[0]).toMatchObject({ item_id: "susu", qty_received: 2.5, unit_cost: 64000 });
+});
+
 test("M-130: nama yang diketik ulang melepas item lama dan memberi tahu akibatnya ke stok", async () => {
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   mockSearch = "";
@@ -76,7 +98,7 @@ test("total GR = yang dibukukan server: diskon & pajak tiap baris PO, bukan paja
 test("M-160: penerima di lokasi — sisa PO terisi, termin ikut PO, sesudah simpan kembali ke Barang Datang", async () => {
   mockGet.mockImplementation(poGet({ ...PO, lines: [line(1, { item_id: "keju", item_name: "Keju", qty: 10, qty_remaining: 6, unit: "kg", track_expiry: true })] }));
   render(<GRForm receivingPath="/inventory/receiving" />);
-  expect((await screen.findAllByTestId("gr-line-qty-0"))[0]).toHaveValue(6);
+  expect((await screen.findAllByTestId("gr-line-qty-0"))[0]).toHaveValue("6");
   expect(screen.getAllByTestId("gr-line-ordered-0")[0]).toHaveTextContent("10 (sisa 6)");
   expect(screen.getByTestId("gr-outlet-locked")).toHaveValue("Toko Uji");
   expect(screen.queryByTestId("gr-terms-days")).toBeNull();
@@ -113,7 +135,7 @@ test("GR tanpa PO: pajak dalam persen dan satuan dipilih dari satuan barangnya (
   const unit = (await screen.findAllByRole("combobox", { name: "Unit baris 1" }))[0];
   fireEvent.click(unit);
   fireEvent.click(await screen.findByRole("option", { name: "karung (25 kg)" }));
-  expect(screen.getAllByTestId("gr-line-cost-0")[0]).toHaveValue(375000);
+  expect(screen.getAllByTestId("gr-line-cost-0")[0]).toHaveValue("375.000");
   fireEvent.change(screen.getByTestId("gr-tax-rate"), { target: { value: "11" } });
   expect(screen.getByTestId("gr-tax-label")).toHaveTextContent("Pajak (11%)");
   expect(screen.getByTestId("gr-grand-total")).toHaveTextContent("Rp 416.250");

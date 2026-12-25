@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Banknote, Info, Save, Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -271,9 +272,9 @@ export default function PaymentForm() {
           )}
 
           <Field label="Nominal Bruto (Rp)" htmlFor="pay-amount" required>
-            <Input type="number" inputMode="numeric" value={form.amount}
-              onChange={e => setField("amount", e.target.value)}
-              id="pay-amount" className="glass-input tabular-nums" data-testid="pay-amount" min={1} />
+            <MoneyInput value={form.amount}
+              onValueChange={(v) => setField("amount", v)}
+              id="pay-amount" className="glass-input tabular-nums" data-testid="pay-amount" />
           </Field>
 
           <Field label="Bank Account (sumber dana)" htmlFor="pay-bank" required>

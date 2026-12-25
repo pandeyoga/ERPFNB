@@ -11,6 +11,7 @@ import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -167,7 +168,7 @@ export function OfferDialog({ open, onOpenChange, initial, fixedItem, onSaved })
           </div>
           <div>
             <Label htmlFor="offer-price">Harga per satuan (Rp)</Label>
-            <Input id="offer-price" type="number" min="0" value={form.price ?? ""} onChange={(e) => set("price", e.target.value)}
+            <MoneyInput id="offer-price" value={form.price ?? ""} onValueChange={(v) => set("price", v)}
               className="glass-input mt-1" data-testid="offer-price" />
           </div>
           <div>
@@ -177,7 +178,7 @@ export function OfferDialog({ open, onOpenChange, initial, fixedItem, onSaved })
           </div>
           <div>
             <Label htmlFor="offer-moq">Minimal order (MOQ)</Label>
-            <Input id="offer-moq" type="number" min="0" value={form.min_order_qty ?? ""} onChange={(e) => set("min_order_qty", e.target.value)}
+            <QtyInput placeholder="0" id="offer-moq" value={form.min_order_qty ?? ""} onValueChange={(v) => set("min_order_qty", v)}
               className="glass-input mt-1" data-testid="offer-moq" />
           </div>
           <div>
@@ -259,7 +260,7 @@ export function BenchmarkDialog({ open, onOpenChange, item, regionId, periodType
         <div className="space-y-3">
           <div>
             <Label htmlFor="bm-price">Harga acuan (Rp / {item?.unit_default})</Label>
-            <Input id="bm-price" type="number" min="0" value={price} onChange={(e) => setPrice(e.target.value)}
+            <MoneyInput id="bm-price" value={price} onValueChange={setPrice}
               className="glass-input mt-1" data-testid="benchmark-price" />
           </div>
           <div className="grid grid-cols-2 gap-3">

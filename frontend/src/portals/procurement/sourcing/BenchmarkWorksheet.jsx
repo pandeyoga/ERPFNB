@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { fmtRp, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";
@@ -120,8 +120,8 @@ export default function BenchmarkWorksheet() {
         if (!editable) return r.price ? <span className="font-medium tabular-nums">{fmtRp(r.price)}</span> : <span className="text-muted-foreground">—</span>;
         return (
           <div className="flex flex-col items-end gap-0.5">
-            <Input type="number" min="0" inputMode="decimal" aria-label={`Acuan ${r.item_name}`}
-              value={d ? d.price : (r.price ?? "")} onChange={(e) => setPrice(r, e.target.value, d?.source || "manual")}
+            <MoneyInput aria-label={`Acuan ${r.item_name}`}
+              value={d ? d.price : (r.price ?? "")} onValueChange={(v) => setPrice(r, v, d?.source || "manual")}
               className={`glass-input w-32 text-right tabular-nums ${d ? "ring-1 ring-amber-500/60" : ""}`}
               data-testid={`benchmark-input-${r.item_id}`} />
             {(d?.source || r.source) && <span className="text-xs text-muted-foreground">{SOURCE_LABEL[d?.source || r.source]}</span>}
@@ -241,8 +241,8 @@ function PendingItems() {
               ariaLabel={`Kategori ${it.name}`} className="glass-input w-44" testId={`pending-category-${it.id}`} />
           ) },
           { key: "ref_price", label: "Acuan (opsional)", numeric: true, render: (it) => (
-            <Input type="number" min="0" disabled={!canBenchmark} aria-label={`Acuan ${it.name}`} value={form[it.id]?.ref_price || ""}
-              onChange={(e) => setForm((s) => ({ ...s, [it.id]: { ...s[it.id], ref_price: e.target.value } }))}
+            <MoneyInput disabled={!canBenchmark} aria-label={`Acuan ${it.name}`} value={form[it.id]?.ref_price || ""}
+              onValueChange={(v) => setForm((s) => ({ ...s, [it.id]: { ...s[it.id], ref_price: v } }))}
               className="glass-input w-28 text-right" data-testid={`pending-price-${it.id}`} />
           ) },
         ]}

@@ -10,6 +10,7 @@ import {
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -368,8 +369,8 @@ export default function ReservationForm() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="res-dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
-                <Input id="res-dp-amount" data-testid="reservation-form-dp-amount" type="number" min={0} value={form.deposit_amount} disabled={depLocked}
-                  onChange={e => setField("deposit_amount", parseFloat(e.target.value) || 0)} />
+                <MoneyInput id="res-dp-amount" data-testid="reservation-form-dp-amount" value={form.deposit_amount} disabled={depLocked}
+                  onValueChange={(v) => setField("deposit_amount", parseFloat(v) || 0)} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="res-dp-status" className="text-xs md:text-sm font-medium">Status DP</Label>

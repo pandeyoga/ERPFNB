@@ -15,6 +15,7 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -174,8 +175,8 @@ function AdvanceTab() {
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="adv-principal">Nominal (Rp)</Label>
-              <Input id="adv-principal" type="number" inputMode="numeric" min="0" value={form.principal}
-                onChange={(e) => setForm((f) => ({ ...f, principal: e.target.value }))} data-testid="me-advance-amount" />
+              <MoneyInput id="adv-principal" value={form.principal}
+                onValueChange={(v) => setForm((f) => ({ ...f, principal: v }))} data-testid="me-advance-amount" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="adv-terms">Lama cicilan</Label>
@@ -273,8 +274,8 @@ function ReimburseTab() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="rb-amount">Nominal (Rp)</Label>
-              <Input id="rb-amount" type="number" inputMode="numeric" min="0" value={form.amount}
-                onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} data-testid="me-reimburse-amount" />
+              <MoneyInput id="rb-amount" value={form.amount}
+                onValueChange={(v) => setForm((f) => ({ ...f, amount: v }))} data-testid="me-reimburse-amount" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="rb-desc">Keterangan</Label>
