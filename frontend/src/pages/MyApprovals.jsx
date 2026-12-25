@@ -11,7 +11,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Trash2, Truck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -56,7 +56,12 @@ const ENTITY_ICONS = {
   budget:            PiggyBank,
   ar_invoice:        FileText,
   item_master:       Package,
+  stock_opname:      ClipboardCheck,
+  stock_waste:       Trash2,
+  transfer_shortage: Truck,
 };
+// Diputus satu orang kedua tanpa matriks, jadi tidak ada di pilihan delegasi (M-187, M-194, M-197)
+const TYPE_LABELS = { ...APPROVAL_ENTITY_LABELS, stock_opname: "Selisih Opname", stock_waste: "Bahan Terbuang", transfer_shortage: "Kiriman Kurang" };
 
 const FORECAST_GUARD_PERMS = ["executive.dashboard.read", "finance.report.profit_loss"];
 
@@ -197,7 +202,7 @@ export default function MyApprovals() {
                 { key: "all", label: <>Semua <Count n={totalCount} /></> },
                 ...filterTypes.map((key) => ({
                   key,
-                  label: <>{APPROVAL_ENTITY_LABELS[key] || key.replace(/_/g, " ")} <Count n={counts?.[key] ?? 0} /></>,
+                  label: <>{TYPE_LABELS[key] || key.replace(/_/g, " ")} <Count n={counts?.[key] ?? 0} /></>,
                 })),
               ]}
             />

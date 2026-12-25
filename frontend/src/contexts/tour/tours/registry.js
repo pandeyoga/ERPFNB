@@ -364,9 +364,9 @@ export const TOUR_VERSIONS = {
   "outlet-loyalty-redeem": 1,
   "outlet-urgent-purchase": 1,
   "outlet-budget-tracker": 1,
-  "outlet-stock-check": 1,
-  "outlet-stock-transfers": 1,
-  "outlet-usage-log": 1,
+  "outlet-stock-check": 2,
+  "outlet-stock-transfers": 2,
+  "outlet-usage-log": 2,
   "outlet-loyalty-points": 1,
 
   // Admin
@@ -455,8 +455,8 @@ export const TOUR_VERSIONS = {
   "inventory-home": 1,
   "inventory-balance": 2,
   "inventory-movements": 2,
-  "inventory-opname": 2,
-  "inventory-transfers": 2,
+  "inventory-opname": 3,
+  "inventory-transfers": 3,
   "inventory-adjustment": 1,
   "inventory-movements-hub": 1,
   "inventory-low-stock": 1,

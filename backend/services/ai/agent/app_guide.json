@@ -739,7 +739,8 @@
    "label": "Stock Opname",
    "path": "/inventory/opname",
    "perms": [
-    "inventory.opname"
+    "inventory.opname",
+    "outlet.opname.execute"
    ],
    "portal": "Persediaan",
    "section": "Stock",
@@ -918,6 +919,16 @@
    "tours": [
     "outlet-stock-transfers"
    ]
+  },
+  {
+   "label": "Bahan Terbuang",
+   "path": "/outlet/inventory/waste",
+   "perms": [
+    "outlet.waste"
+   ],
+   "portal": "Outlet",
+   "section": "Outlet Inventory",
+   "tours": []
   },
   {
    "label": "Usage Log",
@@ -1356,10 +1367,12 @@
    "inventory.view"
   ],
   "/inventory/opname": [
-   "inventory.opname"
+   "inventory.opname",
+   "outlet.opname.execute"
   ],
   "/inventory/opname/:id": [
-   "inventory.opname"
+   "inventory.opname",
+   "outlet.opname.execute"
   ],
   "/inventory/transfers/:id": [
    "inventory.transfer"
@@ -1409,6 +1422,9 @@
   ],
   "/outlet/inventory/usage": [
    "inventory.movement.read"
+  ],
+  "/outlet/inventory/waste": [
+   "outlet.waste"
   ],
   "/outlet/loyalty/input-poin": [
    "loyalty.transaction.create"
@@ -1801,7 +1817,7 @@
      "title": "Item Menipis"
     },
     {
-     "content": "Klik untuk memulai stok opname (hitung fisik) dengan analisis selisih otomatis.",
+     "content": "Klik untuk memulai stok opname. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
      "title": "Mulai Opname"
     }
    ]
@@ -1812,7 +1828,7 @@
    "name": "Stock Transfers",
    "steps": [
     {
-     "content": "Pindahkan stok antar outlet. Tiap transfer punya status kirim → in-transit → terima.",
+     "content": "Pindahkan stok antar toko. Toko asal mengirim, toko tujuan menghitung dan menerima.",
      "title": "Stock Transfers"
     },
     {
@@ -1820,13 +1836,13 @@
      "title": "Dalam Perjalanan"
     },
     {
-     "content": "Klik untuk transfer baru — pilih outlet asal/tujuan & item. Guard mencegah stok minus.",
+     "content": "Klik untuk transfer baru — pilih toko asal, toko tujuan, dan barangnya. Jumlah tidak bisa melebihi stok toko asal.",
      "title": "Buat Transfer"
     }
    ]
   },
   {
-   "description": "Catat pemakaian & waste bahan baku outlet.",
+   "description": "Lihat pemakaian bahan dan catat bahan terbuang.",
    "id": "outlet-usage-log",
    "name": "Usage Log",
    "steps": [
@@ -1835,7 +1851,7 @@
      "title": "Usage Log"
     },
     {
-     "content": "KPI Waste menyoroti nilai bahan terbuang — target untuk ditekan tiap periode.",
+     "content": "KPI Waste menyoroti nilai bahan terbuang yang sudah disahkan. Klik Catat bahan terbuang untuk mencatat yang baru; stok berkurang setelah manajer toko mengesahkan.",
      "title": "Waste"
     }
    ]
@@ -3685,15 +3701,15 @@
    "name": "Stock Opname — Hitung Stok Fisik",
    "steps": [
     {
-     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Variance yang ditemukan otomatis dicatat sebagai adjustment.",
+     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang.",
      "title": "Stock Opname"
     },
     {
-     "content": "Klik + Opname Baru. Pilih outlet dan tanggal. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
+     "content": "Klik Mulai Opname, lalu pilih toko. Tim toko dan tim gudang sama-sama bisa menghitung. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
      "title": "Buat Sesi Opname Baru"
     },
     {
-     "content": "Status sesi:\n\n• In Progress — sedang berjalan, bisa input qty fisik\n• Diajukan — menunggu approval\n• Finalized — adjustment ter-apply ke stok",
+     "content": "Status sesi:\n\n• Dalam Proses — hasil hitung masih bisa diisi\n• Menunggu Approval — selisih di atas batas, stok belum berubah sampai manajer gudang mengesahkan\n• Posted — stok sudah disesuaikan",
      "title": "Daftar Sesi Opname"
     },
     {
@@ -3712,11 +3728,11 @@
      "title": "Transfer Stok"
     },
     {
-     "content": "Klik + Transfer. Isi outlet asal, outlet tujuan, item, qty. Setelah submit, status menjadi Dalam Perjalanan — stok sudah dikurangi dari asal.",
+     "content": "Klik + Transfer. Isi toko asal, toko tujuan, barang, dan jumlah, lalu klik Kirim. Stok toko asal berkurang dan toko tujuan diberi tahu.",
      "title": "Buat Transfer Baru"
     },
     {
-     "content": "Dalam Perjalanan → stok sedang dalam perjalanan.\nDiterima → outlet tujuan sudah konfirmasi penerimaan.\n\nOutlet tujuan harus klik Terima untuk finalize transfer.",
+     "content": "Dalam Perjalanan → stok sedang dalam perjalanan.\nDiterima → outlet tujuan sudah konfirmasi penerimaan.\n\nOrang di toko tujuan menghitung lalu menerima; yang mengirim tidak bisa menerimanya sendiri. Bila kurang, alasannya wajib diisi.",
      "title": "Status Transfer"
     }
    ]
