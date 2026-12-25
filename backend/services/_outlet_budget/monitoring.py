@@ -5,8 +5,9 @@ P3/F7a: realisasi (`compute_actuals`, estimasi PR dibulatkan sekali ke sen) juga
 from typing import Optional
 
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
-from services._outlet_budget._common import get_db, serialize
+from services._outlet_budget._common import get_db, other_budget_sen, serialize
 from services._outlet_budget.actuals import compute_actuals, compute_pace
+from services._outlet_budget.purchases import SPENT_KEYS
 
 
 async def monitor_overview(
@@ -26,8 +27,8 @@ async def monitor_overview(
         q["outlet_id"] = {"$in": list(outlet_ids)}
     docs = await db.outlet_budgets.find(q).to_list(None)
     items = []
-    budget_sen = {"kdo": 0, "fdo": 0, "bdo": 0, "combined": 0, "total": 0}
-    actual_sen = {"actual_kdo": 0, "actual_fdo": 0, "actual_bdo": 0, "actual_total": 0}
+    budget_sen = {"kdo": 0, "fdo": 0, "bdo": 0, "other": 0, "combined": 0, "total": 0}
+    actual_sen = {f"actual_{k}": 0 for k in (*SPENT_KEYS, "total")}
     totals = {"per_bucket_count": 0, "combined_count": 0}
     for d in docs:
         actuals = await compute_actuals(d["outlet_id"], d["period_start"], d["period_end"])
@@ -42,9 +43,10 @@ async def monitor_overview(
             budget_sen["kdo"] += read_cents(d, "kdo_budget")
             budget_sen["fdo"] += read_cents(d, "fdo_budget")
             budget_sen["bdo"] += read_cents(d, "bdo_budget")
+            budget_sen["other"] += other_budget_sen(d)
             budget_sen["total"] += read_cents(d, "total_budget")
             totals["per_bucket_count"] += 1
-        for k in ("kdo", "fdo", "bdo", "total"):
+        for k in (*SPENT_KEYS, "total"):
             actual_sen[f"actual_{k}"] += to_cents(actuals.get(k, 0) or 0, rounding=HALF_UP)
     over_count = sum(1 for it in items if it.get("pace", {}).get("summary", {}).get("any_red"))
     warn_count = sum(1 for it in items if it.get("pace", {}).get("summary", {}).get("any_amber"))

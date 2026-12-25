@@ -109,9 +109,11 @@ FINANCE_SOD_TYPES: dict[str, str] = {
     "journal_entry": "jurnal manual",
     "ap_invoice": "invoice vendor (AP)",
     "ar_invoice": "invoice AR",
+    "ar_invoice_send": "invoice AR",
     "ar_write_off": "write-off piutang",
     "credit_note": "nota kredit/debit & refund",
     "payment_request": "Payment",
+    "payment_cancellation": "pembatalan Payment",
     "payment_run": "payment run",
     "cash_voucher": "voucher kas/bank",
     "fund_transfer": "pemindahan dana",
@@ -125,6 +127,17 @@ _SOD_ACTIONS = {"approve": "menyetujui", "post": "memposting", "post_now": "memp
 def maker_of(doc: dict) -> Optional[str]:
     """Pembuat dokumen: `created_by` (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
     return (doc or {}).get("created_by") or (doc or {}).get("requester_user_id")
+
+
+# Dokumen yang dikerjakan beberapa orang (M-187, M-197): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.
+_PARTY_TEXT = {"stock_opname": "Yang memulai, menghitung, atau mengajukan opname tidak boleh mengesahkannya sendiri",
+               "transfer_shortage": "Pembuat, pengirim, dan penerima kiriman tidak boleh memutus barang yang kurang",
+               "stock_waste": "Yang mencatat bahan terbuang tidak boleh mengesahkan catatannya sendiri"}
+
+
+def involved_in(doc: dict) -> set[str]:
+    """Pembuat + semua yang ikut mengerjakan dokumen (`sod_user_ids`: penghitung opname, pengirim & penerima kiriman)."""
+    return {i for i in (maker_of(doc), *((doc or {}).get("sod_user_ids") or [])) if i}
 
 
 async def has_sod_override(user: dict) -> bool:
@@ -155,13 +168,15 @@ async def enforce_sod(entity_type: str, doc: dict, user: dict, *, action: str = 
 
     → False bila bukan pembuat; True bila pengecualian dipakai (dicatat audit `sod_override` bila `log`; `log=False`
     untuk cek sebelum dokumen tersimpan — pemanggil mencatat sendiri lewat `log_sod_override`). Selain itu 403."""
-    if not maker_of(doc) or maker_of(doc) != user.get("id"):
+    if user.get("id") not in involved_in(doc):
         return False
     if entity_type in FINANCE_SOD_TYPES and await has_sod_override(user):
         if log:
             await log_sod_override(entity_type, doc, user, action=action)
         return True
     from core.exceptions import ForbiddenError
+    if entity_type in _PARTY_TEXT:
+        raise ForbiddenError(f"{_PARTY_TEXT[entity_type]}. Minta orang lain yang berwenang.", code="APPROVAL_SOD_VIOLATION")
     raise ForbiddenError(f"Pembuat dokumen tidak boleh {_SOD_ACTIONS.get(action, action)} dokumennya sendiri (SoD) — "
                          "minta pengguna lain yang berwenang", code="APPROVAL_SOD_VIOLATION")
 

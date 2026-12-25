@@ -62,9 +62,6 @@
  "loyalty_transactions": [
   "services/admin_loyalty_service.py"
  ],
- "market_list_prices": [
-  "services/_outlet_budget/pr_check.py"
- ],
  "market_list_quarters": [
   "services/sourcing_service.py"
  ],
@@ -93,7 +90,6 @@
   "services/sourcing_service.py"
  ],
  "purchase_requests": [
-  "services/_outlet_budget/actuals.py",
   "services/ai_audit/auditor.py",
   "services/excel_reports_service.py",
   "services/kdo_bdo_service.py",

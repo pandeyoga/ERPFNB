@@ -5,7 +5,7 @@
  */
 import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { fmtApprovalAmount, fmtRp } from "@/lib/format";
 
 /** Ringkas `viewer` server. `blocked` = berwenang di tahap ini tetapi terhalang aturan dua orang (tombol mati + alasan). */
@@ -24,9 +24,11 @@ export function viewerDecision(viewer) {
 /**
  * Dialog konfirmasi sebelum menyetujui: jenis dokumen, nomor, pihak, pengaju, toko, nominal, tahap, akibat.
  * `amountLabel` = sebutan nilainya bila bukan nominal dokumen (mis. "Lama" cuti, "Total beban" anggaran).
- * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). → Promise<boolean>
+ * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). `action` = tombol bila bukan "Setujui" (mis. "Kirim
+ * invoice"). `funds` = keadaan saldo rekening dari server: kurang → alasan wajib ditulis di dialog ini (M-019).
+ * → Promise<boolean | string> (teks = alasan; kirim lewat `withReason` di lowFunds.js)
  */
-export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, testId = "approve-confirm-dialog" }) {
+export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, funds, testId = "approve-confirm-dialog" }) {
   const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
   const lines = [
     title,
@@ -37,14 +39,25 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
     `${amountLabel || "Nominal"}: ${nominal || "tidak tercatat di dokumen"}`,
     step && `Tahap: ${step}${nextStep ? ` (sesudah ini: ${nextStep})` : " (tahap terakhir)"}`,
   ].filter(Boolean).join("\n");
-  return confirmDialog({
-    title: `Setujui ${label}?`,
-    description: [lines, effect, warning && `Perhatian: ${warning}`].filter(Boolean).join("\n\n"),
-    confirmText: "Setujui",
+  const low = funds?.short ? funds.message : null;
+  const cfg = {
+    title: action ? `${action}?` : `Setujui ${label}?`,
+    description: [lines, effect, warning && `Perhatian: ${warning}`, low && `Perhatian: ${low}`].filter(Boolean).join("\n\n"),
+    confirmText: action || "Setujui",
     destructive: false,
     testId,
-  });
+  };
+  return low ? promptDialog({ ...cfg, label: "Alasan tetap dilanjutkan", required: true }) : confirmDialog(cfg);
 }
+
+export const CANCEL_PAYMENT_EFFECT = "Jurnal pembayaran dibalik, tagihannya terbuka lagi sebesar yang dibayar, dan PPh yang dipotong ikut batal. "
+  + "Payment ini tidak bisa dibayar lagi. Bila perlu dibayar ulang, buat Payment baru.";
+
+/** Akibat tombol antrean yang bukan persetujuan biasa. */
+const QUEUE_EFFECTS = {
+  ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
+  payment_cancellation: CANCEL_PAYMENT_EFFECT,
+};
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
 export function confirmQueueItem(it, title) {
@@ -54,17 +67,20 @@ export function confirmQueueItem(it, title) {
     party: it.party,
     requester: it.requested_by_name || it.created_by_name,
     outlet: it.outlet_name,
-    amount: it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : null,
+    amount: it.amount != null || it.days_count != null || it.amount_unknown ? fmtApprovalAmount(it) : null,
     amountLabel: it.days_count != null || ["Jam", "Hari"].includes(it.amount_label) ? "Lama" : it.entity_type === "budget" ? "Total beban" : null,
     summary: it.summary,
     step: it.is_legacy ? null : it.current_step_label,
     nextStep: it.next_step_label,
     warning: it.approve_warning,
+    action: it.approve_label,
+    effect: QUEUE_EFFECTS[it.entity_type],
+    funds: it.funds,
   });
 }
 
 /** Tombol Tolak + Setujui halaman dokumen. Terhalang aturan dua orang → Setujui mati, alasannya di `ApprovalNote`. */
-export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId }) {
+export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId, approveLabel = "Setujui" }) {
   const { canApprove, canReject, blocked } = viewerDecision(viewer);
   return (
     <>
@@ -77,7 +93,7 @@ export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, pre
       {(canApprove || blocked) && (
         <Button onClick={onApprove} disabled={busy || !!blocked} title={blocked || undefined}
           aria-describedby={blocked ? noteId : undefined} data-testid={`${prefix}-approve`}>
-          <CheckCircle2 /> Setujui
+          <CheckCircle2 /> {approveLabel}
         </Button>
       )}
     </>

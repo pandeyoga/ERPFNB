@@ -6,13 +6,13 @@
  * pindah tab sehingga scope kembali ke Group).
  */
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ShoppingBag, Wallet, Sparkles, Award, CalendarDays, Settings2, Shield } from "lucide-react";
+import { Gauge, Wallet, Sparkles, Award, CalendarDays, Settings2, Shield } from "lucide-react";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ScopePicker from "@/components/shared/ScopePicker";
 
 const SUB = [
-  { path: "sales-schemas",           label: "Sales schemas",      icon: ShoppingBag,  hint: "Channel, metode bayar, bucket revenue" },
+  { path: "control-limits",          label: "Control limits",     icon: Gauge,        hint: "Batas yang butuh orang kedua" },
   { path: "petty-cash-policies",     label: "Petty cash",         icon: Wallet,       hint: "Limit & threshold approval" },
   { path: "service-charge-policies", label: "Service charge",     icon: Sparkles,     hint: "Formula % + alokasi" },
   { path: "incentive-schemes",       label: "Incentive schemes",  icon: Award,        hint: "Target & rumus tier" },

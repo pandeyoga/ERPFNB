@@ -7,7 +7,7 @@ from core.claims import claim_transition, claimed
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, sen_ready, to_cents
 from services._money.spec import mark
 from services._outlet_budget._common import (
-    _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS,
+    _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS, BUDGET_LABELS,
 )
 from utils.rupiah import rp
 
@@ -20,6 +20,10 @@ def _sen(value, field: str) -> int:
         return to_cents(value, rounding=HALF_UP)
     except (MoneyError, TypeError):
         raise ValidationError(f"{field} harus berupa angka", field=field) from None
+
+
+def _label(bucket: str) -> str:
+    return BUDGET_LABELS.get(bucket) or bucket.upper()
 
 
 async def create_increase_request(payload: dict, *, user: dict) -> dict:
@@ -36,8 +40,8 @@ async def create_increase_request(payload: dict, *, user: dict) -> dict:
         # In combined mode, force-route any bucket to "combined"
         bucket = "combined"
     else:
-        if bucket not in BUCKETS:
-            raise ValidationError("bucket harus kdo/fdo/bdo")
+        if bucket not in (*BUCKETS, "other"):       # other = batas total toko (M-082)
+            raise ValidationError("bucket harus kdo/fdo/bdo/other")
     requested = _sen(payload["requested_amount"], "requested_amount")
     rel = payload.get("related_pr_amount")
     rel_sen = None if rel is None else _sen(rel, "related_pr_amount")
@@ -81,7 +85,7 @@ async def _notify_approvers(req: dict) -> int:
         db = get_db()
         outlet_doc = await db.outlets.find_one({"id": req["outlet_id"]}, {"_id": 0, "name": 1})
         outlet_name = (outlet_doc or {}).get("name", req["outlet_id"])
-        label = "GABUNGAN" if req["bucket"] == "combined" else req["bucket"].upper()
+        label = _label(req["bucket"])
         sent = 0
         for u in await users_with_any_perm(["outlet_budget.approve_increase"], projection={"_id": 0, "id": 1}):
             if u["id"] == req.get("requested_by"):
@@ -154,16 +158,21 @@ async def approve_increase_request(
     done = {**dual("approved_amount", add_sen), "decided_by": user["id"], "decided_at": _now(), "decision_note": note}
     async with claimed("budget_increase_requests", req_id, "pending", "approving", "approved", done_fields=done,
                        message="Permintaan sudah diputuskan pengguna lain — muat ulang halaman"):
-        res = await db.outlet_budgets.update_one(
-            {"id": req["budget_id"], "deleted_at": None, **sen_ready(target), **sen_ready("total_budget")},
-            inc_pipeline(target, add_sen) + inc_pipeline("total_budget", add_sen) + [{"$set": {"updated_at": _now()}}])
+        if target == "other_budget":        # M-082: batas total toko saja, tidak menambah bagian mana pun
+            res = await db.outlet_budgets.update_one(
+                {"id": req["budget_id"], "deleted_at": None, **sen_ready("total_budget")},
+                inc_pipeline("total_budget", add_sen) + [{"$set": {"updated_at": _now()}}])
+        else:
+            res = await db.outlet_budgets.update_one(
+                {"id": req["budget_id"], "deleted_at": None, **sen_ready(target), **sen_ready("total_budget")},
+                inc_pipeline(target, add_sen) + inc_pipeline("total_budget", add_sen) + [{"$set": {"updated_at": _now()}}])
         if not res.modified_count:
             raise NotFoundError("OutletBudget")
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=req_id, action="approve")
     # Notify requester
     try:
-        label = "GABUNGAN" if bucket == "combined" else bucket.upper()
+        label = _label(bucket)
         await db.notifications.insert_one({
             "id": str(uuid.uuid4()),
             "user_id": req["requested_by"],
@@ -197,7 +206,7 @@ async def reject_increase_request(
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=req_id, action="reject")
     try:
-        label = "GABUNGAN" if req["bucket"] == "combined" else req["bucket"].upper()
+        label = _label(req["bucket"])
         await db.notifications.insert_one({
             "id": str(uuid.uuid4()),
             "user_id": req["requested_by"],

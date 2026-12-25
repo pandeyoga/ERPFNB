@@ -23,6 +23,7 @@ from tests.race import race, yield_db_ops
 A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": [],
      "permissions": ["*", "finance.sod.override"],
      "status": "active"}
+B = {**A, "id": "u-b", "email": "b@contoh.com", "full_name": "B"}      # penerima kiriman (M-196: bukan pengirimnya)
 
 
 def run(c):
@@ -166,7 +167,7 @@ def test_l48_fefo_transfer_membawa_batch_susut_dan_batal(db):
         out = await db.inventory_movements.find_one({"ref_id": t["id"], "movement_type": "transfer_out"})
         assert [(a["batch_no"], a["qty"]) for a in out["batches"]] == [("B", -5), ("A", -3)]
         assert await _batches(db, "o1", "susu") == {("B", _d(10)): 0, ("A", _d(30)): 7}
-        await inv.receive_transfer(t["id"], user=A, lines=[{"line_index": 0, "qty_received": 6}])
+        await inv.receive_transfer(t["id"], user=B, lines=[{"line_index": 0, "qty_received": 6}], reason="tumpah")
         assert await _batches(db, "o2", "susu") == {("B", _d(10)): 5, ("A", _d(30)): 1}
         for o in ("o1", "o2"):
             await _assert_consistent(db, o, "susu")

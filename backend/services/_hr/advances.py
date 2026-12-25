@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.claims import claim_transition, claimed
+from core.claims import claim_transition, short_lock
 from core.clock import today_str
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
@@ -18,10 +18,14 @@ from core.exceptions import (
 from core.money import MoneyError, cents_to_float, dual, legacy_to_cents, read_cents, require_cents, round_sen
 from services._money.spec import mark as money_mark
 from core.tx import run_in_transaction, tx_active
-from services import approval_service, journal_service
+from services import approval_service
 from utils.rupiah import rp as rupiah
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
+
+
+def _unpaid_sen(adv: dict) -> int:
+    return sum(read_cents(x, "amount") for x in adv.get("schedule") or [] if not x.get("paid"))
 
 
 def _build_schedule(principal: int, terms_months: int, start_date: str) -> tuple[int, list[dict]]:
@@ -109,23 +113,28 @@ async def get_advance(adv_id: str) -> dict:
     return s
 
 
-# Uang sudah / sedang cair, dan pengajuan yang masih menunggu keputusan (M-341).
+# Uang sudah / sedang cair, dan pengajuan yang masih menunggu keputusan (M-341). `approved` = disetujui HR, uangnya belum
+# dikeluarkan keuangan (M-357): belum bisa dipotong, tetapi sudah menghabiskan jatah kasbon karyawan itu.
 OUTSTANDING_STATUSES = ("disbursing", "repaying")
-PENDING_STATUSES = ("draft", "submitted", "awaiting_approval", "approved")
+TO_PAY_STATUS = "approved"
+PENDING_STATUSES = ("draft", "submitted", "awaiting_approval")
 
 
 async def open_advances_of(employee_id: str) -> dict:
     """Kasbon seorang karyawan yang belum selesai: jumlah kasbon cair yang belum lunas, sisa pokoknya (sen; cicilan yang
-    belum ditandai dibayar), dan jumlah pengajuan yang belum diputuskan."""
-    out = {"open": 0, "remaining_sen": 0, "pending": 0}
+    belum ditandai dibayar), yang disetujui tetapi belum dicairkan, dan pengajuan yang belum diputuskan."""
+    out = {"open": 0, "remaining_sen": 0, "to_pay": 0, "to_pay_sen": 0, "pending": 0}
     async for d in get_db().employee_advances.find(
             {"employee_id": employee_id, "deleted_at": None,
-             "status": {"$in": [*OUTSTANDING_STATUSES, *PENDING_STATUSES]}}):
+             "status": {"$in": [*OUTSTANDING_STATUSES, TO_PAY_STATUS, *PENDING_STATUSES]}}):
         if d["status"] in PENDING_STATUSES:
             out["pending"] += 1
-            continue
-        out["open"] += 1
-        out["remaining_sen"] += sum(read_cents(x, "amount") for x in d.get("schedule") or [] if not x.get("paid"))
+        elif d["status"] == TO_PAY_STATUS:
+            out["to_pay"] += 1
+            out["to_pay_sen"] += _unpaid_sen(d)
+        else:
+            out["open"] += 1
+            out["remaining_sen"] += _unpaid_sen(d)
     return out
 
 
@@ -136,9 +145,36 @@ async def describe_open_advances(employee_id: str) -> str:
     if a["open"]:
         rp = f"{cents_to_float(a['remaining_sen']):,.0f}".replace(",", ".")
         parts.append(f"{a['open']} kasbon belum lunas (sisa Rp{rp})")
+    if a["to_pay"]:
+        parts.append(f"{a['to_pay']} kasbon disetujui yang belum dicairkan")
     if a["pending"]:
         parts.append(f"{a['pending']} pengajuan kasbon belum diputuskan")
     return " dan ".join(parts)
+
+
+async def _assert_within_cap(emp: dict, principal_sen: int) -> None:
+    """Batas kasbon (keputusan pemilik 2026-12-25): kasbon ini + sisa kasbon lain yang belum lunas ≤ N × gaji pokok; N =
+    `advance_max_salary_multiple` di Control limits (kosong = tanpa batas). Diperiksa saat dibuat dan saat disetujui."""
+    from services._hr_payroll.salary_master import get_salary_master
+    from services.control_limits import get_limits
+    multiple = (await get_limits(outlet_id=emp.get("outlet_id"), on_date=today_str()))["advance_max_salary_multiple"]
+    if multiple is None:
+        return
+    name = emp.get("full_name") or "Karyawan ini"
+    salary = read_cents(await get_salary_master(emp["id"]), "basic_salary")
+    if salary <= 0:
+        raise ValidationError(f"Gaji pokok {name} belum diisi, jadi batas kasbonnya tidak bisa dihitung. HR perlu mengisi gajinya "
+                              "di SDM › Payroll › Salary Master dulu.", code="ADVANCE_SALARY_MISSING", field="employee_id")
+    a = await open_advances_of(emp["id"])
+    used = a["remaining_sen"] + a["to_pay_sen"]
+    cap = round_sen(Fraction(str(multiple)) * salary)
+    if principal_sen + used <= cap:
+        return
+    times = f"{multiple:g}".replace(".", ",")
+    left = f" {name} masih punya kasbon belum lunas {rupiah(cents_to_float(used))}, jadi sisa jatahnya " \
+           f"{rupiah(cents_to_float(max(cap - used, 0)))}." if used else ""
+    raise ValidationError(f"Kasbon {rupiah(cents_to_float(principal_sen))} melebihi batas {times} × gaji pokok, yaitu "
+                          f"{rupiah(cents_to_float(cap))}.{left}", code="ADVANCE_LIMIT_EXCEEDED", field="principal")
 
 
 async def create_advance(payload: dict, *, user: dict) -> dict:
@@ -159,6 +195,7 @@ async def create_advance(payload: dict, *, user: dict) -> dict:
     terms_months = int(payload.get("terms_months", 1) or 1)
     if terms_months < 1 or terms_months > 24:
         raise ValidationError("terms_months 1..24")
+    await _assert_within_cap(emp, principal)
     advance_date = payload.get("advance_date") or _today()
     monthly, schedule = _build_schedule(principal, terms_months, advance_date)
     doc_no = await next_doc_no("EA")
@@ -174,7 +211,6 @@ async def create_advance(payload: dict, *, user: dict) -> dict:
         "schedule": schedule,
         "status": "draft",
         "reason": payload.get("reason"),
-        "payment_method_id": payload.get("payment_method_id"),
         "approved_by": None, "approved_at": None,
         "disbursed_at": None,
         "journal_entry_id": None,
@@ -215,7 +251,8 @@ async def submit_advance_for_approval(adv_id: str, *, user: dict) -> dict:
 
 
 async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -> dict:
-    """Multi-tier approve via engine. On final approval, disburse + post JE."""
+    """Persetujuan HR (matriks atau satu langkah). Putusan terakhir → `approved`: menunggu dicairkan keuangan, TANPA jurnal
+    (M-357; uangnya keluar lewat `advance_payout.disburse_advance`)."""
     db = get_db()
     d = await db.employee_advances.find_one({"id": adv_id, "deleted_at": None})
     if not d:
@@ -231,24 +268,32 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
     if not verdict["can_approve"]:
         raise ForbiddenError(verdict["reason"], code=verdict["code"])
     has_wf = bool(state.get("has_workflow"))      # tanpa matriks: satu langkah oleh pemegang hr.advance.approve
+    emp = await db.employees.find_one({"id": d["employee_id"]}) or {"id": d["employee_id"]}
 
-    if not has_wf:
-        # No workflow configured: single-step approval by hr.advance.approve holder (checked above)
-        await _disburse(adv_id, ("submitted", "awaiting_approval"), user=user)
-        await audit_log(user_id=user["id"], entity_type="employee_advance",
-                        entity_id=adv_id, action="approve")
-        # mesin persetujuan tidak dipakai di jalur ini → pembuatnya (bila HR yang membuatkan) dikabari dari sini
-        await approval_service.notify_creator("employee_advance", serialize(d), kind="approved", actor=user)
-        return await _announce(adv_id, approved=True, user=user)
-
-    # WORKFLOW: delegate to engine; if completed → disburse
-    res = await approval_service.approve("employee_advance", adv_id, user=user, note=note)
-    entity = res["entity"]
-    if entity.get("status") == "approved" and not entity.get("journal_entry_id"):
-        await _disburse(adv_id, "approved", user=user)
+    # Dua kasbon karyawan yang sama disetujui bersamaan tidak boleh sama-sama memakai sisa jatah yang sama
+    async with short_lock(f"advance-cap:{d['employee_id']}",
+                          message="Kasbon lain karyawan ini sedang diproses. Coba lagi sebentar."):
+        await _assert_within_cap(emp, read_cents(d, "principal"))
+        if has_wf:
+            done = (await approval_service.approve("employee_advance", adv_id, user=user, note=note))["completed"]
+            if done:
+                await db.employee_advances.update_one({"id": adv_id, "status": TO_PAY_STATUS},
+                                                      {"$set": {"approved_by": user["id"]}})
+        else:
+            await claim_transition("employee_advances", adv_id, ("submitted", "awaiting_approval"), TO_PAY_STATUS,
+                                   set_fields={"approved_at": _now(), "approved_by": user["id"]},
+                                   message="Kasbon ini sudah diputuskan pengguna lain. Muat ulang halaman.")
+            done = True
     await audit_log(user_id=user["id"], entity_type="employee_advance",
-                    entity_id=adv_id, action="approve_step")
-    return await (_announce(adv_id, approved=True, user=user) if res["completed"] else get_advance(adv_id))
+                    entity_id=adv_id, action="approve_step" if has_wf else "approve")
+    if not done:
+        return await get_advance(adv_id)
+    if not has_wf:   # mesin persetujuan tidak dipakai di jalur ini → pembuatnya (bila HR yang membuatkan) dikabari dari sini
+        await approval_service.notify_creator("employee_advance", serialize(d), kind="approved", actor=user)
+    adv = await _announce(adv_id, approved=True, user=user)
+    from services._hr.advance_payout import tell_finance
+    await tell_finance(adv, actor=user)
+    return adv
 
 
 async def _announce(adv_id: str, *, approved: bool, user: dict, reason: str | None = None) -> dict:
@@ -256,23 +301,11 @@ async def _announce(adv_id: str, *, approved: bool, user: dict, reason: str | No
     from services._hr.request_notices import tell_employee
     adv = await get_advance(adv_id)
     amount = rupiah(cents_to_float(read_cents(adv, "principal")))
-    detail = f"{amount}, dipotong dari gaji {adv.get('terms_months') or 1} bulan" if approved else amount
+    detail = f"{amount}, dipotong dari gaji {adv.get('terms_months') or 1} bulan. Uangnya menunggu dicairkan keuangan" \
+        if approved else amount
     await tell_employee("employee_advance", adv, approved=approved, actor=user, reason=reason, detail=detail,
                         already_told=adv.get("created_by"))
     return adv
-
-
-async def _disburse(adv_id: str, from_status, *, user: dict) -> None:
-    """Pencairan kasbon: klaim `from_status → disbursing` → jurnal → `repaying` (P1-7 / L-27, audit data 2026-12-12).
-
-    Dulu jurnal diposting lalu status ditulis `update_one({"id"})` tanpa syarat: approve ganda / dua penyetuju sama-sama
-    mencairkan (jurnal idempoten menutupi GL, tetapi status & jejak saling timpa). Jurnal gagal → status kembali ke asal."""
-    now = _now()
-    done: dict = {"approved_at": now, "approved_by": user["id"], "disbursed_at": now}
-    async with claimed("employee_advances", adv_id, from_status, "disbursing", "repaying", done_fields=done,
-                       message="Kasbon sedang/sudah dicairkan pengguna lain — muat ulang halaman") as doc:
-        je = await journal_service.post_for_employee_advance({**doc, "disbursed_at": now}, user_id=user["id"])
-        done["journal_entry_id"] = je["id"] if je else None
 
 
 async def reject_advance(adv_id: str, *, user: dict, reason: str) -> dict:

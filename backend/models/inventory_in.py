@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import Field
 
-from models.money_in import (QTY_MAX, BodyIn, Code, Id, Money, NonNegQty, OptDate, ReqId, Short, Text)
+from models.money_in import (QTY_MAX, BodyIn, Code, Id, Money, NonNegQty, OptDate, Qty, ReqId, Short, Text)
 
 # Selisih qty penyesuaian: bertanda (−5 = buang / hilang), ≠ 0 dicek service (pesan per baris).
 SignedQty = Annotated[float, Field(ge=-QTY_MAX, le=QTY_MAX, strict=True, allow_inf_nan=False)]
@@ -36,6 +36,21 @@ class AdjustmentIn(BodyIn):
     direction: Optional[Literal["in", "out"]] = None   # jenis yang dipilih di layar; tanda qty_delta harus searah
     notes: Optional[Text] = None
     lines: list[AdjustmentLineIn] = Field(min_length=1, max_length=500)
+
+
+class WasteLineIn(BodyIn):
+    item_id: ReqId
+    qty: Qty
+    unit: Optional[Short] = None                 # kosong = satuan dasar barang
+
+
+class WasteIn(BodyIn):
+    """POST /api/inventory/waste — bahan terbuang dari toko (M-194): stok berkurang setelah disahkan orang lain."""
+    outlet_id: ReqId
+    cause: Literal["rusak", "tumpah", "kedaluwarsa", "salah_masak", "lainnya"]
+    notes: Optional[Text] = None                 # wajib bila `lainnya` — dicek service
+    photo_id: Optional[Id] = None                # unggahan milik pencatat (`POST /api/uploads`)
+    lines: list[WasteLineIn] = Field(min_length=1, max_length=50)
 
 
 class OpnameStartIn(BodyIn):

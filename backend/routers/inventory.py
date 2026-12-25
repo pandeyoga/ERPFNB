@@ -2,7 +2,7 @@
 from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, Query
 
-from core.exceptions import ok_envelope, require_fields
+from core.exceptions import NotFoundError, ok_envelope, require_fields
 from core.scope import narrow_to_brand
 from core.security import (
     enforce_outlet_scope,
@@ -12,11 +12,12 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from models.inventory_in import AdjustmentIn, OpnameCancelIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn  # G9 (P3)
-from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
+from models.inventory_in import AdjustmentIn, OpnameCancelIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn, WasteIn  # G9 (P3)
+from models.money_in import ShortageFixIn, StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
 from services._inventory import batches as inv_batches
+from services._inventory import opname_approval, store_waste, transfer_shortage
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -29,8 +30,12 @@ async def _transfer(id_: str, user: dict, side: tuple[str, ...] = _TRANSFER_SIDE
     return await load_scoped("transfers", id_, user, fields=side, label="Transfer")
 
 
-async def _adjustment(id_: str, user: dict) -> dict:
-    return await load_scoped("adjustments", id_, user, label="Adjustment")
+async def _adjustment(id_: str, user: dict, *, waste: bool = False) -> dict:
+    """Penyesuaian stok dalam lingkup; catatan bahan terbuang (M-194) punya route & penyetuju sendiri (`/waste`)."""
+    doc = await load_scoped("adjustments", id_, user, label="Catatan bahan terbuang" if waste else "Adjustment")
+    if bool(doc.get("waste_report")) != waste:
+        raise NotFoundError("Catatan bahan terbuang" if waste else "Adjustment")
+    return doc
 
 
 async def _opname(id_: str, user: dict) -> dict:
@@ -113,8 +118,9 @@ async def list_t(
 
 
 @router.get("/transfers/{id_}")
-async def get_t(id_: str, user: dict = Depends(require_perm("inventory.balance.read"))):
-    t = await inventory_service.get_transfer(id_)
+async def get_t(id_: str, user: dict = Depends(approval_service.require_reader_or_approver(
+        "transfer_shortage", "inventory.balance.read"))):
+    t = await inventory_service.get_transfer(id_, user=user)
     ensure_doc_scope(user, t, _TRANSFER_SIDES, label="Transfer")  # baca: toko asal ATAU tujuan
     return ok_envelope(t)
 
@@ -137,12 +143,37 @@ async def send_t(id_: str, user: dict = Depends(require_perm("inventory.transfer
 @router.post("/transfers/{id_}/receive")
 async def receive_t(id_: str, body: Optional[StockTransferReceiveIn] = Body(None),
                     user: dict = Depends(require_perm("inventory.transfer.receive"))):
-    """Terima transfer dalam perjalanan. Body opsional: {"lines": [{"line_index"|"item_id", "qty_received"}], "notes"}
-    — qty diterima < qty kirim = selisih (susut di jalan) dicatat & dijurnal (L-35)."""
+    """Terima transfer dalam perjalanan, bukan oleh pembuat/pengirimnya. Body opsional: {"lines": [{"line_index"|"item_id",
+    "qty_received"}], "notes", "shortage_reason"} — diterima < dikirim: alasan wajib; di atas batas menunggu manajer gudang."""
     await _transfer(id_, user, ("to_outlet_id",))
     payload = body.to_payload() if body else {}
     return ok_envelope(await inventory_service.receive_transfer(
-        id_, user=user, lines=payload.get("lines") or None, notes=payload.get("notes")))
+        id_, user=user, lines=payload.get("lines") or None, notes=payload.get("notes"), reason=payload.get("shortage_reason")))
+
+
+@router.post("/transfers/{id_}/shortage/approve")
+async def approve_short(id_: str, body: Optional[NoteIn] = Body(None),
+                        user: dict = Depends(require_perm("inventory.transfer.approve_loss"))):
+    """Setujui barang kurang di atas batas (M-197): dibukukan rugi. Bukan oleh pembuat, pengirim, atau penerimanya."""
+    await _transfer(id_, user)
+    return ok_envelope(await transfer_shortage.approve_shortage(id_, user=user, note=body.note if body else None))
+
+
+@router.post("/transfers/{id_}/shortage/reject")
+async def reject_short(id_: str, body: ReasonIn, user: dict = Depends(require_perm("inventory.transfer.approve_loss"))):
+    """Tolak dengan alasan: pengirim atau penerima mencari barangnya lalu memperbaiki jumlahnya."""
+    await _transfer(id_, user)
+    return ok_envelope(await transfer_shortage.reject_shortage(id_, user=user, reason=body.reason))
+
+
+@router.post("/transfers/{id_}/shortage/fix")
+async def fix_short(id_: str, body: ShortageFixIn,
+                    user: dict = Depends(require_any_perm("inventory.transfer.receive", "inventory.transfer.send"))):
+    """Perbaiki barang kurang yang ditolak: ketemu di toko tujuan (`destination`, orang toko tujuan) atau masih di toko asal
+    (`origin`, orang toko asal). Sisa kurang kembali diputus manajer gudang."""
+    await _transfer(id_, user, (transfer_shortage.SIDES[body.side],))
+    return ok_envelope(await transfer_shortage.fix_shortage(
+        id_, user=user, side=body.side, lines=[ln.model_dump() for ln in body.lines], reason=body.reason))
 
 
 @router.post("/transfers/{id_}/cancel")
@@ -165,7 +196,9 @@ async def list_a(
     items, meta = await inventory_service.list_adjustments(
         outlet_ids=outlet_ids, status=status, page=page, per_page=per_page,
     )
-    return ok_envelope(await approval_service.attach_viewer("stock_adjustment", items, user), meta)
+    for kind, waste in (("stock_adjustment", False), ("stock_waste", True)):
+        await approval_service.attach_viewer(kind, [a for a in items if bool(a.get("waste_report")) == waste], user)
+    return ok_envelope(items, meta)
 
 
 @router.post("/adjustments")
@@ -200,7 +233,51 @@ async def adjustment_approval_state(id_: str, user: dict = Depends(approval_serv
     return ok_envelope(await inventory_service.get_adjustment_approval_state(id_, user=user))
 
 
-# Opname
+# Bahan terbuang (M-194): semua staf toko mencatat untuk tokonya; stok berkurang setelah manajer toko/gudang (orang lain) mengesahkan
+_WASTE_READERS = (store_waste.CREATE, store_waste.APPROVE)
+
+
+@router.get("/waste")
+async def list_w(outlet_id: Optional[str] = None, status: Optional[Literal["submitted", "approved", "rejected"]] = None,
+                 page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
+                 user: dict = Depends(require_any_perm(*_WASTE_READERS))):
+    items, meta = await store_waste.list_waste(user, outlet_ids=resolve_outlet_filter(user, outlet_id), status=status,
+                                               page=page, per_page=per_page)
+    return ok_envelope(items, meta)
+
+
+@router.get("/waste/{id_}")
+async def get_w(id_: str, user: dict = Depends(approval_service.require_reader_or_approver("stock_waste", *_WASTE_READERS))):
+    await _adjustment(id_, user, waste=True)
+    return ok_envelope(await store_waste.get_waste(id_, user))
+
+
+@router.post("/waste")
+async def create_w(body: WasteIn, user: dict = Depends(require_perm(store_waste.CREATE))):
+    """Catat bahan terbuang toko sendiri. Stok belum berkurang sampai disahkan orang lain."""
+    enforce_outlet_scope(user, body.outlet_id)
+    return ok_envelope(await store_waste.create_waste(body.to_payload(), user=user))
+
+
+@router.post("/waste/{id_}/approve")
+async def approve_w(id_: str, body: Optional[NoteIn] = Body(None),
+                    user: dict = Depends(require_perm(store_waste.APPROVE))):
+    """Sahkan: stok berkurang dan kerugiannya dijurnal. Bukan oleh pencatatnya."""
+    await _adjustment(id_, user, waste=True)
+    return ok_envelope(await store_waste.approve_waste(id_, user=user, note=body.note if body else None))
+
+
+@router.post("/waste/{id_}/reject")
+async def reject_w(id_: str, body: ReasonIn, user: dict = Depends(require_perm(store_waste.APPROVE))):
+    await _adjustment(id_, user, waste=True)
+    return ok_envelope(await store_waste.reject_waste(id_, user=user, reason=body.reason))
+
+
+# Opname (M-188): tim toko (`outlet.opname.execute`) atau tim gudang untuk lokasinya menghitung & mengajukan — layar dan
+# server memakai izin yang sama; selisih di atas batas disahkan manajer gudang (`_inventory/opname_approval.py`).
+_COUNTERS = ("outlet.opname.execute", "inventory.opname.start", "inventory.opname.submit")
+
+
 @router.get("/opname")
 async def list_o(
     outlet_id: Optional[str] = None,
@@ -216,15 +293,16 @@ async def list_o(
 
 
 @router.get("/opname/{id_}")
-async def get_o(id_: str, user: dict = Depends(require_perm("inventory.balance.read"))):
-    sess = await inventory_service.get_opname(id_)
+async def get_o(id_: str, user: dict = Depends(approval_service.require_reader_or_approver(
+        "stock_opname", "inventory.balance.read"))):
+    sess = await inventory_service.get_opname(id_, user=user)
     ensure_doc_scope(user, sess, label="Opname")  # DUP-03
     return ok_envelope(sess)
 
 
 @router.post("/opname/start")
 async def start_o(body: OpnameStartIn,
-                   user: dict = Depends(require_perm("outlet.opname.execute"))):
+                   user: dict = Depends(require_any_perm(*_COUNTERS))):
     payload = body.to_payload()
     enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.start_opname(payload, user=user))
@@ -232,7 +310,7 @@ async def start_o(body: OpnameStartIn,
 
 @router.patch("/opname/{id_}/lines")
 async def update_o_lines(id_: str, body: OpnameLinesIn,
-                          user: dict = Depends(require_perm("outlet.opname.execute"))):
+                          user: dict = Depends(require_any_perm(*_COUNTERS))):
     await _opname(id_, user)
     # exclude_unset (bukan to_payload): `notes: null` tetap mengosongkan catatan baris seperti sebelumnya
     lines = body.model_dump(exclude_unset=True).get("lines", [])
@@ -240,16 +318,18 @@ async def update_o_lines(id_: str, body: OpnameLinesIn,
 
 
 @router.get("/opname/{id_}/submit-preview")
-async def preview_o(id_: str, user: dict = Depends(require_perm("inventory.opname.submit"))):
-    """Ringkasan sebelum diajukan: barang terhitung, nilai selisih, dan barang berselisih besar (`large`)."""
+async def preview_o(id_: str, user: dict = Depends(require_any_perm(*_COUNTERS))):
+    """Ringkasan sebelum diajukan: barang terhitung, nilai selisih, barang berselisih besar (`large`), dan apakah harus
+    disahkan dulu (`needs_approval`)."""
     await _opname(id_, user)
     return ok_envelope(await inventory_service.opname_submit_preview(id_))
 
 
 @router.post("/opname/{id_}/submit")
 async def submit_o(id_: str, body: Optional[OpnameSubmitIn] = Body(None),
-                    user: dict = Depends(require_perm("inventory.opname.submit"))):
-    """Bukukan selisih opname. Hitungan yang jauh dari stok sistem ditolak (409 OPNAME_LARGE_VARIANCE) sampai barangnya
+                    user: dict = Depends(require_any_perm(*_COUNTERS))):
+    """Ajukan opname: selisih sampai batas langsung dibukukan (`posted`), di atasnya menunggu manajer gudang
+    (`awaiting_approval`, stok belum berubah). Hitungan yang jauh dari stok sistem ditolak (409 OPNAME_LARGE_VARIANCE) sampai barangnya
     dikonfirmasi benar lewat `confirmed_item_ids`."""
     await _opname(id_, user)
     return ok_envelope(await inventory_service.submit_opname(
@@ -258,10 +338,25 @@ async def submit_o(id_: str, body: Optional[OpnameSubmitIn] = Body(None),
 
 @router.post("/opname/{id_}/cancel")
 async def cancel_o(id_: str, body: Optional[OpnameCancelIn] = Body(None),
-                   user: dict = Depends(require_perm("outlet.opname.execute"))):
+                   user: dict = Depends(require_any_perm(*_COUNTERS))):
     """Batalkan sesi hitung yang belum diajukan (mis. salah toko). Stok tidak berubah."""
     await _opname(id_, user)
     return ok_envelope(await inventory_service.cancel_opname(id_, user=user, reason=body.reason if body else None))
+
+
+@router.post("/opname/{id_}/approve")
+async def approve_o(id_: str, body: Optional[NoteIn] = Body(None),
+                    user: dict = Depends(require_perm("inventory.opname.approve"))):
+    """Sahkan selisih opname yang menunggu (M-187): stok & jurnal berubah sekarang. Bukan oleh yang ikut menghitung."""
+    await _opname(id_, user)
+    return ok_envelope(await opname_approval.approve_opname(id_, user=user, note=body.note if body else None))
+
+
+@router.post("/opname/{id_}/reject")
+async def reject_o(id_: str, body: ReasonIn, user: dict = Depends(require_perm("inventory.opname.approve"))):
+    """Tolak dengan alasan: opname kembali ke tim toko untuk dihitung ulang. Stok tidak berubah."""
+    await _opname(id_, user)
+    return ok_envelope(await opname_approval.reject_opname(id_, user=user, reason=body.reason))
 
 
 # =================== PHASE 9C - MATRIX + LOW STOCK ===================

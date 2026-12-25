@@ -15,6 +15,7 @@ import mongomock_motor
 import pytest
 
 from core import db as core_db
+from tests.kasbon import no_advance_cap
 
 
 def run(c):
@@ -242,6 +243,7 @@ def test_by_id_routes_hide_other_outlets(db, app):
         pr = {k: (await procurement_service.create_pr(
             {"outlet_id": ids[k], "status": "draft", "lines": [{"item_id": "it-1", "name": "Gula", "qty": 3, "unit": "kg"}]},
             user=owner))["id"] for k in ("A", "B")}
+        await no_advance_cap()
         adv = {k: (await hr_service.create_advance({"employee_id": ids[f"emp{k}"], "principal": 500000,
                                                      "terms_months": 2}, user=owner))["id"] for k in ("A", "B")}
         async with _client(app) as c:

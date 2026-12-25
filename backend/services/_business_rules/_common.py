@@ -13,6 +13,7 @@ SUPPORTED_RULE_TYPES: list[str] = [
     "service_charge_policy",
     "incentive_policy",
     "anomaly_threshold_policy",
+    "control_limits_policy",
 ]
 
 # Rule types managed by THIS service (excludes approval_workflow which has its own service)
@@ -22,6 +23,7 @@ RULE_TYPE_LABELS: dict[str, str] = {
     "service_charge_policy": "Service Charge",
     "incentive_policy": "Skema Insentif",
     "anomaly_threshold_policy": "Threshold Deteksi Anomali",
+    "control_limits_policy": "Batas Kontrol",
 }
 
 VALID_SCOPE_TYPES: tuple[str, ...] = ("group", "brand", "outlet")

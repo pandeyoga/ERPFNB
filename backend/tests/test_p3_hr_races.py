@@ -16,6 +16,7 @@ import pytest
 
 from core import db as core_db
 from core import idempotency, tx
+from tests.kasbon import pay_advance
 from tests.race import race, yield_db_ops
 
 N = 4
@@ -130,6 +131,7 @@ async def _advance(*, submit: bool = False, approve: bool = False) -> dict:
         await hr_service.submit_advance_for_approval(adv["id"], user=A)
     if approve:
         await hr_service.approve_advance(adv["id"], user=B)
+        await pay_advance(core_db.get_db(), adv["id"])
     return await hr_service.get_advance(adv["id"])
 
 
@@ -163,8 +165,8 @@ def test_advance_submit_race_once(app, db, monkeypatch):
     assert status == "awaiting_approval" and audits == 1
 
 
-def test_advance_approve_race_disburses_once(app, db, monkeypatch):
-    """POST /api/hr/advances/{id}/approve ×N (penyetuju B) → 1 pencairan: 1 jurnal kasbon, status repaying."""
+def test_advance_approve_race_once_without_money(app, db, monkeypatch):
+    """POST /api/hr/advances/{id}/approve ×N (penyetuju B) → 1 persetujuan, tanpa jurnal: uangnya menunggu keuangan (M-357)."""
     async def go():
         await _base(db)
         adv = await _advance(submit=True)
@@ -177,8 +179,8 @@ def test_advance_approve_race_disburses_once(app, db, monkeypatch):
 
     ok, errs, doc, jes, audits = run(go())
     _one_winner(ok, errs)
-    assert doc["status"] == "repaying" and doc["approved_by"] == B["id"]
-    assert jes == 1 and audits == 1
+    assert doc["status"] == "approved" and doc["approved_by"] == B["id"]
+    assert jes == 0 and audits == 1
 
 
 def test_advance_reject_race_once(app, db, monkeypatch):

@@ -5,7 +5,7 @@ from pydantic import Field
 
 from core.db import serialize
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
-from core.security import current_user, load_scoped
+from core.security import current_user, load_scoped, require_group_scope
 from models.money_in import BodyIn, Id, OptDate, Short, Text
 from services import approval_service
 
@@ -21,6 +21,7 @@ class QuickActionIn(BodyIn):
     action: Optional[Short] = Field(None, description="approve | reject")
     note: Optional[Text] = None
     reason: Optional[Text] = None
+    low_funds_reason: Optional[Text] = Field(None, description="alasan tetap menyetujui walau saldo rekening kurang (M-019)")
 
 
 class DelegationIn(BodyIn):
@@ -62,7 +63,7 @@ async def my_queue(
     )
     total = len(items)
     skip = (page - 1) * per_page
-    return ok_envelope(items[skip:skip + per_page], {
+    return ok_envelope(await approval_service.attach_funds(items[skip:skip + per_page], user), {
         "page": page, "per_page": per_page, "total": total,
     })
 
@@ -105,7 +106,7 @@ async def quick_action(body: QuickActionIn,
     Body: { entity_type, entity_id, action: 'approve'|'reject', note?, reason? }
     """
     et, eid, action = body.entity_type, body.entity_id, body.action
-    note = body.note
+    note, low = body.note, body.low_funds_reason
     reason = body.reason if body.reason is not None else ""
     if et not in ENTITY_QUERY_PROFILES:
         raise ValidationError(f"entity_type tidak dikenal: {et}", field="entity_type")
@@ -117,6 +118,8 @@ async def quick_action(body: QuickActionIn,
     # bukan penyetuju jenis ini → 403; dokumen toko lain → 404 (S-09); lalu tahap yang sedang berjalan.
     if not await approval_service.may_approve_type(user, et):
         raise ForbiddenError("Anda bukan penyetuju dokumen jenis ini", code="INSUFFICIENT_PERMISSION")
+    if ENTITY_QUERY_PROFILES[et].get("group_only"):
+        require_group_scope(user, approval_service.QUEUE_ENTITY_LABELS[et])
     doc = await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
                             fields=approval_service.scope_fields(et), label=f"{et}")
     verdict = await approval_service.decide(et, serialize(doc), user, warn=False)
@@ -149,7 +152,7 @@ async def quick_action(body: QuickActionIn,
             res = await hr_service.reject_advance(eid, user=user, reason=reason)
     elif et == "payment_request":
         if action == "approve":
-            res = await approval_service.approve("payment_request", eid, user=user, note=note)
+            res = await approval_service.approve("payment_request", eid, user=user, note=note, low_funds_reason=low)
         else:
             res = await approval_service.reject("payment_request", eid, user=user, reason=reason)
     elif et == "budget":
@@ -172,14 +175,14 @@ async def quick_action(body: QuickActionIn,
     elif et in ("cash_voucher", "fund_transfer"):
         from services import cash_bank_service as cb
         if et == "cash_voucher":
-            res = await (cb.approve_voucher(eid, user=user, note=note) if action == "approve"
+            res = await (cb.approve_voucher(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                          else cb.reject_voucher(eid, user=user, reason=body.reason))
         else:
-            res = await (cb.approve_transfer(eid, user=user, note=note) if action == "approve"
+            res = await (cb.approve_transfer(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                          else cb.reject_transfer(eid, user=user, reason=body.reason))
     elif et == "credit_note":
         from services import credit_note_service as cns
-        res = await (cns.approve_note(eid, user=user, note=note) if action == "approve"
+        res = await (cns.approve_note(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                      else cns.reject_note(eid, user=user, reason=body.reason))
     elif et == "petty_cash":
         from services import outlet_service
@@ -189,6 +192,28 @@ async def quick_action(body: QuickActionIn,
         from services import outlet_service
         res = await (outlet_service.approve_urgent_purchase(eid, user=user) if action == "approve"
                      else outlet_service.reject_urgent_purchase(eid, reason=reason, user=user))
+    elif et == "ar_invoice_send":
+        if action != "approve":
+            raise ValidationError("Draf invoice tidak ditolak dari sini. Minta pembuatnya memperbaiki, atau ubah draf itu di "
+                                  "Finance › Piutang (AR)", field="action")
+        from services import _ar as ar_service
+        res = await ar_service.send_invoice(eid, user_id=user["id"], user=user)
+    elif et == "stock_opname":
+        from services._inventory import opname_approval
+        res = await (opname_approval.approve_opname(eid, user=user, note=note) if action == "approve"
+                     else opname_approval.reject_opname(eid, user=user, reason=reason))
+    elif et == "stock_waste":
+        from services._inventory import store_waste
+        res = await (store_waste.approve_waste(eid, user=user, note=note) if action == "approve"
+                     else store_waste.reject_waste(eid, user=user, reason=reason))
+    elif et == "transfer_shortage":
+        from services._inventory import transfer_shortage
+        res = await (transfer_shortage.approve_shortage(eid, user=user, note=note) if action == "approve"
+                     else transfer_shortage.reject_shortage(eid, user=user, reason=reason))
+    elif et == "payment_cancellation":
+        from services._finance import payment_cancellation as pc
+        res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
+                     else pc.reject_cancellation(eid, user=user, reason=body.reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

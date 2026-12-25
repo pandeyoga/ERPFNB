@@ -27,6 +27,7 @@ import AICategorizeChip from "@/components/shared/AICategorizeChip";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
+import useBudgetBlock from "@/hooks/useBudgetBlock";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { promptDialog } from "@/components/shared/confirmDialog";
@@ -217,6 +218,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
   const [confirmReason, setConfirmReason] = useState("");
   const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka form → klik ulang/retry = 1 dokumen
   const [receiptBusy, setReceiptBusy] = useState(false);
+  const budget = useBudgetBlock();
 
   useEffect(() => {
     if (open) {
@@ -295,6 +297,8 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
       toast.success("Urgent purchase dibuat");
       onSaved();
     } catch (e) {
+      if (await budget.handle(e, { outlet_id: form.outlet_id, source: "urgent", request_date: form.purchase_date,
+        lines: [{ qty: 1, unit_cost: total }] })) return;       // M-082: isi form tetap ada
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
     } finally {
       setSaving(false);
@@ -542,6 +546,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
           </Button>
         </DialogFooter>
       </DialogContent>
+      {budget.dialog}
     </Dialog>
   );
 }

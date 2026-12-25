@@ -42,6 +42,15 @@ export const APPROVAL_ENTITY_LABELS = {
   urgent_purchase: "Urgent Purchase",
 };
 
+/** Hanya nama kartu antrean: keputusan ini mengikuti izinnya sendiri, tidak bisa didelegasikan. */
+export const QUEUE_ONLY_LABELS = {
+  ar_invoice_send: "Kirim AR Invoice",
+  stock_opname: "Selisih Opname",
+  stock_waste: "Bahan Terbuang",
+  transfer_shortage: "Kiriman Kurang",
+  payment_cancellation: "Pembatalan Payment",
+};
+
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };
 
 export default function ApprovalDelegations() {

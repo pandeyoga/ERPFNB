@@ -10,6 +10,7 @@ import datetime as dt
 
 import pytest
 
+from tests.kasbon import pay_advance
 from tests.race import race, yield_db_ops
 from tests.test_p3_hr_races import A, B, STAFF, _base, _code, _one_winner, app, call, db, run  # noqa: F401 (fixture)
 
@@ -262,6 +263,7 @@ def test_m368_slip_lines_add_up_with_overtime_refund_and_npwp(app, db, today):
                                                "advance_date": "2026-11-20"}, user=A)
         await hr_service.submit_advance_for_approval(adv["id"], user=A)
         await hr_service.approve_advance(adv["id"], user=B)
+        await pay_advance(db, adv["id"])
         des = await hr_service.create_payroll({"period": "2026-12", "outlet_id": "o-1"}, user=A)
         draft = await call(app, "GET", f"/api/me/payslips/{des['id']}", user=STAFF)
         await hr_service.approve_payroll(des["id"], user=B)

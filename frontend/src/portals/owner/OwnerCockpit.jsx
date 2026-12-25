@@ -30,6 +30,7 @@ import { approvalDocPath } from "@/lib/unifiedNav";
 import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
 const PRESET_SECTIONS = {
@@ -55,7 +56,8 @@ function PendingApprovalsWidget() {
   useEffect(() => { load(); }, []);
 
   async function quickAction(item, action) {
-    if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;      // M-100: ringkasan dulu
+    const ok = action !== "approve" || await confirmQueueItem(item, itemTitle(item));      // M-100: ringkasan dulu
+    if (!ok) return;
     const body = { entity_type: item.entity_type, entity_id: item.entity_id, action };
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
@@ -73,8 +75,9 @@ function PendingApprovalsWidget() {
     }
     setBusy(`${item.entity_id}-${action}`);
     try {
-      await api.post("/approvals/quick-action", body);
-      toast.success(`${action === "approve" ? "Disetujui" : "Ditolak"} \u2014 ${itemTitle(item)}`);
+      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
+      const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
+      toast.success(`${done} \u2014 ${itemTitle(item)}`);
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
@@ -117,24 +120,26 @@ function PendingApprovalsWidget() {
             <div className="text-right shrink-0">
               <div className="text-xs text-muted-foreground">{it.amount_label}</div>
               <div className="text-sm font-semibold tabular-nums">
-                {it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : "—"}
+                {it.amount != null || it.days_count != null || it.amount_unknown ? fmtApprovalAmount(it) : "—"}
               </div>
             </div>
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}
                     onClick={() => quickAction(it, "approve")}
                     variant="success"
-                    aria-label={`Setujui ${itemTitle(it)}`}
+                    aria-label={`${it.approve_label || "Setujui"} ${itemTitle(it)}`}
                     data-testid={`cockpit-approve-${it.entity_id}`}>
-              <Check /> Setujui
+              <Check /> {it.approve_label || "Setujui"}
             </Button>
-            <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
-                    onClick={() => quickAction(it, "reject")}
-                    className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
-                    aria-label={`Tolak ${itemTitle(it)}`}
-                    title="Tolak"
-                    data-testid={`cockpit-reject-${it.entity_id}`}>
-              <X />
-            </Button>
+            {it.can_reject !== false && (
+              <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
+                      onClick={() => quickAction(it, "reject")}
+                      className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
+                      aria-label={`Tolak ${itemTitle(it)}`}
+                      title="Tolak"
+                      data-testid={`cockpit-reject-${it.entity_id}`}>
+                <X />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

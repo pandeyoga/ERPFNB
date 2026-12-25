@@ -249,6 +249,17 @@ def _pre_p4(x):
     return x
 
 
+_M082_READERS = ("budgets", "budget_one", "monitor", "monitor_w", "current", "pr_ok", "pr_over", "pr_zero", "pr_comb")
+
+
+def _pre_m082(x):
+    """Golden diambil sebelum M-082 (anggaran menghitung semua pembelian): bagian baru "lain" & "belanja mendadak" dibuang;
+    angka dapur/bar/floor, total, sisa, dan proyeksi lama tetap harus identik."""
+    if isinstance(x, dict):
+        return {k: _pre_m082(v) for k, v in x.items() if k not in ("other", "urgent", "other_budget", "actual_other", "actual_urgent")}
+    return [_pre_m082(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
 async def _readers(ctx) -> dict:
     from services import crm_analytics_service as crm
     from services._finance.balances import gl_net
@@ -296,7 +307,7 @@ async def _readers(ctx) -> dict:
         "crm_retention": await crm.retention(),
         "crm_cohorts": await crm.cohorts(),
     }
-    return out
+    return {k: _pre_m082(v) if k in _M082_READERS else v for k, v in out.items()}
 
 
 GOLDEN = {   # diambil dari kode SEBELUM konversi (jam beku) dengan P3_GOLDEN_PRINT=1
