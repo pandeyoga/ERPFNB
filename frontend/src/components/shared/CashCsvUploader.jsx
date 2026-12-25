@@ -59,7 +59,7 @@ export default function CashCsvUploader({ onClose, onDone }) {
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <FileSpreadsheet className="h-4 w-4" /> Unggah CSV Saldo Kas
+            <FileSpreadsheet className="h-4 w-4" /> Unggah saldo menurut bank (CSV)
           </DialogTitle>
         </DialogHeader>
 
@@ -67,6 +67,7 @@ export default function CashCsvUploader({ onClose, onDone }) {
           <>
             <div className="space-y-3">
               <div className="text-xs text-muted-foreground">
+                Untuk rekening yang mutasinya tidak diunggah di Rekonsiliasi Bank. Angka ini hanya pembanding, bukan saldo resmi.<br />
                 Format: <code className="text-foreground">account_code,balance,recorded_at(opt),notes(opt)</code>
               </div>
               <Button variant="outline" size="sm" onClick={downloadTemplate} data-testid="cash-csv-template">

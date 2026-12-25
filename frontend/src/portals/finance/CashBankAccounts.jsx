@@ -8,7 +8,7 @@ import { Landmark, Plus, Pencil, Wallet, Banknote } from "lucide-react";
 import api from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,11 +152,11 @@ function AccountDialog({ open, onOpenChange, initial, onSaved }) {
 export default function CashBankAccounts() {
   const { user } = useAuth();
   const canManage = permitted(user, "finance.cash_bank.manage");
-  const { accounts, loading, reload } = useCashAccounts({ includeInactive: true });
+  const { accounts, loading, reload } = useCashAccounts({ includeInactive: true, compareBank: true });
   const [dialog, setDialog] = useState({ open: false, initial: null });
 
   const totals = useMemo(() => {
-    const act = activeOnly(accounts);
+    const act = accounts.filter((a) => a.active !== false || a.balance);      // rekening nonaktif yang masih bersaldo ikut
     const cash = sumBookBalance(act.filter((a) => a.type === "cash" || a.type === "petty_cash"));
     const all = sumBookBalance(act);
     return { all, cash, bank: all - cash, count: act.length };
@@ -196,7 +196,17 @@ export default function CashBankAccounts() {
           )}
         </div>
       )) },
-    { key: "active", label: "Status", render: (a) => <StatusPill status={a.active === false ? "inactive" : "active"} /> },
+    { key: "bank", label: "Menurut bank", numeric: true,
+      render: (a) => (!a.bank ? "—" : (
+        <div data-testid={`cb-account-bank-${a.code}`}>
+          <div>{fmtRp(a.bank.balance)}</div>
+          <div className="text-xs text-muted-foreground">{a.bank.date ? `per ${fmtDate(a.bank.date)}` : ""}</div>
+          {!!a.bank.difference && <div className="text-xs text-amber-800 dark:text-amber-400">Selisih {fmtRp(a.bank.difference)}</div>}
+        </div>
+      )) },
+    { key: "active", label: "Status", render: (a) => (a.unregistered
+      ? <span className="text-xs text-amber-800 dark:text-amber-400">Belum didaftarkan sebagai rekening</span>
+      : <StatusPill status={a.active === false ? "inactive" : "active"} />) },
   ], [sharedWith]);
 
   return (
@@ -213,14 +223,14 @@ export default function CashBankAccounts() {
       />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="cb-accounts-kpi">
         <CompactStatCard label="Total saldo buku" icon={Wallet} value={fmtRp(totals.all)}
-          sub={`${totals.count} rekening aktif`} testId="cb-kpi-total" />
+          sub={`${totals.count} akun · sama dengan Cash Position`} testId="cb-kpi-total" />
         <CompactStatCard label="Kas & kas kecil" icon={Banknote} color="aurora-2" value={fmtRp(totals.cash)} testId="cb-kpi-cash" />
         <CompactStatCard label="Bank & e-wallet" icon={Landmark} color="aurora-4" value={fmtRp(totals.bank)} testId="cb-kpi-bank" />
       </div>
       <div className="glass-card overflow-hidden" data-testid="cb-accounts-card">
         <DataTable
           columns={columns} rows={accounts} loading={loading} rowTestIdPrefix="cb-account"
-          rowAction={canManage ? (a) => (
+          rowAction={canManage ? (a) => !a.unregistered && (
             <Button variant="ghost" size="sm" onClick={() => setDialog({ open: true, initial: a })}
               data-testid={`cb-account-edit-${a.code}`}>
               <Pencil className="h-3.5 w-3.5" />Ubah
