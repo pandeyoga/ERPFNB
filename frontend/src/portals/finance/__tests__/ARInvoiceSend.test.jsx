@@ -54,6 +54,12 @@ test("manajer tidak mengirim draf buatannya sendiri", async () => {
   expect(screen.queryAllByTestId("send-invoice-INV-1")).toHaveLength(0);
 });
 
+test("manajer yang mengubah draf staf juga tidak mengirimnya", async () => {
+  show(MANAGER, { ...DRAFT, sod_user_ids: [MANAGER.id] });
+  expect(await first("draft-wait-INV-1")).toHaveTextContent("membuat atau mengubah draf ini");
+  expect(screen.queryAllByTestId("send-invoice-INV-1")).toHaveLength(0);
+});
+
 test("yang hanya boleh melihat: tanpa tombol buat, kirim, atau catat piutang di draf", async () => {
   show({ id: "u-lihat", permissions: ["finance.ar.read"] });
   await first("draft-wait-INV-1");

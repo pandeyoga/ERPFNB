@@ -24,7 +24,7 @@ import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canDecideOwn, hasSodOverride } from "../cashBankShared";
 
-/** Draf invoice dikirim pemegang izin kirim, dan selalu orang lain dari pembuatnya (M-473; server: `enforce_sod`). */
+/** Draf invoice dikirim pemegang izin kirim, dan selalu orang lain dari yang membuat atau mengubahnya (M-473; server: `enforce_sod`). */
 export const canSendInvoice = (user, inv) => inv.status === "draft" && permitted(user, "finance.ar.send") && canDecideOwn(user, inv);
 
 /** Keterangan di draf untuk yang tidak bisa mengirimnya: siapa yang ditunggu. */
@@ -32,7 +32,7 @@ export function DraftWaitNote({ invoice, user }) {
   if (invoice.status !== "draft" || canSendInvoice(user, invoice)) return null;
   return (
     <p className="text-xs text-muted-foreground" data-testid={`draft-wait-${invoice.invoice_no}`}>
-      {permitted(user, "finance.ar.send") ? "Draf Anda sendiri. Menunggu dikirim manajer keuangan lain" : "Menunggu dikirim manajer keuangan"}
+      {permitted(user, "finance.ar.send") ? "Anda membuat atau mengubah draf ini. Menunggu dikirim manajer keuangan lain" : "Menunggu dikirim manajer keuangan"}
     </p>
   );
 }
@@ -791,6 +791,8 @@ export function CustomerEditDialog({ customer, onClose, onSaved }) {
 // Parity gap (PARITY_AUDIT Kategori A, P1): PUT /ar/invoices/{id}
 
 export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
+  const { user } = useAuth();
+  const losesSend = canSendInvoice(user, invoice) && !hasSodOverride(user);
   const { scopedOutlets: outlets, loaded: outletsLoaded } = useOutletScope("", { form: true });
   const [form, setForm] = useState({
     customer_name: invoice.customer_name || "",
@@ -846,6 +848,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
           <DialogTitle className="flex items-center gap-2"><Edit2 className="h-4 w-4" /> Edit Invoice (Draft)</DialogTitle>
           <DialogDescription>
             {invoice.invoice_no} <Badge variant="secondary" className="ml-1">Draft</Badge>
+            {losesSend && <span className="block mt-1" data-testid="invoice-edit-sender-note">Bila Anda menyimpan perubahan, draf ini harus dikirim manajer keuangan lain.</span>}
           </DialogDescription>
         </DialogHeader>
 
