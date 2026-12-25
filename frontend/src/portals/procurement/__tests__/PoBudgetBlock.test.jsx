@@ -51,3 +51,22 @@ test("bagian pembelian tanpa izin itu: tahu bahwa manajer toko sudah dikabari da
   expect(screen.queryByTestId("block-btn-submit")).toBeNull();
   expect(toast.error).not.toHaveBeenCalled();
 });
+
+test("bulan itu belum punya budget: judul & kalimatnya benar, dan budgetnya bisa diminta dari sini", async () => {
+  await ajukan(["outlet_budget.request_increase"], { block: true, reason: "NO_BUDGET", bucket: "other", budget_id: null, pr_total: 1200000, spent: 3000000,
+    shortfall: 4200000, period_key: "2027-01", period_label: "Jan 2027" });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("Budget toko belum ditetapkan");
+  expect(dialog).toHaveTextContent("budget toko untuk Jan 2027 belum ditetapkan");
+  expect(dialog).not.toHaveTextContent(/Melebihi budget|Hubungi tim Executive|Per-Bucket/);
+  fireEvent.change(screen.getByTestId("block-input-reason"), { target: { value: "Belanja toko sebulan penuh" } });
+  const kirim = async (nominal) => {
+    fireEvent.change(screen.getByTestId("block-input-amount"), { target: { value: nominal } });
+    await act(async () => { fireEvent.click(screen.getByTestId("block-btn-submit")); });
+  };
+  await kirim("1200000");                                                  // kurang dari yang sudah dibelanjakan + pembelian ini
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("4.200.000"));
+  await kirim("30000000");
+  expect(mockPost).toHaveBeenLastCalledWith("/outlet-budget/increase-requests",
+    expect.objectContaining({ outlet_id: "o1", budget_id: null, period_key: "2027-01", bucket: "combined", requested_amount: 30000000 }));
+});

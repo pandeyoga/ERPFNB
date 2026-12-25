@@ -2,12 +2,18 @@
 import uuid
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
+from core.exceptions import ConflictError
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, sum_cents, to_cents
 from services._money.spec import mark
 from services._outlet_budget._common import (
     _now, audit_log, get_db, other_budget_sen, serialize, NotFoundError, ValidationError,
 )
 from services._outlet_budget.actuals import compute_actuals, compute_pace
+
+
+_ALREADY_SET = "Budget toko untuk periode ini sudah ditetapkan. Muat ulang halaman, lalu ubah atau tambah budget yang sudah ada."
 
 
 def _budget_sen(payload: dict, field: str) -> int:
@@ -23,8 +29,8 @@ def _view(doc: dict) -> dict:
     return {**serialize(doc), "other_budget": cents_to_float(other_budget_sen(doc))}
 
 
-async def set_budget(payload: dict, *, user: dict) -> dict:
-    """Create or update a single outlet+period budget.
+async def set_budget(payload: dict, *, user: dict, only_new: bool = False) -> dict:
+    """Create or update a single outlet+period budget. `only_new` = tolak bila periode itu sudah punya budget.
 
     Idempotent on (outlet_id, period_type, period_key) — if exists, update in place.
     Supports two modes:
@@ -55,6 +61,8 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         "period_key": period_key,
         "deleted_at": None,
     })
+    if existing and only_new:
+        raise ConflictError(_ALREADY_SET)
     # Normalize totals based on mode:
     # - In combined mode, the per-bucket values are reset to 0 (single pool only).
     # - In per_bucket mode, combined_budget is reset to 0.
@@ -114,7 +122,10 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         "updated_at": _now(),
         "deleted_at": None,
     }
-    await db.outlet_budgets.insert_one(doc)
+    try:
+        await db.outlet_budgets.insert_one(doc)
+    except DuplicateKeyError:
+        raise ConflictError(_ALREADY_SET) from None
     await audit_log(user_id=user["id"], entity_type="outlet_budget",
                     entity_id=doc["id"], action="create")
     return _view(doc)
