@@ -282,9 +282,12 @@ async def validation_queue(
     date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     outlet_id: Optional[str] = None,
+    sort_by: Optional[str] = Query(None, pattern="^(sales_date|grand_total)$"),
+    sort_dir: str = Query("asc", pattern="^(asc|desc)$"),
     user: dict = Depends(require_perm("finance.sales.validate")),
 ):
     items, meta = await finance_service.sales_validation_queue(
+        sort_by=sort_by, sort_dir=sort_dir,
         page=page, per_page=per_page, status=status, period=period, date_from=date_from, date_to=date_to,
         outlet_ids=resolve_outlet_filter(user, outlet_id),
     )

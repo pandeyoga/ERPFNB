@@ -36,7 +36,7 @@ export default function WhatsAppTestPanel() {
       const res = unwrap(r);
       setResult(res);
       if (res.sent) toast.success(`WA terkirim via ${res.provider}!`);
-      else if (res.status === "not_configured") toast.warning("WhatsApp belum dikonfigurasi");
+      else if (res.status === "not_configured") toast.warning("WhatsApp belum dikonfigurasi", { description: info.hint });
       else toast.error(res.error || res.status || "Gagal kirim");
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || "Gagal");
@@ -59,6 +59,9 @@ export default function WhatsAppTestPanel() {
         </div>
         <IntegrationStatusPill status={status} size="sm" />
       </div>
+      {info.hint && (
+        <p className="mb-3 text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="wa-config-hint">{info.hint}</p>
+      )}
 
       <div className="space-y-3">
         <div>

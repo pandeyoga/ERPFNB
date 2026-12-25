@@ -27,6 +27,7 @@ from services._reservation.reports import (  # noqa: F401
     pending_count,
 )
 from services._reservation.outlet_config import (  # noqa: F401
+    public_settings,
     resolve_public_outlet,
     list_settings,
     save_settings,
