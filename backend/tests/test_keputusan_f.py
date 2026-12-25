@@ -142,7 +142,9 @@ def test_cash_balance_is_the_books_on_every_screen(db, app):  # noqa: F811
         await db.bank_accounts.update_one({"id": ctx["kas"]["id"]}, {"$set": {"deleted_at": "2026-12-24"}})
         full = await cb.list_accounts(compare_bank=True)
         assert sum(a["balance"] for a in full) == 1_400_000 and [a.get("unregistered", False) for a in full] == [False, True]
-        assert full[0]["bank"]["difference"] == 50_000 and len(await cb.list_accounts()) == 1
+        assert full[0]["bank_compare"]["difference"] == 50_000 and len(await cb.list_accounts()) == 1
+        # nama bank rekening tidak ditimpa angka pembanding: layar Ubah menyimpan balik isi baris ini
+        assert full[0]["bank"] == ctx["bank"]["bank"] == "BCA"
 
         await db["_cache_kv"].delete_many({})
         assert (await _data(app, "/api/finance/cash/position", "satu"))["net_liquid_cash"] == 300_000   # tokonya saja
