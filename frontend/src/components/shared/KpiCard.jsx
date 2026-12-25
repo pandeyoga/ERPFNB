@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { TrendingUp, TrendingDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Sparkline from "@/components/shared/Sparkline";
+import { fmtPctChange } from "@/lib/format";
 
 /**
  * KpiCard — metric card dengan delta + sparkline (varian "tren" dari CompactStatCard).
@@ -72,7 +73,7 @@ export default function KpiCard({
               )}
             >
               {positive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-              {positive ? "+" : ""}{Number(delta).toFixed(1).replace(".", ",")}%
+              {fmtPctChange(delta)}
             </span>
           )}
           {(deltaLabel || hint) && (

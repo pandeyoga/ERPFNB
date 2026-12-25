@@ -19,6 +19,7 @@ from core.db import get_db
 from core.enums import OpnameStatus
 from core.security import scoped_outlet_ids
 from services._inventory import movement_types as MT
+from utils.rupiah import angka
 
 WIB = timezone(timedelta(hours=7))
 # L-40: kosakata kanonis + alias data lama yang belum termigrasi (dulu mencari `sale/wastage/purchase_receive` yang tak
@@ -218,7 +219,7 @@ async def transfer_suggestions(user: dict, *, excess_factor: float = 2.0) -> dic
                 sugg.append({"item": row["item_name"], "item_id": row["item_id"], "satuan": row.get("unit"), "dari": names.get(e["outlet_id"]),
                              "from_outlet_id": e["outlet_id"], "ke": names.get(s["outlet_id"]), "to_outlet_id": s["outlet_id"], "qty": qty,
                              "nilai": round(qty * (e.get("last_unit_cost") or 0), 0),
-                             "alasan": f"{names.get(s['outlet_id'])} {s['qty']:g}/{s['par_level']:g} (par); {names.get(e['outlet_id'])} {e['qty']:g}/{e['par_level']:g}"})
+                             "alasan": f"{names.get(s['outlet_id'])} {angka(s['qty'], 3)}/{angka(s['par_level'], 3)} (par); {names.get(e['outlet_id'])} {angka(e['qty'], 3)}/{angka(e['par_level'], 3)}"})
                 e["qty"] -= qty
                 need -= qty
     by_pair: dict[tuple, dict] = {}

@@ -1,9 +1,10 @@
-"""Detektor aturan kontras `scripts/ux_audit.py` (DESIGN_SYSTEM §7–§8, W2: 9 terang / 30 gelap elemen di bawah WCAG AA).
+"""Detektor aturan kontras & angka desimal `scripts/ux_audit.py` (DESIGN_SYSTEM §7–§8, W2: 9 terang / 30 gelap elemen di bawah WCAG AA).
 
 Tanpa jaringan/DB: memuat skrip audit dari root repo dan memeriksa tiap aturan dengan potongan JSX — pola salah
 terdeteksi, pola yang benar (token, -700 + dark:-400, tint + -900, wadah ikon, `ds-ok`) tidak.
 """
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -70,3 +71,52 @@ def test_seluruh_frontend_bersih_dari_aturan_kontras(ux):
         bad += [(rel, m) for sev, r, m in ux.design_rules(rel, text)
                 if sev == "ERROR" and r.startswith(("ds.contrast", "ds.inline-color"))]
     assert bad == []
+
+
+# ─────────────────────────── angka pecahan: koma, bukan titik ───────────────────────────
+
+@pytest.mark.parametrize("src", [
+    "<span>{row.pct.toFixed(1)}%</span>",
+    "<b>{(c.score * 100).toFixed(0)}%</b>",
+    "const label = `${(v / 1_000_000).toFixed(1)}M`;",
+    "<div>{Number(row.variance_pct).toFixed(1).replace('.', ',')}%</div>",
+    'value={`${data.delta_pct >= 0 ? "+" : ""}${data.delta_pct}%`}',
+    "<div>Food cost {cost.food_cost_pct}%</div>",
+    "render: (r) => `${r.avg_lead_days} hari`",
+    "<p>cukup {position.days_runway} hari</p>",
+])
+def test_titik_desimal_terdeteksi(ux, src):
+    assert "ds.decimal-point" in rules(ux, src)
+
+
+@pytest.mark.parametrize("src", [
+    "<span>{fmtPct(row.pct)}</span>",
+    "<span>{fmtPctChange(data.delta_pct)} dari {fmtNumber(days_runway, 1)} hari</span>",
+    "<div style={{ width: `${pct.toFixed(1)}%` }} />",                      # CSS: titik memang wajib
+    "<div style={{ width: `${Math.min(100, o.share_pct).toFixed(1)}%` }} />",
+    "const x = Number((v * 100).toFixed(4));",                              # pembulatan, bukan tampilan
+    "{/* ds-ok: koordinat SVG */}\nconst d = `M${x.toFixed(1)}`;",
+    "<span>{count}% selesai, {days} hari</span>",
+])
+def test_koma_desimal_dan_angka_mesin_tidak_ditandai(ux, src):
+    assert "ds.decimal-point" not in rules(ux, src), src
+
+
+def test_seluruh_layar_dan_pesan_server_memakai_koma_desimal(ux):
+    """Satu pembantu: `lib/format` (fmtNumber/fmtPct/fmtPctChange) di layar, `utils/rupiah` (angka/persen) di pesan server."""
+    src = ROOT / "frontend" / "src"
+    bad = [f"{f.relative_to(src)}: {msg}" for ext in ("*.jsx", "*.js") for f in sorted(src.rglob(ext))
+           if "__tests__" not in f.parts and f.name != "format.js" for msg in ux.decimal_findings(f.read_text(encoding="utf-8"))]
+    text = re.compile(r":[+,]*\.[1-9][f%]\}(?:%| ?(?:hari|jam)\b)")
+    for part in ("services", "routers"):
+        bad += [f"{f.name}:{n}" for f in sorted((ROOT / "backend" / part).rglob("*.py"))
+                if not f.name.startswith("reports_excel_")            # sel berkas Excel, bukan kalimat
+                for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if text.search(line)]
+    assert bad == []
+
+
+def test_pembantu_angka_server():
+    from utils.rupiah import angka, persen
+    assert [angka(v) for v in (88.64, 12.0, 1234.5, -0.04, None)] == ["88,6", "12", "1.234,5", "0", "-"]
+    assert [persen(6.57, 2, sign=True), persen(-3.21, sign=True), persen(88.9), persen(0, sign=True), persen(None)] == [
+        "+6,57%", "-3,2%", "88,9%", "0%", "-"]

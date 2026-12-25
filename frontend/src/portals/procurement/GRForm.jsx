@@ -21,7 +21,7 @@ import OutletScopePicker from "@/components/shared/OutletScopePicker";
 import { FormActionBar, confirmDiscard, useDirtyState } from "@/components/shared/UnsavedChanges";
 import useOutletScope from "@/hooks/useOutletScope";
 import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
-import { fmtNumber, fmtQty, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtNumber, fmtQty, fmtRp, todayJakartaISO, fmtPctChange, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import GRConditionCell from "./GRCondition";
 import UnlinkedItemNote from "./UnlinkedItemNote";
@@ -392,7 +392,7 @@ export default function GRForm({ receivingPath }) {
                     {off && (
                       <span className="text-xs text-amber-800 dark:text-amber-400 whitespace-nowrap" data-testid={`gr-line-price-diff-${ln._idx}`}
                         title="GR dibukukan dengan harga PO. Selisih dengan invoice perlu dicek ke vendor.">
-                        PO {fmtRp(ln.po_unit_cost)} ({diff > 0 ? "+" : ""}{diff.toFixed(1)}%)
+                        PO {fmtRp(ln.po_unit_cost)} ({fmtPctChange(diff)})
                       </span>
                     )}
                   </div>
@@ -401,7 +401,7 @@ export default function GRForm({ receivingPath }) {
             { key: "total", label: "Total", numeric: true,
               render: (ln) => {
                 const extra = [lineDiscount(ln) > 0 && `Diskon ${fmtRp(lineDiscount(ln))}`,
-                  ln.po_tax_rate > 0 && `Pajak ${fmtNumber(taxPercent(ln.po_tax_rate), 2)}%`].filter(Boolean).join(" · ");
+                  ln.po_tax_rate > 0 && `Pajak ${fmtPct(taxPercent(ln.po_tax_rate), 2)}`].filter(Boolean).join(" · ");
                 return (
                   <div data-testid={`gr-line-total-${ln._idx}`}>
                     <div className="font-medium">{fmtRp(lineNet(ln))}</div>

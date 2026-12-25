@@ -8,7 +8,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPct } from "@/lib/format";
 
 export default function HRInsightsCard() {
   const { can } = useAuth();
@@ -31,13 +31,13 @@ export default function HRInsightsCard() {
       {canPay && (
         <div className="space-y-2">
           <h4 className="text-sm font-medium">Labor cost % {labor?.period ? `· ${labor.period}` : ""}
-            {labor?.ringkasan?.labor_cost_pct != null && <span className="text-muted-foreground font-normal"> — total {labor.ringkasan.labor_cost_pct}% (batas {labor.ringkasan.batas_pct}%)</span>}</h4>
+            {labor?.ringkasan?.labor_cost_pct != null && <span className="text-muted-foreground font-normal"> — total {fmtPct(labor.ringkasan.labor_cost_pct, 2)} (batas {fmtPct(labor.ringkasan.batas_pct, 2)})</span>}</h4>
           <DataTable rows={(labor?.rows || []).map((r, i) => ({ ...r, _k: i }))} keyField="_k" loading={!labor} rowTestIdPrefix="labor-row"
             columns={[
               { key: "toko", label: "Toko", primary: true },
               { key: "biaya_tenaga_kerja", label: "Biaya tenaga kerja", numeric: true, render: (r) => fmtRp(r.biaya_tenaga_kerja) },
               { key: "penjualan", label: "Penjualan", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.penjualan) },
-              { key: "labor_cost_pct", label: "Labor cost", numeric: true, render: (r) => (r.labor_cost_pct == null ? "—" : `${r.labor_cost_pct}%`) },
+              { key: "labor_cost_pct", label: "Labor cost", numeric: true, render: (r) => (r.labor_cost_pct == null ? "—" : fmtPct(r.labor_cost_pct, 2)) },
               { key: "status", label: "Status", render: (r) => <StatusPill status={r.status === "tinggi" ? "rejected" : r.status === "wajar" ? "confirmed" : "draft"}
                 label={r.status === "tinggi" ? "Tinggi" : r.status === "wajar" ? "Wajar" : "Tanpa penjualan"} /> },
             ]}
@@ -51,7 +51,7 @@ export default function HRInsightsCard() {
             columns={[
               { key: "tanggal", label: "Tanggal", primary: true, render: (r) => fmtDate(r.tanggal) },
               { key: "toko", label: "Toko" },
-              { key: "cuti", label: "Cuti", numeric: true, render: (r) => `${r.cuti}/${r.karyawan} (${r.persen}%)` },
+              { key: "cuti", label: "Cuti", numeric: true, render: (r) => `${r.cuti}/${r.karyawan} (${fmtPct(r.persen, 2)})` },
               { key: "nama", label: "Nama", hideOnMobile: true, render: (r) => <span className="text-xs">{r.nama}</span> },
             ]}
             empty={<EmptyState icon={Users} title="Staf cukup" description="Tidak ada hari dengan lebih dari 30% staf satu toko cuti." />} />

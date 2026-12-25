@@ -13,6 +13,7 @@ from core.status_labels import moved_on
 from models.leave_request import LEAVE_TYPES, make_leave_request
 from services import approval_service
 from core.clock import now_iso as _now
+from utils.rupiah import angka
 
 
 # HR/manager perms that MAY act on any employee's leave record (not just their own).
@@ -168,8 +169,8 @@ async def _assert_within_quota(db, *, employee_id: str, leave_type: str,
     if days_count > remaining:
         label = next((t["name"] for t in LEAVE_TYPES if t["code"] == leave_type), leave_type)
         raise ValidationError(
-            f"{days_count:g} hari melebihi sisa jatah {label} tahun {year}: sisa {max(remaining, 0):g} dari {quota} hari, "
-            f"terpakai {used:g}. Kurangi jumlah harinya, atau hubungi HR bila perlu cuti di luar jatah.",
+            f"{angka(days_count, 2)} hari melebihi sisa jatah {label} tahun {year}: sisa {angka(max(remaining, 0), 2)} dari {quota} hari, "
+            f"terpakai {angka(used, 2)}. Kurangi jumlah harinya, atau hubungi HR bila perlu cuti di luar jatah.",
             field="days_count",
         )
 

@@ -15,7 +15,7 @@ import Markdown from "@/components/ai/Markdown";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPctChange } from "@/lib/format";
 import { hasSodOverride } from "./cashBankShared";
 
 const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Perlu dilihat"], warning: ["pending", "Belum beres"], kritis: ["rejected", "Wajib"] };
@@ -117,7 +117,7 @@ export default function CloseAssistantCard() {
                   { key: "akun", label: "Akun", primary: true },
                   { key: "periode_ini", label: data.pembanding?.current_label || "Periode ini", numeric: true, render: (r) => fmtRp(r.periode_ini) },
                   { key: "periode_lalu", label: data.pembanding?.previous_label || "Bulan lalu", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.periode_lalu) },
-                  { key: "persen", label: "Perubahan", numeric: true, render: (r) => (r.persen != null ? `${r.persen > 0 ? "+" : ""}${r.persen}%` : "baru") },
+                  { key: "persen", label: "Perubahan", numeric: true, render: (r) => (r.persen != null ? fmtPctChange(r.persen, 2) : "baru") },
                 ]} />
             </div>
           )}

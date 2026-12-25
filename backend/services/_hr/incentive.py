@@ -24,14 +24,14 @@ from services._hr import staff_pay_approval
 from services._money.spec import mark as money_mark
 from services.control_limits import get_limit
 from services.hr_constants import _now, _period_now
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 VOID_STATUSES = ("rejected", "cancelled")       # tidak dibayar: tidak ikut batas maupun total
 NO_RECIPIENT = "belum punya penerima. Pilih paling sedikit satu karyawan"
 
 
 def _pct(rate) -> str:
-    return f"{round(float(rate or 0) * 100, 4):g}%".replace(".", ",")
+    return persen(float(rate or 0) * 100, 4)
 
 
 async def _cap(on_date: Optional[str] = None, **scope) -> tuple[float, str]:

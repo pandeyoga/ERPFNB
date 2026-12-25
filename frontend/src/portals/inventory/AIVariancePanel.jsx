@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
+import { fmtPct } from "@/lib/format";
 
 function AIVariancePanel({ sessionId, hasVariance, disabled }) {
   const [result, setResult] = useState(null);
@@ -124,7 +125,7 @@ function AIVariancePanel({ sessionId, hasVariance, disabled }) {
                     result.confidence >= 0.7 ? "text-emerald-700 dark:text-emerald-400" :
                     result.confidence >= 0.4 ? "text-amber-800 dark:text-amber-400" : "text-rose-700 dark:text-rose-400",
                   )}>
-                    {(result.confidence * 100).toFixed(0)}% confidence
+                    {fmtPct(result.confidence * 100, 0)} confidence
                   </Badge>
                 )}
               </div>

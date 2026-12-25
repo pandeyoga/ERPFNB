@@ -16,6 +16,7 @@ import { useEffect, useState, useRef } from "react";
 import { Sparkles, Check, X, BookOpen, Loader2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { toast } from "sonner";
+import { fmtPct } from "@/lib/format";
 
 export default function AICategorizeChip({
   description, amount = 0, outletId,
@@ -77,7 +78,7 @@ export default function AICategorizeChip({
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground italic"
         data-testid={`${testId}-low-conf`}
       >
-        <Sparkles className="h-3 w-3" /> Saran AI tersedia (conf {confPct}%) — klik untuk lihat
+        <Sparkles className="h-3 w-3" /> Saran AI tersedia (conf {fmtPct(confPct, 2)}) — klik untuk lihat
       </button>
     );
   }
@@ -123,7 +124,7 @@ export default function AICategorizeChip({
         </span>
       )}
       <span className={`text-[11px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded border ${confColorClass}`}>
-        {confPct}%
+        {fmtPct(confPct, 2)}
       </span>
       <button
         type="button"

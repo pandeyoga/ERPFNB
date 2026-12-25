@@ -42,7 +42,7 @@ import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
 import { Button } from "@/components/ui/button";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
-import { fmtRp, fmtNumber, fmtDate, periodJakarta } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtDate, periodJakarta, fmtPct } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { useScope } from "@/contexts/ScopeContext";
 import OpnameNote from "@/components/shared/OpnameNote";
@@ -447,7 +447,7 @@ export default function ExecutiveHome() {
                     { key: "total", label: "Revenue", numeric: true, sortable: true, render: (o) => <span className="font-semibold">{fmtRp(o.total)}</span> },
                     { key: "trx", label: "Trx", numeric: true, sortable: true, hideOnMobile: true, render: (o) => <span className="text-muted-foreground">{fmtNumber(o.trx)}</span> },
                     { key: "avgTicket", label: "Avg Ticket", numeric: true, sortable: true, hideOnMobile: true, render: (o) => fmtRp(o.avgTicket) },
-                    { key: "pct", label: "Share %", numeric: true, sortable: true, render: (o) => <span className="font-semibold">{o.pct.toFixed(1)}%</span> },
+                    { key: "pct", label: "Share %", numeric: true, sortable: true, render: (o) => <span className="font-semibold">{fmtPct(o.pct)}</span> },
                   ]}
                   rows={ranked}
                   keyField="outlet_id"

@@ -6,7 +6,7 @@
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { GroupLevelBadge } from "@/components/shared/ScopeControls";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const BUCKET_DEF = [
@@ -66,13 +66,13 @@ export default function APAgingStackedBar({
           <ul className="mt-3 space-y-1" data-testid="ap-aging-buckets">
             {BUCKET_DEF.map(b => {
               const v = Number(buckets?.[b.key] || 0);
-              const pct = total > 0 ? ((v / total) * 100).toFixed(1) : 0;
+              const pct = total > 0 ? (v / total) * 100 : 0;
               return (
                 <li key={b.key} className="flex items-center gap-2 text-xs" data-testid={`ap-aging-bucket-${b.key}`}>
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.color }} aria-hidden />
                   <span className="text-muted-foreground">{b.label}</span>
                   <span className="ml-auto font-semibold tabular-nums">{fmtRp(v)}</span>
-                  <span className="w-12 text-right text-muted-foreground tabular-nums">{pct}%</span>
+                  <span className="w-12 text-right text-muted-foreground tabular-nums">{fmtPct(pct)}</span>
                 </li>
               );
             })}

@@ -31,6 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
+import { fmtPct } from "@/lib/format";
 
 const MAX_BYTES = 4 * 1024 * 1024; // 4 MB
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
@@ -309,7 +310,7 @@ function ExtractedSummary({ data, cacheHit }) {
           )}
           <Badge variant="secondary" className={cn("text-xs", confColor)}>
             <CheckCircle2 className="h-3 w-3 mr-1 inline" />
-            {(conf * 100).toFixed(0)}% confidence
+            {fmtPct(conf * 100, 0)} confidence
           </Badge>
         </div>
       </div>

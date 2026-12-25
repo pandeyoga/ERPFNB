@@ -21,7 +21,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
-import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO, fmtPct } from "@/lib/format";
 import { newIdempotencyKey } from "@/lib/idempotency";
 import StatusPill from "@/components/shared/StatusPill";
 import PageHeader from "@/components/shared/PageHeader";
@@ -647,7 +647,7 @@ export default function DailySalesForm() {
                 <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Diskon diterapkan</span>
                 <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-200">
                   {form.voucher_meta?.discount_type === "percentage" && !(revenueTotal > 0)
-                    ? `${form.voucher_meta.discount_value}%, dihitung setelah penjualan diisi` : fmtRp(form.voucher_discount_amount)}
+                    ? `${fmtPct(form.voucher_meta.discount_value, 2)}, dihitung setelah penjualan diisi` : fmtRp(form.voucher_discount_amount)}
                 </span>
               </div>
             </div>

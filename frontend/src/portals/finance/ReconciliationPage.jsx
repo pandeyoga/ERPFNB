@@ -18,7 +18,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPct } from "@/lib/format";
 
 const KINDS = [
   { value: "vendor", label: "Statement supplier" }, { value: "three", label: "3-way match" }, { value: "stock", label: "Stok vs GL" },
@@ -48,7 +48,7 @@ const COLS = {
   transfer: [["transfer", "Transfer"], ["tanggal", "Tanggal", (r) => (r.tanggal ? fmtDate(r.tanggal) : "—")], ["dari", "Dari"], ["ke", "Ke"],
     ["nilai", "Nilai", (r) => money(r.nilai), true]],
   noncash: [["tanggal", "Tanggal", (r) => fmtDate(r.tanggal)], ["pos", "POS", (r) => money(r.pos), true], ["kotor", "Laporan", (r) => money(r.kotor), true],
-    ["mdr_pct", "MDR %", (r) => (r.mdr_pct == null ? "—" : `${r.mdr_pct}%`), true], ["selisih", "Selisih", (r) => money(r.selisih), true]],
+    ["mdr_pct", "MDR %", (r) => (r.mdr_pct == null ? "—" : fmtPct(r.mdr_pct, 2)), true], ["selisih", "Selisih", (r) => money(r.selisih), true]],
 };
 
 async function upload(file) {
@@ -153,7 +153,7 @@ export default function ReconciliationPage() {
           <CompactStatCard label="Perlu dicek" value={s.perlu_cek ?? 0} tone={s.perlu_cek ? "warning" : "success"} />
           {kind === "vendor" && <CompactStatCard label="Selisih saldo" value={money(s.selisih_saldo)} sub={`statement ${money(s.saldo_statement)} · buku ${money(s.saldo_buku)}`} tone={s.selisih_saldo ? "danger" : "success"} />}
           {kind === "stock" && <CompactStatCard label="Kartu stok vs GL" value={money((s.total_kartu_stok || 0) - (s.total_gl || 0))} sub={`${s.mutasi_penyesuaian_tanpa_jurnal ?? 0} penyesuaian tanpa jurnal`} tone="warning" />}
-          {kind === "noncash" && <CompactStatCard label="MDR rata-rata" value={s.mdr_rata2_pct != null ? `${s.mdr_rata2_pct}%` : "—"} sub={`kotor ${money(s.kotor)}`} />}
+          {kind === "noncash" && <CompactStatCard label="MDR rata-rata" value={s.mdr_rata2_pct != null ? fmtPct(s.mdr_rata2_pct, 2) : "—"} sub={`kotor ${money(s.kotor)}`} />}
           {["three", "petty", "transfer"].includes(kind) && <CompactStatCard label="Kesesuaian" value={s.baris ? `${Math.round((s.cocok / s.baris) * 100)}%` : "—"} />}
         </div>
       )}

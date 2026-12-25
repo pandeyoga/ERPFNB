@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Award, Sparkles, TrendingDown, TrendingUp, History, X, Crown } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPct, fmtPctChange } from "@/lib/format";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
@@ -146,7 +146,7 @@ function ItemBlock({ item, compact, onSelectVendor, onShowHistory, history, onCl
         <div>
           <div className="font-medium text-sm">{item.item_name}</div>
           <div className="text-xs text-muted-foreground mt-0.5">
-            {item.total_vendors} vendor · spread <strong>{item.spread_pct}%</strong>
+            {item.total_vendors} vendor · spread <strong>{fmtPct(item.spread_pct, 2)}</strong>
           </div>
         </div>
         <div className="text-right">
@@ -198,7 +198,7 @@ function ItemBlock({ item, compact, onSelectVendor, onShowHistory, history, onCl
                     diffFromCheapest > 0 ? "text-orange-800 dark:text-orange-400" : "text-emerald-700 dark:text-emerald-400"
                   }`}>
                     {diffFromCheapest > 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                    {diffPct >= 0 ? "+" : ""}{diffPct.toFixed(1)}%
+                    {fmtPctChange(diffPct)}
                   </div>
                 )}
                 {isCheapest && (

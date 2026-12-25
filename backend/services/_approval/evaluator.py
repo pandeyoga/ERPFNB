@@ -10,6 +10,7 @@ from services._procurement.line_prices import UNKNOWN
 
 # PR yang persetujuannya sudah selesai: dokumen lama tanpa tanda harga dibaca seperti saat diputuskan
 _PR_DECIDED = ("approved", "converted", "converted_to_po", "rejected", "cancelled")
+_PO_OPEN = ("draft", "awaiting_approval")
 
 
 def compute_amount_sen(entity_type: str, entity: dict, amount_field: Optional[str] = None) -> int:
@@ -47,7 +48,7 @@ def unknown_prices(entity_type: str, entity: dict) -> list[str]:
     """M-126: nama barang PR/PO yang harganya belum diketahui. Bila ada, nilai dokumennya TIDAK diketahui (bukan Rp 0).
     PO baru selalu berharga (`line_prices.require_po_prices`); yang ini PO Rp 0 lama yang masih menunggu persetujuan."""
     if entity_type == "purchase_order":
-        decided = entity.get("status") not in ("draft", "awaiting_approval")
+        decided = entity.get("status") not in _PO_OPEN
     elif entity_type == "purchase_request":
         decided = entity.get("status") in _PR_DECIDED
     else:
@@ -63,7 +64,7 @@ def _tier_for_amount(workflow: dict, amount: float, *, entity: Optional[dict] = 
 
 def _tier_for_sen(workflow: dict, amount_c: int, *, entity: Optional[dict] = None, highest: bool = False) -> Optional[dict]:
     """Tier yang cocok untuk nominal integer sen: `min_amount ≤ nominal < max_amount` (batas tier rupiah → sen).
-    `highest` (M-126: nilai tidak diketahui) = jenjang tertinggi yang berlaku untuk toko/brand dokumen ini."""
+    `highest` (M-126: nilai tidak diketahui; PO bertotal Rp 0) = jenjang tertinggi yang berlaku untuk toko/brand dokumen ini."""
     tiers = (workflow.get("rule_data") or {}).get("tiers") or []
     if highest:
         floors = [legacy_to_cents(t.get("min_amount", 0) or 0) or 0 for t in tiers if _applies(t, entity or {})]
@@ -126,7 +127,9 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
     amount_field = (wf.get("rule_data") or {}).get("amount_field")
     amount_c = compute_amount_sen(entity_type, entity, amount_field)
     unknown = unknown_prices(entity_type, entity)
-    tier = _tier_for_sen(wf, amount_c, entity=entity, highest=bool(unknown))
+    # PO bertotal Rp 0 (diskon 100%) tidak wajar walau harganya diketahui → diputuskan jenjang tertinggi juga
+    free_po = entity_type == "purchase_order" and amount_c <= 0 and entity.get("status") in _PO_OPEN
+    tier = _tier_for_sen(wf, amount_c, entity=entity, highest=bool(unknown) or free_po)
     steps = (tier or {}).get("steps") or []
     executed_count = sum(1 for s in chain if s.get("action") == "approved")
     is_complete = executed_count >= len(steps) and len(steps) > 0

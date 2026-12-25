@@ -14,7 +14,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency, periodJakarta } from "@/lib/format";
+import { formatCurrency, periodJakarta, fmtPctChange } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { useScope } from "@/contexts/ScopeContext";
 import { StoreFilter } from "@/components/shared/ScopeControls";
@@ -190,7 +190,7 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
                     { key: "variance_pct", label: "Var %", numeric: true,
                       render: (r) => (
                         <span className={getVarianceColor(r.variance_pct, r.category)}>
-                          {r.variance_pct != null ? `${r.variance_pct > 0 ? "+" : ""}${Number(r.variance_pct).toFixed(1)}%` : "—"}
+                          {r.variance_pct != null ? fmtPctChange(r.variance_pct) : "—"}
                         </span>
                       ) },
                   ]}
@@ -230,7 +230,7 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
                   { key: "variance_pct", label: "Var %", numeric: true, sortable: true,
                     render: (row) => (
                       <span className={`text-sm ${getVarianceColor(row.variance_pct, row.category)}`}>
-                        {row.variance_pct !== null ? `${row.variance_pct > 0 ? "+" : ""}${(row.variance_pct || 0).toFixed(1)}%` : "-"}
+                        {row.variance_pct !== null ? fmtPctChange(row.variance_pct || 0) : "-"}
                       </span>
                     ) },
                 ]}

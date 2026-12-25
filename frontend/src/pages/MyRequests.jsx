@@ -12,7 +12,7 @@ import {
 import api, { unwrap, errMsg } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, todayJakartaISO, fmtNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/shared/NumberInput";
@@ -332,7 +332,7 @@ function OvertimeTab() {
     { key: "doc_no", label: "No. Dokumen", primary: true },
     { key: "date", label: "Tanggal", render: (r) => fmtDate(r.date) },
     { key: "jam", label: "Jam", render: (r) => `${r.start_time}–${r.end_time}`, nowrap: true },
-    { key: "hours", label: "Durasi", numeric: true, render: (r) => `${r.hours} jam` },
+    { key: "hours", label: "Durasi", numeric: true, render: (r) => `${fmtNumber(r.hours, 2)} jam` },
     { key: "reason", label: "Pekerjaan", hideOnMobile: true, className: "max-w-[260px] truncate" },
     { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
   ], []);

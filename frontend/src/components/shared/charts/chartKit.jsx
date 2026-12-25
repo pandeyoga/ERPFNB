@@ -6,6 +6,7 @@
  */
 import { Inbox } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fmtNumber } from "@/lib/format";
 
 /** Semantic colors (theme-aware via CSS vars). Use for bars/lines/legends. */
 export const SEMANTIC = {
@@ -29,7 +30,7 @@ export function fmtCompact(n) {
   if (n == null || isNaN(n)) return "-";
   const sign = n < 0 ? "-" : "";
   const a = Math.abs(n);
-  if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(a >= 1e10 ? 0 : 1).replace(".", ",")}B`;
+  if (a >= 1e9) return `${sign}${fmtNumber(a / 1e9, a >= 1e10 ? 0 : 1)}B`;
   if (a >= 1e6) return `${sign}${Math.round(a / 1e6)}M`;
   if (a >= 1e3) return `${sign}${Math.round(a / 1e3)}K`;
   return `${sign}${a}`;

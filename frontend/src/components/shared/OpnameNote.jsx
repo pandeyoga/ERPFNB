@@ -2,9 +2,10 @@
  *  ({ final, badge, note, outlets }); tidak tampil bila semua toko sudah opname semua barangnya. */
 import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fmtPct } from "@/lib/format";
 
 /** Margin yang belum final dikirim kosong oleh server → tulis alasannya, bukan 0% atau 100%. */
-export const marginText = (pct, digits = 1) => (pct == null ? "Belum final" : `${Number(pct).toFixed(digits)}%`);
+export const marginText = (pct, digits = 1) => (pct == null ? "Belum final" : fmtPct(pct, digits));
 
 export default function OpnameNote({ opname, className, testId = "opname-pending" }) {
   if (!opname || opname.final !== false) return null;

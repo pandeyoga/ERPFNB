@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
-import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, todayJakartaISO, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import WithholdingNotice from "./WithholdingNotice";
@@ -340,7 +340,7 @@ export default function PaymentForm() {
                   PPh Withholding
                   {form.wh_type && (
                     <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold">
-                      {form.wh_type.toUpperCase()} — {whRate}% → Potong {fmtRp(whAmount)}
+                      {form.wh_type.toUpperCase()} — {fmtPct(whRate, 2)} → Potong {fmtRp(whAmount)}
                     </span>
                   )}
                   {!anyPphActive && !form.wh_type && (
@@ -389,7 +389,7 @@ export default function PaymentForm() {
                         <SelectContent>
                           {(whTypes[form.wh_type] || []).map(t => (
                             <SelectItem key={t.code} value={t.code}>
-                              {t.label} — {t.rate_pct}%
+                              {t.label} — {fmtPct(t.rate_pct, 2)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -408,7 +408,7 @@ export default function PaymentForm() {
                       <div className="font-semibold tabular-nums" data-testid="pay-wh-gross">{fmtRp(gross)}</div>
                     </div>
                     <div>
-                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({whRate}%)</div>
+                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({fmtPct(whRate, 2)})</div>
                       <div className="font-semibold tabular-nums text-red-700 dark:text-red-400" data-testid="pay-wh-amount">— {fmtRp(whAmount)}</div>
                     </div>
                     <div>

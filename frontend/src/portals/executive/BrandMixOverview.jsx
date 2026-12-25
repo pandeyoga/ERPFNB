@@ -28,7 +28,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import SimpleSelect from "@/components/shared/SimpleSelect";
-import { fmtRp, fmtPct, periodJakarta } from "@/lib/format";
+import { fmtRp, fmtPct, periodJakarta, fmtNumber } from "@/lib/format";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** Warna teks yang terbaca di atas warna brand (hex): putih untuk warna gelap, gelap untuk warna terang. */
@@ -161,8 +161,8 @@ export default function BrandMixOverview({ embedded = false }) {
                   yAxisId="left"
                   tick={{ fontSize: 12 }}
                   tickFormatter={(v) => {
-                    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-                    if (v >= 1_000) return `${(v / 1_000).toFixed(0)}K`;
+                    if (v >= 1_000_000) return `${fmtNumber(v / 1_000_000, 1)}M`;
+                    if (v >= 1_000) return `${fmtNumber(v / 1_000)}K`;
                     return v;
                   }}
                 />
@@ -253,7 +253,7 @@ export default function BrandMixOverview({ embedded = false }) {
                   <div>
                     <div className="flex justify-between text-xs mb-1">
                       <span className="text-muted-foreground">Share</span>
-                      <span className="tabular-nums font-semibold">{pct.toFixed(1)}%</span>
+                      <span className="tabular-nums font-semibold">{fmtPct(pct)}</span>
                     </div>
                     <div className="h-2 bg-foreground/5 rounded-full overflow-hidden">
                       <div className="h-full rounded-full transition-all" style={{ width: `${Math.min(100, pct)}%`, backgroundColor: color }} />

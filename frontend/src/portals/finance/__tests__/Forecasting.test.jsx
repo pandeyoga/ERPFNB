@@ -44,7 +44,7 @@ test("data cukup: persentase tampil, tanpa catatan", async () => {
   mockApi(series({ totals: { ...series().totals, growth_pct: 4.2 },
     data_quality: { reported_days: 90, missing_days: 0, sufficient: true, note: null } }));
   render(<Forecasting />);
-  expect(await screen.findByTestId("forecast-growth-kpi")).toHaveTextContent("+4.2%");
+  expect(await screen.findByTestId("forecast-growth-kpi")).toHaveTextContent("+4,2%");
   expect(screen.queryByTestId("forecast-data-note")).toBeNull();
 });
 

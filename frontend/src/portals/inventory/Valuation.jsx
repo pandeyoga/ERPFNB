@@ -13,7 +13,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDateTime } from "@/lib/format";
+import { fmtRp, fmtDateTime, fmtPct } from "@/lib/format";
 import { BarChart3, Layers, Building2, Calculator, FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 
@@ -99,7 +99,7 @@ export default function Valuation() {
                       <div className="h-1.5 rounded-full bg-foreground/10 overflow-hidden">
                         <div className="h-full grad-aurora" style={{ width: `${pct.toFixed(1)}%` }} />
                       </div>
-                      <div className="text-xs text-muted-foreground mt-1.5" data-testid={`val-outlet-pct-${oid}`}>{pct.toFixed(1)}% dari total</div>
+                      <div className="text-xs text-muted-foreground mt-1.5" data-testid={`val-outlet-pct-${oid}`}>{fmtPct(pct)} dari total</div>
                     </div>
                   );
                 })}
