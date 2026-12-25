@@ -363,7 +363,7 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
         raise
     rev_je = {
         "id": rev_id, "je_number": je_no, "doc_no": je_no, "entry_date": entry_date, "period": period,
-        "description": f"REVERSAL of {original.get('je_number', je_id)}: {reason}",
+        "description": f"Pembalik {original.get('doc_no') or original.get('je_number') or 'jurnal'}: {reason}",
         "source_type": "reversal", "source_id": je_id, "outlet_id": original.get("outlet_id"),
         "lines": reversed_lines, **dual("total_dr", sum(ln["dr_sen"] for ln in reversed_lines)),
         **dual("total_cr", sum(ln["cr_sen"] for ln in reversed_lines)), **money_mark("journal_entries"),

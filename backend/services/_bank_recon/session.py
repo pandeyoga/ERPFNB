@@ -22,7 +22,7 @@ from core.audit import log as audit_log
 from core.claims import claimed
 from core.clock import date_label
 from core.db import get_db, serialize
-from core.enums import PayStatus
+from core.enums import PayCancelStatus, PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
@@ -107,8 +107,9 @@ def _live_target_filter(target_type: str) -> dict:
     """Target yang sah untuk dicocokkan: belum dihapus; JE juga harus terposting dan belum dibalik (A1-12)."""
     if target_type == "journal_entry":
         return {"deleted_at": None, "status": "posted", "reversed": {"$ne": True}}
-    if target_type == "payment_request":       # M-467: Payment yang dibatalkan setelah dibayar bukan uang keluar lagi
-        return {"deleted_at": None, "status": {"$nin": [PayStatus.CANCELLING, PayStatus.CANCELLED]}}
+    if target_type == "payment_request":       # M-467: batal sesudah dibayar = uangnya pernah keluar; batal sebelum dibayar tidak
+        return {"deleted_at": None, "$nor": [{"status": PayStatus.CANCELLING},
+                                             {"status": PayStatus.CANCELLED, "cancellation_status": {"$ne": PayCancelStatus.APPROVED}}]}
     return {"deleted_at": None}
 
 
