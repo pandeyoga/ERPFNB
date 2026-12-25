@@ -1033,29 +1033,29 @@ async def opname_submit_preview(id_: str) -> dict:
                       if ln.get("frozen_system_qty") is None and abs(moved.get(ln["item_id"], {}).get("qty", 0)) >= 0.001]}
 
 
-def _require_all_batches(partial: list[dict], confirmed: set[str]) -> None:
-    """Barang yang baru sebagian batchnya dihitung menahan pengajuan sampai dipastikan (status kembali `in_progress`)."""
-    left = [r for r in partial if r["item_id"] not in confirmed]
-    if not left:
-        return
-    names = "; ".join(f"{r['item_name']} ({r['missing']} dari {r['total']} batch)" for r in left[:5])
-    more = f"; dan {len(left) - 5} barang lain" if len(left) > 5 else ""
-    raise ConflictError(f"Ada batch yang belum dihitung: {names}{more}. Isi hitungannya (0 bila sudah habis), atau pastikan batch "
-                        "itu memang tidak dihitung sekarang (confirmed_item_ids).",
-                        code="OPNAME_PARTIAL_BATCHES", field="confirmed_item_ids")
+def _listed(rows: list[dict], text) -> str:
+    return "; ".join(text(r) for r in rows[:5]) + (f"; dan {len(rows) - 5} barang lain" if len(rows) > 5 else "")
 
 
-def _require_confirmed(large: list[dict], confirmed: set[str]) -> None:
-    """M-189: selisih besar yang belum dikonfirmasi menahan pengajuan (status kembali `in_progress`)."""
-    left = [r for r in large if r["item_id"] not in confirmed]
-    if not left:
-        return
-    names = "; ".join(f"{r['item_name']} (stok sistem {fmt_qty(r['system_qty'])}, hitungan {fmt_qty(r['counted_qty'])} "
-                      f"{r['unit'] or ''})".replace(" )", ")") for r in left[:5])
-    more = f"; dan {len(left) - 5} barang lain" if len(left) > 5 else ""
-    raise ConflictError(f"Hitungan {len(left)} barang jauh dari stok sistem: {names}{more}. Periksa letak komanya, lalu "
-                        "betulkan atau konfirmasi bahwa hitungannya benar (confirmed_item_ids).",
-                        code="OPNAME_LARGE_VARIANCE", field="confirmed_item_ids")
+def _require_confirmed(large: list[dict], partial: list[dict], confirmed: set[str]) -> None:
+    """M-189: selisih besar dan batch yang tertinggal menahan pengajuan sampai dipastikan (status kembali `in_progress`).
+    Keduanya disebut sekaligus: `confirmed_item_ids` berlaku per barang, jadi memastikan satu hal tidak boleh diam-diam
+    meloloskan hal lain pada barang yang sama."""
+    large = [r for r in large if r["item_id"] not in confirmed]
+    partial = [r for r in partial if r["item_id"] not in confirmed]
+    text = []
+    if large:
+        names = _listed(large, lambda r: f"{r['item_name']} (stok sistem {fmt_qty(r['system_qty'])}, hitungan "
+                                         f"{fmt_qty(r['counted_qty'])} {r['unit'] or ''}".rstrip() + ")")
+        text.append(f"Hitungan {len(large)} barang jauh dari stok sistem: {names}. Periksa letak komanya, lalu betulkan atau "
+                    "konfirmasi bahwa hitungannya benar (confirmed_item_ids).")
+    if partial:
+        names = _listed(partial, lambda r: f"{r['item_name']} ({r['missing']} dari {r['total']} batch)")
+        text.append(f"Ada batch yang belum dihitung: {names}. Isi hitungannya (0 bila sudah habis), atau pastikan batch itu memang "
+                    "tidak dihitung sekarang (confirmed_item_ids).")
+    if text:
+        raise ConflictError(" ".join(text), code="OPNAME_LARGE_VARIANCE" if large else "OPNAME_PARTIAL_BATCHES",
+                            field="confirmed_item_ids")
 
 
 async def cancel_opname(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
@@ -1150,8 +1150,7 @@ async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[st
             cur = {**cur, "opname_date": opname_booking.booking_date(cur["period"])}
             lines, costs, _ = await _lines_at_submit(cur)
             large = opname_check.large_lines(lines, costs)
-            _require_all_batches(opname_check.partial_lines(lines), confirmed)
-            _require_confirmed(large, confirmed)
+            _require_confirmed(large, opname_check.partial_lines(lines), confirmed)
             sure = {r["item_id"] for r in large}
             lines = [{**ln, "variance_confirmed_by": user["id"]} if ln["item_id"] in sure else ln for ln in lines]
             specs = await _dated_specs(cur, lines, user)

@@ -380,7 +380,8 @@ def test_partially_counted_batches_do_not_complete_the_opname(db):  # noqa: F811
             s = await inv.start_opname({"outlet_id": O1}, user=A)
             batch = sorted(s["lines"][0]["batches"], key=lambda b: b["batch_no"])[n]
             await inv.update_opname_lines(s["id"], [{"item_id": "susu", "batch_id": batch["batch_id"], "counted_qty": 5}], user=A)
-            assert (await inv.submit_opname(s["id"], user=A))["status"] == "posted"
+            done = await inv.submit_opname(s["id"], user=A, confirmed_item_ids=["susu"])      # batch sisanya sengaja belum dihitung
+            assert done["status"] == "posted"
             assert (await profit_loss(period=DEC))["opname"]["final"] is final, n
     run(go())
 
