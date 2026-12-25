@@ -682,3 +682,108 @@ def test_salary_payable_equals_what_is_transferred(app, db):  # noqa: F811
         assert len(paid) == 4 and min(paid) >= 0 and line(c)["take_home"] == 0 and line(c)["advance_repayment"] == 2_100_000
         assert await account_sen(db, "salary_payable") == sum(paid) == round(c["total_take_home"] * 100)
     run(go())
+
+
+# ───────────────────────────── gaji milik sendiri ─────────────────────────────
+
+async def link(app, u, key: str, eid: str) -> None:  # noqa: F811
+    """Tautkan akun `key` ke data karyawan `eid` lewat Master Karyawan (jalan yang ditempuh penguji)."""
+    await ok(app, "PATCH", f"/api/master/employees/{eid}", {"user_id": u[key]["id"]}, user=u["hrm"])
+
+
+async def _denied(app, user, method: str, path: str, body=None, *, code: str = "OWN_PAY_CHANGE") -> str:  # noqa: F811
+    r = await call(app, method, path, body, user=user)
+    assert r.status_code == 403 and r.json()["errors"][0]["code"] == code, r.text
+    return _pesan(r)
+
+
+def test_own_salary_cannot_be_changed_through_any_door(app, db):  # noqa: F811
+    async def go():
+        from services import excel_import_service, hr_service
+        u = await base(db)
+        await add_employee(db, "e-2", bank_account_no="111", npwp="", email="hrm@contoh.com", join_date="2026-01-05")
+        await salary(app, u | {"hrm": u["hrm2"]}, "e-2")
+        await link(app, u, "hrm", "e-2")
+        rows = await ok(app, "GET", "/api/hr/salary-master", user=u["hrm"])
+        assert {r["employee_id"]: r["is_mine"] for r in rows} == {"e-1": False, "e-2": True}
+        assert "gaji Anda sendiri" in await _denied(app, u["hrm"], "PUT", "/api/hr/salary-master/e-2", {"basic_salary": 9_000_000})
+        for body in ({"bank_account_no": "999"}, {"npwp": "0123456789012000"}, {"join_date": "2026-01-01"},
+                     {"end_date": "2026-12-31"}, {"ptkp_status": "K/3"}, {"user_id": None}):
+            await _denied(app, u["hrm"], "PATCH", "/api/master/employees/e-2", body)
+        await _denied(app, u["hrm"], "DELETE", "/api/master/employees/e-2")
+        await ok(app, "PATCH", "/api/master/employees/e-2", {"phone": "0812", "bank_account_no": "111"}, user=u["hrm"])
+        # tautan lewat email saja pun dihitung milik sendiri, dan tidak bisa dilepas dengan menautkan akun ke orang lain
+        await db.employees.update_one({"id": "e-2"}, {"$set": {"user_id": None}})
+        await _denied(app, u["hrm"], "PUT", "/api/hr/salary-master/e-2", {"basic_salary": 9_000_000})
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"user_id": None}})
+        await _denied(app, u["hrm"], "PATCH", "/api/master/employees/e-1", {"user_id": u["hrm"]["id"]})
+        # impor gaji: baris sendiri yang berubah ditolak dan disebut, yang sama dilewati, baris lain tetap masuk
+        head = "employee_code,gaji_pokok,ptkp_status,bpjs_enrolled\n"
+        res = await hr_service.import_salary_excel((head + "E-1,4500000,TK/0,no\nE-2,9000000,TK/0,yes\n").encode(), user=u["hrm"])
+        assert res["updated"] == 1 and len(res["errors"]) == 1 and "gaji Anda sendiri" in res["errors"][0]
+        res = await hr_service.import_salary_excel((head + "E-2,5000000,TK/0,yes\n").encode(), user=u["hrm"])
+        assert res["errors"] == [] and res["updated"] == 0
+        # impor Master Data
+        row = {"code": "E-2", "full_name": "Karyawan 2", "outlet_code": "T1", "status": "active"}
+        res = await excel_import_service.commit_import("employees", [{**row, "npwp": "0123456789012000"}], u["hrm"]["id"])
+        assert res["updated"] == 0 and "Anda sendiri" in res["errors"][0]["error"], res
+        sm = await db.salary_masters.find_one({"employee_id": "e-2"})
+        assert sm["basic_salary"] == 5_000_000
+        await salary(app, u | {"hrm": u["hrm2"]}, "e-2", basic_salary=9_000_000)            # orang HR lain: boleh
+    run(go())
+
+
+def test_salary_changes_are_audited_with_old_new_and_who(app, db):  # noqa: F811
+    async def go():
+        from services import hr_service
+        u = await base(db)
+        await salary(app, u, "e-1", basic_salary=5_000_000)
+        await hr_service.import_salary_excel(b"employee_code,gaji_pokok\nE-1,6000000\n", user=u["hrm2"])
+        rows = await db.audit_log.find({"entity_type": "salary_master", "action": "update"}).sort("timestamp", 1).to_list(None)
+        got = [(r["user_id"], r["before"]["basic_salary"], r["after"]["basic_salary"]) for r in rows]
+        assert got == [(u["hrm"]["id"], 4_000_000, 5_000_000), (u["hrm2"]["id"], 5_000_000, 6_000_000)]
+        # pembaca log tanpa izin nilai mentah hanya melihat nama isian yang berubah
+        from services.user_admin_service import audit_summary
+        assert "basic_salary" in audit_summary(rows[0])["changed_fields"] and "5000000" not in str(audit_summary(rows[0]))
+    run(go())
+
+
+def test_approver_sees_changed_salaries_and_cannot_approve_own_raise(app, db):  # noqa: F811
+    """Jalan penguji: manajer HR tertaut ke datanya, gajinya naik 5 → 9 juta, staf HR membuat payroll."""
+    async def go():
+        u = await base(db)
+        await add_employee(db, "e-2")
+        await salary(app, u, "e-2")
+        await link(app, u, "hrm", "e-2")
+
+        async def make(period):
+            return await ok(app, "POST", "/api/hr/payroll", {"period": period}, user=u["hr"])
+        first = await make("2026-09")
+        mine = await ok(app, "GET", f"/api/hr/payroll/{first['id']}", user=u["hrm"])
+        assert mine["pay_changes"] == [] and "Anda isi sendiri" in mine["approve_blocked"]         # diisi sebelum ditautkan
+        await _denied(app, u["hrm"], "POST", f"/api/hr/payroll/{first['id']}/approve", {}, code="SELF_APPROVAL")
+        await ok(app, "POST", f"/api/hr/payroll/{first['id']}/approve", {}, user=u["hrm2"])
+        second = await make("2026-10")                                           # tidak berubah: tetap boleh, payroll tidak macet
+        assert (await ok(app, "GET", f"/api/hr/payroll/{second['id']}", user=u["hrm"]))["approve_blocked"] is None
+        await ok(app, "POST", f"/api/hr/payroll/{second['id']}/approve", {}, user=u["hrm"])
+        await salary(app, u | {"hrm": u["hrm2"]}, "e-2", basic_salary=9_000_000)
+        await salary(app, u, "e-1", basic_salary=4_000_000, bpjs_enrolled=False, notes="tetap")
+        third = await make("2026-11")
+        seen = await ok(app, "GET", f"/api/hr/payroll/{third['id']}", user=u["hrm"])
+        assert [(c["name"], c["from"], c["to"], c["changed_by_name"], c["since_period"]) for c in seen["pay_changes"]] == \
+            [("Karyawan 2", 5_000_000, 9_000_000, "Orang hrm2", "2026-10")]
+        assert "9.000.000" in seen["approve_blocked"] and "orang lain" in seen["approve_blocked"]
+        await _denied(app, u["hrm"], "POST", f"/api/hr/payroll/{third['id']}/approve", {}, code="SELF_APPROVAL")
+        maker = await ok(app, "GET", f"/api/hr/payroll/{third['id']}", user=u["hr"])
+        assert "membuat payroll ini" in maker["approve_blocked"]
+        await ok(app, "POST", f"/api/hr/payroll/{third['id']}/approve", {}, user=u["hrm2"])
+    run(go())
+
+
+def test_prorated_month_is_not_reported_as_a_salary_change(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-10"}})
+        await payroll(app, u, "2026-10", post=True)
+        assert (await payroll(app, u, "2026-11"))["pay_changes"] == []
+    run(go())

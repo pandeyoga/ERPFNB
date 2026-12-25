@@ -18,6 +18,7 @@ from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope,
 from models.master_in import MasterRecordIn
 from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
+from services._hr_payroll import own_pay
 from services import hr_service, master_refs, master_service, user_admin_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
@@ -318,6 +319,8 @@ async def create_entity(entity: str, payload: MasterRecordIn,
     if entity == "outlets":
         master_service.check_outlet_brand(payload)   # M-387
     payload = _whitelisted(cfg, payload)
+    if entity == "employees":
+        await own_pay.guard_employee(None, payload, user)
     if cfg["col"] == "payment_methods":   # L-41: tipe dari kamus; voucher/other wajib akun GL (bukan Kas diam-diam)
         payload["type"] = await check_payment_method_master(payload)
     if cfg["col"] == "items":
@@ -359,6 +362,8 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         master_service.check_employee_formats(payload, before)
         await _check_employee_identity(payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
+    if entity == "employees":
+        await own_pay.guard_employee(before, patch, user)
     await _check_gl_refs(cfg, patch, before)
     if cfg["col"] == "items":
         await _guard_item_change(id_, before, patch)
@@ -402,7 +407,8 @@ async def delete_entity(entity: str, id_: str,
     if entity == "number-series":
         raise ForbiddenError("Number series tidak boleh dihapus")
     if entity in _OUTLET_SCOPED:  # P1-16: karyawan toko lain = 404
-        await load_scoped(cfg["col"], id_, user, label=entity, projection={"_id": 0, "outlet_id": 1})
+        emp = await load_scoped(cfg["col"], id_, user, label=entity, projection={"_id": 0, "id": 1, "outlet_id": 1, "user_id": 1})
+        await own_pay.assert_not_own(emp, user, "Ini data karyawan Anda sendiri, jadi harus dihapus orang lain.")
     if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(id_):
         raise ValidationError("COA sudah punya jurnal — nonaktifkan (active=false), jangan dihapus")
     if cfg["col"] == "vendors":  # R2-04: RESTRICT — hutang terbuka / PO aktif tidak boleh kehilangan vendornya

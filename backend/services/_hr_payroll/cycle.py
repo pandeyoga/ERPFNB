@@ -24,7 +24,7 @@ from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
 from services._hr_payroll import overtime as overtime_mod
-from services._hr_payroll import net_pay, pending_variable
+from services._hr_payroll import net_pay, own_pay, pending_variable
 from services._hr_payroll import pph21 as pph21_payroll
 from services._hr_payroll.proration import ActiveDays, active_days, employed_in, last_day, prorate_salary
 from services._pph21 import engine as pph_engine
@@ -111,20 +111,25 @@ async def list_payroll(*, period: Optional[str] = None, status: Optional[str] = 
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
-async def get_payroll(p_id: str) -> dict:
+async def get_payroll(p_id: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
-    return await _view(db, d)
+    return await _view(db, d, user)
 
 
-async def _view(db, d: dict) -> dict:
+async def _view(db, d: dict, user: Optional[dict] = None) -> dict:
     """Siklus untuk layar, dengan `negative_pay` = karyawan yang gaji bersihnya minus; yang belum diposting ditambah
-    `unposted_variable` = service charge/insentif yang tertinggal."""
+    `unposted_variable` = service charge/insentif yang tertinggal, `pay_changes` = yang gajinya berubah sejak payroll
+    terakhirnya, dan (bila ada pembacanya) `approve_blocked` = mengapa ia tidak boleh menyetujui."""
     out = {**serialize(d), "negative_pay": net_pay.negative_pay(d)}
     if d.get("status") in pending_variable.OPEN_CYCLE_STATUSES:
         out["unposted_variable"] = await pending_variable.unposted_variable(db, d)
+        out["pay_changes"] = await own_pay.pay_changes(d)
+        if user:
+            out["own_employee_id"] = await own_pay.own_employee_id(user)
+            out["approve_blocked"] = await own_pay.approve_blocked(d, user, out["pay_changes"])
     return out
 
 
@@ -356,6 +361,8 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             "active_days": days.active, "month_days": days.total,
             **({"active_note": days.why()} if days.partial else {}), **({"advance_note": short} if short else {}),
             **dual("basic", basic), **dual("allowances_total", allowances_total), "allowances": allowances_list,
+            **dual("monthly_pay", monthly), "pay_changed_by": sm.get("pay_changed_by") or sm.get("updated_by"),
+            "pay_changed_at": sm.get("pay_changed_at") or sm.get("updated_at"),
             **dual("service_share", sc_share), **dual("incentive_share", inc_share),
             "overtime_hours": float(ot["hours"]) if ot else 0.0, **dual("overtime_pay", ot_pay),
             "overtime_ids": list(ot["request_ids"]) if ot else [], **dual("gross", gross_total),
@@ -424,7 +431,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         await _discard("Lembur sudah masuk payroll lain yang dibuat bersamaan")
         raise ConflictError("Sebagian lembur sudah masuk payroll lain yang dibuat bersamaan — muat ulang lalu generate ulang")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=doc["id"], action="create")
-    return await _view(db, doc)
+    return await _view(db, doc, user)
 
 
 async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool = False) -> dict:
@@ -434,8 +441,7 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
         raise NotFoundError("Payroll cycle tidak ditemukan")
     if d["status"] != "draft":
         raise ValidationError(f"Status saat ini: {d['status']}")
-    if d.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat payroll tidak boleh meng-approve sendiri (SoD)")
+    await own_pay.assert_can_approve(d, user)
     from services._hr.staff_pay_approval import sales_basis_lock
     net_pay.assert_no_negative_pay(d)
     async with sales_basis_lock(d["period"]):       # service charge/insentif yang diposting atau dibatalkan bersamaan
@@ -450,7 +456,7 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
         raise ConflictError("Payroll sudah diproses oleh user lain")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="approve",
                     reason=pending_variable.audit_reason(sadar))
-    return await get_payroll(p_id)
+    return await get_payroll(p_id, user=user)
 
 
 async def _preflight_advances(db, d: dict) -> None:

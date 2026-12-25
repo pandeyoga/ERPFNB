@@ -72,6 +72,24 @@ test("gaji bersih minus: sebabnya terlihat, setujui mati, dan Salary Master kary
   expect(mockPost).not.toHaveBeenCalled();
 });
 
+test("gaji yang berubah disebut sebelum menyetujui; penyetuju yang gajinya sendiri berubah tidak ditawari tombolnya", async () => {
+  const change = { employee_id: "e2", name: "Uji 2", from: 5000000, to: 9000000, changed_by_name: "Orang HR", changed_at: "2026-12-25T03:00:00+00:00" };
+  const cycle = { ...CYCLE, unposted_variable: [], pay_changes: [change], approve_blocked: "Gaji Anda sendiri berubah di payroll ini" };
+  mockGet.mockResolvedValue({ data: { data: cycle } });
+  await act(async () => { render(<PayrollDetailDialog pid="p1" open onOpenChange={() => {}} outlets={[]} canApprove />); });
+  const text = screen.getByTestId("hr-payroll-pay-changes").textContent.replace(/\u00a0/g, " ");
+  expect(text).toContain("Uji 2: Rp 5.000.000 → Rp 9.000.000, diubah Orang HR 25 Des 2026");
+  expect(screen.getByTestId("hr-payroll-approve-blocked")).toHaveTextContent("Gaji Anda sendiri berubah");
+  expect(screen.queryByTestId("hr-payroll-detail-approve")).toBeNull();
+  expect(await runPayrollAction(cycle, "approve", "Toko Satu")).toBeNull();
+  expect(mockConfirm.mock.calls[0][0]).toEqual(expect.objectContaining({ title: "Harus disetujui orang lain", cancelText: null }));
+  expect(mockPost).not.toHaveBeenCalled();
+  mockGet.mockResolvedValue({ data: { data: { ...cycle, approve_blocked: null } } });
+  mockConfirm.mockResolvedValue(false);
+  await runPayrollAction(cycle, "approve", "Toko Satu");
+  expect(mockConfirm.mock.calls[1][0].description.replace(/\u00a0/g, " ")).toContain("Uji 2: Rp 5.000.000 → Rp 9.000.000");
+});
+
 test("yang hanya boleh membuat payroll: bisa membatalkan, tombol Setujui tidak tampil", async () => {
   mockGet.mockResolvedValue({ data: { data: CYCLE } });
   await act(async () => { render(<PayrollDetailDialog pid="p1" open onOpenChange={() => {}} outlets={[]} canApprove={false} canManage />); });

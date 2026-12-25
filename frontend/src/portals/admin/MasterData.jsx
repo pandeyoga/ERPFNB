@@ -399,12 +399,14 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
                         data-testid={`master-edit-${row.id}`}>
                   <Edit2 className="!h-3.5 !w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon-sm" onClick={() => deleteRow(entity, row, load)}
-                        className="hover:bg-destructive/10 hover:text-destructive"
-                        title={`Hapus ${schema.singular}`} aria-label={`Hapus ${name}`}
-                        data-testid={`master-delete-${row.id}`}>
-                  <Trash2 className="!h-3.5 !w-3.5" />
-                </Button>
+                {!isMine(entity, row, user) && (
+                  <Button variant="ghost" size="icon-sm" onClick={() => deleteRow(entity, row, load)}
+                          className="hover:bg-destructive/10 hover:text-destructive"
+                          title={`Hapus ${schema.singular}`} aria-label={`Hapus ${name}`}
+                          data-testid={`master-delete-${row.id}`}>
+                    <Trash2 className="!h-3.5 !w-3.5" />
+                  </Button>
+                )}
               </div>
             );
           } : undefined}
@@ -496,7 +498,14 @@ async function deleteRow(entity, row, refresh) {
 
 const isRequired = (f, form) => Boolean(f.required || (f.requiredWhenActive && form.active !== false));
 
+// Data karyawan milik sendiri: gaji, pajak, rekening, dan tautan akunnya diubah orang HR lain (server menolak juga, OWN_PAY_CHANGE)
+const OWN_LOCKED = ["user_id", "nik", "npwp", "bpjs_number", "bank_name", "bank_account_no", "bank_account_name", "join_date",
+  "end_date", "status"];
+const isMine = (entity, row, user) => entity === "employees" && Boolean(user?.id) && row?.account_summary?.user_id === user.id;
+const isLocked = (key, row) => OWN_LOCKED.includes(key) || (key === "email" && row.account_summary?.via === "email");
+
 function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
+  const { user } = useAuth();
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
   const queryClient = useQueryClient();
@@ -508,6 +517,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
   }, [editing]);
 
   if (!editing) return null;
+  const mine = isMine(entity, editing, user);
 
   const submit = async () => {
     // basic validation
@@ -571,15 +581,17 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
           <DialogTitle>{isNew ? `Tambah ${schema.singular}` : `Edit ${schema.singular}`}</DialogTitle>
           <DialogDescription>
             Kolom bertanda <span className="text-destructive">*</span> wajib diisi.
+            {mine && " Ini data Anda sendiri: isian pajak, rekening, tanggal kerja, dan akun login diubah orang HR lain."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {schema.fields.map((f) => (
-            <div key={f.key} className={isWide(f) ? "sm:col-span-2" : undefined}>
+            <fieldset key={f.key} disabled={mine && isLocked(f.key, editing)}
+                      className={isWide(f) ? "min-w-0 sm:col-span-2" : "min-w-0"}>
               <FieldRender field={{ ...f, required: isRequired(f, form), onlyTypes: f.typesFor?.(form) }} value={form[f.key]}
                             isNew={isNew} uniq={schema.uniq} baseUnit={form.unit_default} record={editing}
                             onChange={(v) => setForm({...form, [f.key]: v})} />
-            </div>
+            </fieldset>
           ))}
           {entity === "employees" && (
             <div className="sm:col-span-2"><SalaryReadOnly summary={editing.salary_summary} isNew={isNew} /></div>

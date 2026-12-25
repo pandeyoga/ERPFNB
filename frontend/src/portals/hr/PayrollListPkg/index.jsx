@@ -160,7 +160,7 @@ export default function PayrollList({ embedded = false }) {
                 ]}
                 rowAction={(it) => {
                   const action = canApprove && ({ draft: "approve", approved: "post" })[it.status];
-                  if (!action) return null;
+                  if (!action || (action === "approve" && it.created_by === user?.id)) return null;   // pembuat ≠ penyetuju
                   const label = action === "post" ? "Posting payroll ke jurnal" : "Setujui payroll";
                   return (
                     // aksi per baris = tombol ikon outline (9 kolom harus muat di 1280px);
@@ -206,6 +206,7 @@ export default function PayrollList({ embedded = false }) {
                       <div className="font-medium text-sm flex items-center gap-1.5">
                         {sm.employee_name}
                         {sm.employee_status === "leave" && <Badge variant="outline" className="text-xs border-amber-500 text-amber-800 dark:text-amber-400" data-testid={`sm-leave-${sm.employee_id}`}>Cuti</Badge>}
+                        {sm.is_mine && <Badge variant="outline" className="text-xs" title="Diubah orang HR lain" data-testid={`sm-mine-${sm.employee_id}`}>Gaji Anda</Badge>}
                         {!sm.has_master && <Badge variant="outline" className="text-xs border-red-400 text-red-700 dark:text-red-400" data-testid={`sm-missing-${sm.employee_id}`}>Belum diatur</Badge>}
                       </div>
                       <div className="text-xs text-muted-foreground">{sm.employee_code}</div>
@@ -222,7 +223,7 @@ export default function PayrollList({ embedded = false }) {
                     : <X className="h-4 w-4 text-muted-foreground mx-auto" aria-label="Tidak terdaftar BPJS" /> },
                 ]}
                 rowAction={(sm) => (
-                  canManage ? (
+                  canManage && !sm.is_mine ? (
                     <Button size="icon-sm" variant="ghost" onClick={() => setEditSm(sm)}
                             aria-label={`Ubah salary master ${sm.employee_name}`} title="Ubah salary master"
                             data-testid={`edit-sm-${sm.employee_id}`}>
