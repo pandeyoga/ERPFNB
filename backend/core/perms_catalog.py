@@ -67,6 +67,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Finance
     {"code": "finance.sales.validate", "category": "Finance", "label": "Validate sales"},
     {"code": "finance.sales.request_fix", "category": "Finance", "label": "Request fix"},
+    {"code": "finance.sales.reopen", "category": "Finance", "label": "Reopen validated sales"},      # M-462
     {"code": "finance.ap.read", "category": "Finance", "label": "Read AP"},
     {"code": "finance.payment.create", "category": "Finance", "label": "Create payment"},
     {"code": "finance.payment.approve", "category": "Finance", "label": "Approve payment"},

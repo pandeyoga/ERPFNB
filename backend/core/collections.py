@@ -113,7 +113,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("number_series", "master", "master", protected=True, shared=True),
     Coll("business_rules", "master", "master", shared=True),
     # ── sales ───────────────────────────────────────────────────────────────────────────────────────────────
-    Coll("daily_sales", "sales", "outlet", owners=("services/outlet_reads.py", "services/outlet_service.py", "services/smart_import/")),
+    Coll("daily_sales", "sales", "outlet", owners=("services/outlet_reads.py", "services/outlet_service.py", "services/daily_sales_reopen.py",
+                                                      "services/smart_import/")),
     Coll("sales_transactions", "sales", "outlet", owners=("services/smart_import/",)),
     Coll("sales_lines", "sales", "outlet", owners=("routers/menu_master.py", "services/smart_import/")),
     Coll("daily_close_records", "sales", "outlet", owners=("services/daily_close_service.py",)),

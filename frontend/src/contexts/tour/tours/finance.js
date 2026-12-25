@@ -68,7 +68,7 @@ const financeValidationTour = {
     {
       target: "[data-testid='vq-table-card']",
       title: "Reject & Feedback",
-      content: "Jika laporan tidak akurat, klik **Reject** dan tulis alasan. Outlet manager akan di-notifikasi untuk perbaikan dan submit ulang.",
+      content: "Jika laporan tidak akurat, klik **Reject** dan tulis alasan. Outlet manager akan di-notifikasi untuk perbaikan dan submit ulang.\n\nLaporan yang **sudah tervalidasi** ternyata salah? **Finance Manager** bisa memilih **Buka kembali** di Detail selama bulannya belum ditutup. Jurnalnya dibalik otomatis dan toko mengisi ulang.",
       placement: "top",
       variant: "tip",
     },

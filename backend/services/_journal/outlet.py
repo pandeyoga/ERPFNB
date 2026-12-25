@@ -8,6 +8,13 @@ from services import gl_mapping
 from services._journal._common import _post_journal, resolve_payment_target, resolve_receipt_target
 
 
+def sales_source_id(sales: dict) -> str:
+    """Kunci sumber jurnal penjualan. Tiap pembukaan kembali (M-462) memakai kunci baru: jurnal lama yang sudah dibalik tetap
+    ada, dan `source_id` harus unik supaya klik ganda tidak menjurnal dua kali."""
+    n = len(sales.get("reopen_history") or [])
+    return f"{sales['id']}:{n + 1}" if n else sales["id"]
+
+
 async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
     """On daily_sales validated:
        Dr Cash/Bank/Card per payment method, Dr Discount
@@ -93,7 +100,7 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
         entry_date=sales["sales_date"],
         description=f"Daily Sales {sales['sales_date']}",
         source_type="sales",
-        source_id=sales["id"],
+        source_id=sales_source_id(sales),
         lines=lines,
         user_id=user_id,
         dim_outlet=outlet_id,

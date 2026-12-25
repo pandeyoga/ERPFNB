@@ -96,7 +96,7 @@ SENSITIVE = {
     "system.scheduler.manage", "system.archival.manage", "finance.period.unlock", "finance.period.write_to_locked",
     "finance.journal_entry.reverse", "finance.payment.mark_paid", "finance.payment_request.mark_paid",
     "admin.master_data.bulk_import", "finance.asset.delete", "admin.approval.write", "admin.workflow.manage",
-    "admin.audit_log.read_raw", "admin.pii.read", "finance.journal_entry.control_account", "finance.sod.override",
+    "admin.audit_log.read_raw", "admin.pii.read", "finance.journal_entry.control_account", "finance.sod.override", "finance.sales.reopen",
     "admin.loyalty.edit_identity",
 }
 
@@ -131,6 +131,7 @@ def _action(last: str) -> str:
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
     "admin.user.mfa_reset": "Reset 2FA user lain (HP hilang) — semua sesinya berakhir, tercatat di audit log",
+    "finance.sales.reopen": "Buka kembali penjualan yang sudah disahkan (jurnalnya dibalik, sebelum tutup buku)",
     "finance.journal_entry.control_account": "Jurnal manual ke akun kontrol (piutang, hutang, persediaan) — koreksi khusus",
     "finance.sod.override": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)",
     "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",

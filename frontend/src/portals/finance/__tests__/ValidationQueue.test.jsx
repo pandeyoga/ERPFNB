@@ -19,7 +19,8 @@ jest.mock("@/lib/api", () => ({
   default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) },
   unwrap: (r) => r.data.data,
 }));
-jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["finance.sales.validate"] } }) }));
+let mockPerms = ["finance.sales.validate"];
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: mockPerms }, can: (p) => mockPerms.includes(p) }) }));
 jest.mock("@/lib/unifiedNav", () => ({ canOpenPath: () => false }));
 let mockQuery = "";
 const mockSetParams = jest.fn();
@@ -34,7 +35,7 @@ const buka = async (row = ROW) => {
 };
 const klik = async (testId) => { await act(async () => { fireEvent.click(screen.getAllByTestId(testId)[0]); }); };
 
-beforeEach(() => { mockQuery = ""; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
+beforeEach(() => { mockQuery = ""; mockPerms = ["finance.sales.validate"]; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
 
 test("Detail membuka rincian channel & pembayaran di layar yang sama", async () => {
   await buka();
@@ -80,4 +81,48 @@ test("tautan notifikasi tutup harian: tab Tervalidasi, rincian terbuka, slip set
   expect(await screen.findByTestId("vq-daily-close-slip")).toHaveAttribute("href", expect.stringContaining("/api/uploads/s1"));
   expect(screen.getByTestId("vq-detail-dialog")).toHaveTextContent("Toko 1");
   expect(mockSetParams).toHaveBeenCalled();
+});
+
+describe("M-462 buka kembali penjualan", () => {
+  const SAH = { ...ROW, status: "validated", journal_entry_id: "je-1", reopen_history: [
+    { at: "2026-12-20T03:00:00+00:00", by_name: "Manajer Keuangan", reason: "Total kartu salah", grand_total: 8000000 }] };
+
+  test("staf keuangan tidak melihat tombolnya, tetapi melihat riwayatnya", async () => {
+    await buka(SAH);
+    await klik("fin-vq-view-d1");
+    expect(await screen.findByTestId("ds-reopen-history")).toHaveTextContent("Manajer Keuangan: Total kartu salah. Nominal sebelumnya Rp 8.000.000");
+    expect(screen.queryByTestId("vq-detail-reopen")).toBeNull();
+  });
+
+  test("manajer keuangan membuka kembali dengan alasan", async () => {
+    mockPerms = ["finance.sales.validate", "finance.sales.reopen"];
+    mockPost.mockResolvedValue({ data: { data: { ...SAH, status: "rejected" } } });
+    await buka(SAH);
+    await klik("fin-vq-view-d1");
+    await klik("vq-detail-reopen");
+    expect(await screen.findByTestId("ds-reopen-dialog")).toHaveTextContent("Jurnalnya dibalik otomatis");
+    expect(screen.getByTestId("ds-reopen-dialog-confirm")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("ds-reopen-dialog-input"), { target: { value: "Salah ketik" } });
+    await klik("ds-reopen-dialog-confirm");
+    expect(mockPost).toHaveBeenCalledWith("/outlet/daily-sales/d1/reopen", { reason: "Salah ketik" });
+    await waitFor(() => expect(screen.queryByTestId("vq-detail-dialog")).toBeNull());
+  });
+
+  test("ditolak server: sebabnya tampil dan rinciannya tetap terbuka", async () => {
+    mockPerms = ["finance.sales.validate", "finance.sales.reopen"];
+    mockPost.mockRejectedValue({ response: { data: { errors: [{ message: "Service charge Desember sudah diposting" }] } } });
+    await buka(SAH);
+    await klik("fin-vq-view-d1");
+    await klik("vq-detail-reopen");
+    fireEvent.change(screen.getByTestId("ds-reopen-dialog-input"), { target: { value: "x" } });
+    await klik("ds-reopen-dialog-confirm");
+    expect(toast.error).toHaveBeenCalledWith("Service charge Desember sudah diposting", expect.anything());
+    expect(screen.getByTestId("vq-detail-dialog")).toBeInTheDocument();
+  });
+
+  test("laporan yang sedang diperbaiki toko tampil sebagai dibuka kembali, bukan ditolak", async () => {
+    await buka({ ...ROW, status: "rejected", rejected_reason: "Total kartu salah", reopened_reason: "Total kartu salah" });
+    expect(screen.getAllByTestId("vq-reason-d1")[0]).toHaveTextContent("Dibuka kembali: Total kartu salah");
+    expect(screen.getByTestId("vq-table-card")).toHaveTextContent("Dibuka Ulang");
+  });
 });

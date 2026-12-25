@@ -19,6 +19,7 @@ from services._journal import (  # noqa: F401
     _post_journal,
     reverse_journal,
     post_for_daily_sales,
+    sales_source_id,
     post_for_petty_cash,
     post_for_urgent_purchase,
     post_for_gr,
@@ -39,6 +40,7 @@ from services._journal import (  # noqa: F401
 __all__ = [
     "reverse_journal",
     "post_for_daily_sales",
+    "sales_source_id",
     "post_for_petty_cash",
     "post_for_urgent_purchase",
     "post_for_gr",

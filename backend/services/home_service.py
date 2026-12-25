@@ -60,7 +60,8 @@ async def _rejected_sales_items(user: dict, perms: set[str]) -> list[dict]:
         reason = reason if len(reason) <= 120 else reason[:119] + "…"
         items.append({"id": f"sales_rejected_{r['id']}", "count": 1, "tone": "danger",
                       "path": f"/outlet/daily-sales/{r['id']}/edit",
-                      "label": f"Penjualan {date_label(r['sales_date'])} {names.get(r['outlet_id']) or 'toko'} ditolak — perbaiki"
+                      "label": f"Penjualan {date_label(r['sales_date'])} {names.get(r['outlet_id']) or 'toko'} "
+                               + ("dibuka kembali Finance — perbaiki" if r.get("reopened_reason") else "ditolak — perbaiki")
                                + (f": {reason}" if reason else "")})
     rest = len(rows) - _MAX_REJECTED
     if rest > 0:

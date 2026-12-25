@@ -16,6 +16,7 @@ from services._journal._common import _ensure_period_open, _period_of, _post_jou
 from services._journal.core import reverse_journal  # noqa: F401
 from services._journal.outlet import (  # noqa: F401
     post_for_daily_sales,
+    sales_source_id,
     post_for_petty_cash,
     post_for_urgent_purchase,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "reverse_journal",
     # Outlet
     "post_for_daily_sales",
+    "sales_source_id",
     "post_for_petty_cash",
     "post_for_urgent_purchase",
     # Procurement
