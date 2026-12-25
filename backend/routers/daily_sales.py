@@ -13,7 +13,7 @@ from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseApproveIn, UrgentPurchaseIn)
-from services import approval_service, daily_sales_reopen, outlet_service, petty_cash_rules
+from services import approval_service, daily_sales_reopen, outlet_service, petty_cash_rules, urgent_purchase_accounts
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
 
@@ -217,9 +217,13 @@ async def get_urgent_purchase(
     id_: str,
     user: dict = Depends(require_any_perm("outlet.daily_sales.read", "finance.payment.approve")),
 ):
-    """Satu urgent purchase beserta akun GL yang akan dipakai per barang. Toko di luar lingkup → 404."""
+    """Satu urgent purchase beserta akun GL yang akan dipakai per barang; penyetuju juga mendapat `account_options` = akun yang
+    boleh dipilih. Toko di luar lingkup → 404."""
     up = await outlet_service.urgent_purchase_detail(await load_scoped("urgent_purchases", id_, user, label="Urgent purchase"))
-    return ok_envelope((await approval_service.attach_viewer("urgent_purchase", [up], user))[0])
+    await approval_service.attach_viewer("urgent_purchase", [up], user)
+    if (up.get("viewer") or {}).get("can_approve"):
+        up["account_options"] = await urgent_purchase_accounts.account_options()
+    return ok_envelope(up)
 
 
 @router.post("/urgent-purchases")

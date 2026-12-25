@@ -119,7 +119,8 @@ BODY_HINTS: dict[str, str] = {
         ' total pembelian = jumlah items[].total.'),
     "POST /api/outlet/urgent-purchases/{id_}/approve": (
         '{"item_accounts": [{"index": 0, "gl_account_id": "<id akun>"}]} — opsional; hanya untuk barang yang `account`-nya kosong'
-        ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang).'),
+        ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang). Pilih dari `account_options` di sana;'
+        ' akun kas, bank, dan piutang ditolak.'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
         '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|expired|correction|other", "notes": "",'

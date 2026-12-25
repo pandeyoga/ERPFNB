@@ -2,7 +2,9 @@
 
 Toko tidak memilih akun, dan penyetuju dulu tidak punya tempat mengisinya, sehingga dokumen dari layar selalu ditolak
 "Item tanpa akun GL". Urutan sumber: pilihan penyetuju → akun pada barisnya → Akun GL kategori barang → saran akun yang
-diterapkan pembuat dokumen. Akun yang terhapus, nonaktif, atau header dianggap belum ada: penyetuju memilih penggantinya.
+diterapkan pembuat dokumen. Akun yang terhapus, nonaktif, header, atau bukan akun belanja (kas, bank, piutang, kewajiban,
+pendapatan: aturan kategori di Master Data, `master_service.spend_account_problem`) dianggap belum ada: penyetuju memilih
+penggantinya.
 """
 from __future__ import annotations
 
@@ -14,8 +16,23 @@ from core.exceptions import ValidationError
 from core.money import read_cents
 from services.coa_classification import is_classified
 from services.master_refs import require_refs
+from services.master_service import SPEND_ACCOUNT_TYPES, money_accounts, spend_account_problem
 
-_COA = {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1, "is_postable": 1, "active": 1}
+_COA = {"_id": 0, "id": 1, "code": 1, "name": 1, "name_id": 1, "type": 1, "is_postable": 1, "active": 1}
+
+
+async def _usable(query: dict) -> list[dict]:
+    """Akun yang cocok `query` dan boleh menjadi akun barang, urut kode."""
+    money = await money_accounts()
+    return [a async for a in get_db().chart_of_accounts.find({**query, "deleted_at": None}, _COA).sort("code", 1)
+            if a.get("active") is not False and a.get("is_postable") is not False and is_classified(a)
+            and not spend_account_problem(a, money)]
+
+
+async def account_options() -> list[dict]:
+    """Pilihan akun barang untuk penyetuju: hanya yang diterima `resolve_accounts`."""
+    return [{"id": a["id"], "code": a.get("code"), "name": a.get("name_id") or a.get("name")}
+            for a in await _usable({"type": {"$in": list(SPEND_ACCOUNT_TYPES)}})]
 
 
 async def _category_accounts(items: list[dict]) -> list[Optional[str]]:
@@ -44,8 +61,7 @@ async def suggested_accounts(up: dict) -> list[Optional[dict]]:
     candidates = [[("item", it.get("gl_account_id")), ("category", cat), ("suggested", up.get("suggested_gl_id"))]
                   for it, cat in zip(items, by_category)]
     wanted = list({i for row in candidates for _, i in row if i})
-    usable = {a["id"]: a async for a in get_db().chart_of_accounts.find({"id": {"$in": wanted}, "deleted_at": None}, _COA)
-              if a.get("active") is not False and a.get("is_postable") is not False and is_classified(a)}
+    usable = {a["id"]: a for a in await _usable({"id": {"$in": wanted}})}
     out: list[Optional[dict]] = []
     for row in candidates:
         source, acc = next(((s, usable[i]) for s, i in row if i in usable), (None, None))
@@ -61,7 +77,12 @@ async def resolve_accounts(up: dict, chosen: Optional[list[dict]] = None) -> lis
     if any(i >= len(items) for i in picked):
         raise ValidationError("Baris barang yang diisi akunnya tidak ada di dokumen ini. Muat ulang lalu coba lagi.",
                               field="item_accounts")
-    await require_refs("chart_of_accounts", picked.values(), field="item_accounts", postable=True)
+    refs = await require_refs("chart_of_accounts", picked.values(), field="item_accounts", postable=True)
+    money = await money_accounts()
+    for acc in refs.values():
+        if problem := spend_account_problem(acc, money):    # S6: akun bank = jurnal debit dan kredit akun yang sama
+            raise ValidationError(f"Akun {acc.get('code')} {acc.get('name')} {problem}. Pilih akun beban, HPP, atau persediaan "
+                                  "untuk barangnya.", field="item_accounts", code="ITEM_GL_NOT_SPENDING")
     accounts = [picked.get(i) or (a or {}).get("id") for i, a in enumerate(await suggested_accounts(up))]
     missing = [it.get("name") or f"baris {i + 1}" for i, it in enumerate(items) if read_cents(it, "total") and not accounts[i]]
     if missing:
