@@ -1,6 +1,6 @@
 """Saldo kas & bank RESMI = saldo buku besar tiap akun kas/bank (M-005, keputusan pemilik 2026-12-25).
 
-Semua layar, digest, WhatsApp, dan AI memakai `cash_rows`/`total_cash_sen`; angka yang diketik tangan bukan saldo lagi. Σ semua
+Semua layar, digest, WhatsApp, dan AI memakai `cash_rows`; angka yang diketik tangan bukan saldo lagi. Σ semua
 baris = kas di Neraca & Cashflow. Rekening bank/e-wallet = satu baris (seluruh saldo akunnya); kas di tangan & kas kecil
 dipakai bersama banyak toko, jadi dipecah per toko barisnya. `bank_comparison` = saldo di bank di samping saldo pembukuan.
 """
@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from core.clock import date_label
 from core.db import get_db
-from core.money import cents_to_float, read_cents, require_cents
+from core.money import cents_to_float, read_cents, require_cents, to_cents
 from services.cashflow_service import _cash_coa_ids
+from utils.rupiah import rp
 
 _SPLIT = ("cash", "petty_cash")     # satu akun untuk banyak toko → baris per toko
 
@@ -91,11 +93,6 @@ async def cash_rows() -> list[dict]:
     return sorted(out, key=lambda r: (r["gl_code"] or "", r["outlet_id"] or ""))
 
 
-async def total_cash_sen() -> int:
-    """Saldo kas & bank seluruh Group menurut pembukuan (sen)."""
-    return sum(r["balance_sen"] for r in await cash_rows())
-
-
 async def refresh_screens() -> None:
     """Panggil SESUDAH commit dokumen yang memindahkan uang toko (setoran, voucher, penjualan disahkan, jurnal manual, pembalik):
     saldo dan peringatan uang tertahan di layar langsung ikut berubah, tidak menunggu simpanannya habis (M-006)."""
@@ -135,6 +132,23 @@ async def bank_comparison(rows: list[dict], typed: list[dict]) -> dict[str, dict
         out[r["key"]] = {"balance": cents_to_float(sen), "date": on, "source": source, "gl_balance": cents_to_float(book),
                          "difference": cents_to_float(book - sen)}
     return out
+
+
+def bank_summary(rows: list[dict], banks: dict[str, dict]) -> dict:
+    """Pembanding bank dalam satu kalimat (`text`) untuk beranda pemilik, digest, dan briefing: `{"balance", "date", "differs",
+    "missing", "text"}`. `date` = saldo bank yang paling lama; `missing` = rekening yang saldo banknya belum ada."""
+    found = [(r["name"], banks[r["key"]]) for r in rows if r["key"] in banks]
+    missing = sum(r["type"] not in _SPLIT and r["key"] not in banks for r in rows)
+    if not found:
+        return {"balance": None, "date": None, "differs": 0, "missing": missing, "text": "Belum ada saldo dari bank untuk dibandingkan."}
+    total, day = sum(to_cents(b["balance"]) for _, b in found), min((b["date"] for _, b in found if b["date"]), default=None)
+    off = sorted(((n, b["difference"]) for n, b in found if b["difference"]), key=lambda x: -abs(x[1]))
+    more = f", dan {len(off) - 3} rekening lain" if len(off) > 3 else ""
+    text = f"Menurut bank {rp(cents_to_float(total))}{f' per {date_label(day)}' if day else ''}. " + (
+        "Selisih dengan pembukuan: " + ", ".join(f"{rp(d)} di {n}" for n, d in off[:3]) + more + "." if off
+        else "Sama dengan pembukuan.")
+    return {"balance": cents_to_float(total), "date": day, "differs": len(off), "missing": missing,
+            "text": text + (f" {missing} rekening belum punya saldo dari bank." if missing else "")}
 
 
 def unlinked_accounts(rows: list[dict], typed: list[dict]) -> list[dict]:

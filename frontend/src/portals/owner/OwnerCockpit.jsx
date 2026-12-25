@@ -17,7 +17,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
 import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
 import OpnameNote from "@/components/shared/OpnameNote";
-import CashPositionWidget from "@/components/shared/CashPositionWidget";
+import CashPositionWidget, { BankSummary } from "@/components/shared/CashPositionWidget";
 import LoadingState from "@/components/shared/LoadingState";
 import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector";
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
@@ -292,7 +292,8 @@ export default function OwnerCockpit() {
             onClick={anomalyPath ? () => navigate(anomalyPath) : undefined}
           />
         </div>
-        {/* Uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {/* Pembanding bank & uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {!sections.cashWidget && <BankSummary summary={cash.bank_summary} className="mt-3" />}
         {!sections.cashWidget && <HeldMoneyAlert rows={cash.held_money?.rows} className="mt-3" />}
         <OpnameNote opname={digest.opname} className="mt-3" />
       </CollapsibleSection>

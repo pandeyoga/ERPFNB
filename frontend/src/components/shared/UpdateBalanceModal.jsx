@@ -139,8 +139,8 @@ export default function UpdateBalanceModal({ account, createMode = false, onClos
 
         <div className="text-xs text-muted-foreground mb-3" data-testid="cash-modal-last-balance">
           Isi saldo yang tampil di aplikasi bank hari ini. Angka ini hanya pembanding; saldo resmi tetap dari pembukuan.
-          {account?.bank && (
-            <> Terakhir diisi <span className="font-semibold tabular-nums">{fmtRp(account.bank.balance)}</span> per {fmtDate(account.bank.date)}.</>
+          {account?.bank_compare && (
+            <> Terakhir diisi <span className="font-semibold tabular-nums">{fmtRp(account.bank_compare.balance)}</span> per {fmtDate(account.bank_compare.date)}.</>
           )}
         </div>
 

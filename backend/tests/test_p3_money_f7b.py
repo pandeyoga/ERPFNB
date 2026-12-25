@@ -435,10 +435,10 @@ _SESUDAH = {
     "fg_rev": "6:53719539.82:462ab55a58596460",
     "fg_activity": "19:26667359.98:1457a9cc2d5a113c",
     # Keputusan pemilik 2026-12-25 (paket F): revenue tanpa service charge & pajak = Laba Rugi (M-042; juga
-    # `forecast_sales`, `fg_rev`, `fg_activity` di atas), saldo kas = pembukuan (M-005)
+    # `forecast_sales`, `fg_rev`, `fg_activity` di atas), saldo kas = pembukuan + ringkasan bank (M-005)
     "anom_sales": "3:11460085.27:ce1d31a521eaafd8",
     "briefing": "11:5386232.5:7d8e390a89f9f98e",
-    "digest": "12:14344251.69:901b2d0672f24f8f",
+    "digest": "14:14344252.69:eb0e01b01ebd36b7",
     "labor": "12:10760524.0:2e57407d990a123a",
     "sched_daily": "5:2580250.5:5654423665b86d88",
     "trend": "3:5380238.98:eb37631cfebadf5f",

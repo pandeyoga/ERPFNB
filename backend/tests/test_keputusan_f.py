@@ -105,7 +105,7 @@ def test_ai_sales_metric_is_net_sales(db):  # noqa: F811
 def test_cash_balance_is_the_books_on_every_screen(db, app):  # noqa: F811
     """Dulu Cash Position = angka ketikan tangan, Kas & Bank = pembukuan. Kini satu: pembukuan; ketikan & mutasi bank hanya
     pembanding, dan akun yang belum dihubungkan disebut, tidak dijumlahkan."""
-    from services import cash_bank_service as cb, cash_position_service as cps, owner_digest_service as od
+    from services import cash_bank_service as cb, cash_position_service as cps, daily_briefing_service as brief, owner_digest_service as od
     from services._bank_recon.session import create_session_from_rows
 
     async def go():
@@ -126,7 +126,8 @@ def test_cash_balance_is_the_books_on_every_screen(db, app):  # noqa: F811
         assert rows[("BCA Operasional", None)]["balance"] == 700_000
         assert rows[("Kas Toko", O1)]["balance"] == 300_000 and rows[("Kas Toko", O3)]["balance"] == 400_000
         assert [u["name"] for u in pos["unlinked"]] == ["Rekening Lama"]
-        assert rows[("BCA Operasional", None)]["bank"] is None
+        assert rows[("BCA Operasional", None)]["bank_compare"] is None
+        assert pos["bank_summary"]["text"] == "Belum ada saldo dari bank untuk dibandingkan."
 
         # mutasi bank (terbaru di atas): saldo akhir 650.000 per 22 Des → selisih 50.000
         await create_session_from_rows(bank_account_id=ctx["bank"]["id"], filename="mutasi.csv", user=A, rows=[
@@ -134,9 +135,19 @@ def test_cash_balance_is_the_books_on_every_screen(db, app):  # noqa: F811
             {"id": "r2", "date": "2026-12-22", "description": "SETOR TUNAI", "amount": 700_000, "balance": 700_000}])
         pos = await cps.compute_position.__wrapped__()
         bca = next(a for a in pos["by_type"]["bank"]["accounts"] if a["name"] == "BCA Operasional")
-        assert bca["bank"] == {"balance": 650_000, "date": "2026-12-22", "source": "statement", "gl_balance": 700_000,
-                               "difference": 50_000}
+        # `bank` = nama bank di layar Rekening; angkanya selalu `bank_compare`, supaya satu nama tidak punya dua arti
+        assert "bank" not in bca and bca["bank_compare"] == {"balance": 650_000, "date": "2026-12-22", "source": "statement",
+                                                              "gl_balance": 700_000, "difference": 50_000}
         assert pos["net_liquid_cash"] == 1_400_000
+        # beranda pemilik, digest, dan briefing menyebut saldo bank & selisihnya, bukan hanya angka pembukuan
+        text = "Menurut bank Rp 650.000 per 22 Des 2026. Selisih dengan pembukuan: Rp 50.000 di BCA Operasional."
+        assert pos["bank_summary"]["text"] == text and pos["bank_summary"]["differs"] == 1
+        await db["_cache_kv"].delete_many({})
+        digest = await od.build_digest_payload(None)
+        for out in (od.render_telegram_text(digest), od.render_whatsapp_text(digest), od.render_email_html(digest)[1],
+                    od.render_inapp(digest)["body"]):
+            assert "Menurut bank Rp 650.000 per 22 Des 2026" in out and "Rp 50.000 di BCA Operasional" in out
+        assert text in brief._build_briefing_prompt(await brief._aggregate_briefing_data(None), "Uji", "pagi", "Pagi")
 
         # layar Kas & Bank › Rekening: total sama; akun kas tanpa rekening terdaftar tetap tampak, tidak ditawarkan di pemilih
         await db.bank_accounts.update_one({"id": ctx["kas"]["id"]}, {"$set": {"deleted_at": "2026-12-24"}})
@@ -166,7 +177,9 @@ def test_typed_balance_must_be_linked_to_a_cash_account(db):  # noqa: F811
         pos = await cps.compute_position.__wrapped__()
         assert pos["unlinked"] == [] and pos["net_liquid_cash"] == 0
         bca = pos["by_type"]["bank"]["accounts"][0]
-        assert (bca["bank"]["source"], bca["bank"]["balance"], bca["bank"]["difference"]) == ("manual", 100_000, -100_000)
+        other = bca["bank_compare"]
+        assert (other["source"], other["balance"], other["difference"]) == ("manual", 100_000, -100_000)
+        assert "Selisih dengan pembukuan: -Rp 100.000 di BCA" in pos["bank_summary"]["text"]
     run(go())
 
 

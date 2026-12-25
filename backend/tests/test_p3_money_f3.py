@@ -300,11 +300,11 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan
  "vouchers": "5:5306502.0:8f63e6702075fcf0"
 }
 # Keputusan pemilik 2026-12-25 (paket F): revenue tanpa service charge & pajak = Laba Rugi (M-042), saldo kas = pembukuan (M-005),
-# margin toko yang belum opname kosong (M-030). Nilainya dihitung tangan di tests/test_keputusan_f.py.
+# margin toko yang belum opname kosong (M-030). `bank_summary` menambah dua angka: 0 berselisih, 1 tanpa saldo bank. Nilainya dihitung tangan di tests/test_keputusan_f.py.
 GOLDEN.update({
-    "briefing": "27:27004984.12:e6871ec8b5f052fe",
-    "cash_pos": "39:49584393.99:fbaf95adbcfd469d",
-    "digest": "12:14344251.69:901b2d0672f24f8f",
+    "briefing": "29:27004985.12:d6f8418bf04a7a4f",
+    "cash_pos": "41:49584394.99:5a52865c7d425b0c",
+    "digest": "14:14344252.69:eb0e01b01ebd36b7",
     "drill": "55:21190964.43:b7c65211fba08372",
     "excel": "12:17606684.86:2af6f398c3049ec9",
     "heatmap": "95:14140768.16:cf2cfbdbb4be8b62",

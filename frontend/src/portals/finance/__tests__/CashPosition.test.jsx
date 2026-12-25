@@ -1,6 +1,7 @@
 /** Paket F: Cash Position = pembukuan, saldo bank hanya pembanding (M-005); ramalan bertanda perkiraan (M-002); uang tertahan
  *  (M-006); Laba Rugi bulan tanpa opname tidak menampilkan margin 100% (M-030). */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import CashPositionWidget from "@/components/shared/CashPositionWidget";
 import CashPosition from "../CashPosition";
 import ProfitLoss from "../ProfitLoss";
 
@@ -27,14 +28,15 @@ jest.mock("@/components/shared/SimpleSelect", () => {
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
 const bank = { key: "c1:pusat", coa_id: "c1", gl_code: "1110", name: "BCA", type: "bank", outlet_id: null, balance: 700000,
-  bank: { balance: 650000, date: "2026-12-22", source: "statement", gl_balance: 700000, difference: 50000 }, manual_account_id: null };
-const mandiri = { ...bank, key: "c2:pusat", coa_id: "c2", gl_code: "1111", name: "Mandiri", balance: 0, bank: null };
+  bank_compare: { balance: 650000, date: "2026-12-22", source: "statement", gl_balance: 700000, difference: 50000 }, manual_account_id: null };
+const mandiri = { ...bank, key: "c2:pusat", coa_id: "c2", gl_code: "1111", name: "Mandiri", balance: 0, bank_compare: null };
 const kas = { ...bank, key: "c3:o1", coa_id: "c3", gl_code: "1101", name: "Kas Toko", type: "cash", outlet_id: "o1", outlet_name: "Toko Satu",
-  balance: 300000, bank: null };
+  balance: 300000, bank_compare: null };
 const POSITION = {
   net_liquid_cash: 1000000, account_count: 3, ap_exposure: 0, net_after_ap: 1000000, daily_burn: 0, days_runway: null, health: "green",
   by_type: { bank: { total: 700000, count: 2, accounts: [bank, mandiri] }, cash: { total: 300000, count: 1, accounts: [kas] },
     petty_cash: { total: 0, count: 0, accounts: [] }, ewallet: { total: 0, count: 0, accounts: [] } },
+  bank_summary: { balance: 650000, date: "2026-12-22", differs: 1, missing: 1, text: "Menurut bank Rp 650.000 per 22 Des 2026. Selisih dengan pembukuan: Rp 50.000 di BCA." },
   unlinked: [{ id: "u1", code: "LAMA", name: "Rekening Lama", current_balance: 9999999, last_updated_at: "2026-12-01T00:00:00Z" }],
   held_money: { late_count: 1, rows: [
     { outlet_id: "o1", outlet_name: "Toko Satu", kind: "cash", label: "Uang tunai belum disetor", late: true, late_amount: 300000, message: "Batasnya 2 hari. Setor ke bank." },
@@ -63,6 +65,13 @@ test("saldo = pembukuan; saldo bank & selisih di sampingnya; akun yang belum dih
   expect(screen.getByTestId("cash-unlinked-LAMA")).toHaveTextContent("Rp 9.999.999");
   expect(within(screen.getByTestId("held-money-alert")).getAllByRole("listitem")).toHaveLength(1);
   expect(screen.getByTestId("held-money-o1-cash")).toHaveTextContent("Batasnya 2 hari");
+});
+
+test("kartu kas di beranda pemilik & eksekutif menyebut saldo bank dan selisihnya", async () => {
+  render(<CashPositionWidget />);
+  const line = await screen.findByTestId("bank-summary");
+  expect(line).toHaveTextContent("Menurut bank Rp 650.000 per 22 Des 2026. Selisih dengan pembukuan: Rp 50.000 di BCA.");
+  expect(line.className).toMatch(/amber/);
 });
 
 test("mengisi saldo menurut bank menyimpan akun pembukuannya; saldo lama bisa dihubungkan", async () => {

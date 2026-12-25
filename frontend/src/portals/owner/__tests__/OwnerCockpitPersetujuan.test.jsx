@@ -20,7 +20,7 @@ jest.mock("react-router-dom", () => ({
   Link: ({ to, children, ...p }) => <a href={to} {...p}>{children}</a>, useNavigate: () => () => {},
 }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
-jest.mock("@/components/shared/CashPositionWidget", () => () => null);
+jest.mock("@/components/shared/CashPositionWidget", () => ({ __esModule: true, default: () => null, BankSummary: () => null }));
 jest.mock("@/components/shared/DashboardPresetSelector", () => () => null);
 jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 

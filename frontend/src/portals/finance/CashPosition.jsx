@@ -273,8 +273,8 @@ export default function CashPosition({ embedded = false }) {
                     <div className="flex items-start gap-1">
                       <div className="text-right tabular-nums">
                         <div className="font-semibold whitespace-nowrap" data-testid={`cash-balance-${a.key}`}>{fmtRp(a.balance)}</div>
-                        {(a.bank || type === "bank" || type === "ewallet") && <BankLine bank={a.bank} code={a.key} />}
-                        {canUpdate && a.bank?.source !== "statement" && (a.manual_account_id || type === "bank" || type === "ewallet") && (
+                        {(a.bank_compare || type === "bank" || type === "ewallet") && <BankLine bank={a.bank_compare} code={a.key} />}
+                        {canUpdate && a.bank_compare?.source !== "statement" && (a.manual_account_id || type === "bank" || type === "ewallet") && (
                           <Button variant="link" size="sm" onClick={() => setSelected(a)} className="px-0"
                             data-testid={`cash-update-${a.key}`}>
                             Isi saldo menurut bank
