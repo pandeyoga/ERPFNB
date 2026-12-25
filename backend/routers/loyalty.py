@@ -1,5 +1,5 @@
 """Customer loyalty API routes."""
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from typing import List
@@ -30,8 +30,10 @@ from services.customer_service import (
     get_customer_by_id,
     hash_password,
     member_actor,
+    require_phone,
     update_customer,
 )
+from services import member_password
 from services.admin_loyalty_service import adjust_points
 from services.loyalty_service import (
     customer_transaction_docs,
@@ -235,6 +237,35 @@ async def login_customer_by_phone(payload: PhoneLoginRequest, response: Response
             detail="Nomor HP atau password salah"
         )
 
+    _start_session(response, customer)
+    return LoginResponse(customer=CustomerResponse(**customer.dict()))
+
+
+class ForgotPasswordRequest(BaseModel):
+    phone: str = Field(..., max_length=40)
+
+
+class SetPasswordRequest(BaseModel):
+    link: str = Field(..., max_length=200)
+    new_password: str = Field(..., max_length=200)
+
+
+@router.post("/password/forgot")
+async def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks):
+    """Lupa sandi (M-289): jawaban sama untuk nomor yang terdaftar maupun tidak; tautannya dikirim sesudah menjawab."""
+    require_phone(payload.phone)
+    active = await member_password.ready()
+    if active:
+        background.add_task(member_password.forgot, payload.phone)
+    return ok_envelope({"whatsapp_active": active,
+                        "message": member_password.FORGOT_ANSWER if active else
+                        "Tautan sandi belum bisa dikirim. Hubungi toko tempat Anda mendaftar."})
+
+
+@router.post("/password/set", response_model=LoginResponse)
+async def set_password_from_link(payload: SetPasswordRequest, response: Response):
+    """Buat sandi dari tautan WhatsApp (sekali pakai), lalu langsung masuk. Sesi lama member berakhir."""
+    customer = await member_password.set_password(payload.link, payload.new_password)
     _start_session(response, customer)
     return LoginResponse(customer=CustomerResponse(**customer.dict()))
 

@@ -271,3 +271,154 @@ def test_m258_format_nomor_fonnte(wa, nomor, tujuan, kode):
     res = run(whatsapp_service.send_message(nomor, "uji"))
     assert res["sent"] and res["provider_message_id"] == "80367170"
     assert (wa.sent[0]["target"], wa.sent[0]["countryCode"]) == (tujuan, kode)
+
+
+# ───────────────────────────── M-289 ─────────────────────────────
+
+PW1, PW2 = (f"Uji-{uuid.uuid4().hex[:12]}9" for _ in range(2))          # acak per run
+
+
+async def _daftar(c, h, oid: str, phone: str = PHONE, struk: str = "S-1") -> dict:
+    """Kasir mendaftarkan member lewat Tambah Poin."""
+    return _ok(await c.post("/api/outlet/loyalty/cashier/add-points", headers=h, json={
+        "phone": phone, "amount_idr": 100000, "order_ref": struk, "outlet_id": oid, "consent_membership": True}))
+
+
+def _tautan(teks: str) -> str:
+    assert "https://situs.contoh.test/loyalty/password#" in teks
+    return teks.split("/loyalty/password#")[1].split()[0]
+
+
+async def _buat_sandi(c, link: str, pw: str):
+    return await c.post("/api/loyalty/password/set", json={"link": link, "new_password": pw})
+
+
+async def _masuk(c, pw: str) -> int:
+    return (await c.post("/api/loyalty/login-phone", json={"phone": PHONE, "password": pw})).status_code
+
+
+async def _lupa(c, phone: str = PHONE) -> dict:
+    return _ok(await c.post("/api/loyalty/password/forgot", json={"phone": phone}))
+
+
+@pytest.fixture()
+def situs(monkeypatch):
+    monkeypatch.setenv("PUBLIC_SITE_URL", "https://situs.contoh.test/")
+
+
+def test_m289_member_dari_kasir_membuat_sandi_lewat_tautan_sekali_pakai(db, wa, situs):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            r = await _daftar(c, adm, oid)
+            assert r["password_link"]["status"] == "sent" and r["notification_sent"] is True and len(wa.sent) == 2
+            assert wa.sent[0]["target"] == "6281234567890" and "24 jam" in wa.texts()[0]
+            link = _tautan(wa.texts()[0])
+            assert (await _daftar(c, adm, oid, struk="S-2"))["password_link"] is None       # member lama tidak dikirimi lagi
+            # sandi lemah ditolak tanpa menghabiskan tautan; rahasia yang salah selalu ditolak
+            assert (await _buat_sandi(c, link, "lemah")).status_code in (400, 422)
+            assert (await _buat_sandi(c, link[:-1] + ("a" if link[-1] != "a" else "b"), PW1)).status_code == 400
+            assert (await _buat_sandi(c, link, PW1)).status_code == 200 and await _masuk(c, PW1) == 200
+            r = await _buat_sandi(c, link, PW2)
+            assert r.status_code == 400 and _err(r)["code"] == "PASSWORD_LINK_INVALID" and await _masuk(c, PW2) == 401
+    run(go())
+
+
+def test_m289_rahasia_tidak_bocor_ke_kasir_outbox_jejak_atau_log(db, wa, situs, caplog):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            jawaban = await _daftar(c, adm, oid)
+            secret = _tautan(wa.texts()[0]).rpartition(".")[2]
+            isi = [jawaban, await _ulang_tautan(c, adm, jawaban["customer"]["id"])]
+            for coll in ("outbox", "audit_log", "customers"):
+                isi += await db[coll].find({}, {"_id": 0}).to_list(None)
+            return secret, json.dumps(isi, default=str)
+    with caplog.at_level(logging.DEBUG):
+        secret, semua = run(go())
+    assert len(secret) >= 40 and secret not in semua and secret not in caplog.text
+
+
+async def _ulang_tautan(c, h, customer_id: str) -> dict:
+    return _ok(await c.post("/api/outlet/loyalty/cashier/password-link", headers=h, json={"customer_id": customer_id}))
+
+
+def test_m289_lupa_sandi_sama_untuk_nomor_asing_dan_mengakhiri_sesi_lama(db, wa, situs):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            await _daftar(c, adm, oid)
+            r = await _buat_sandi(c, _tautan(wa.texts()[0]), PW1)
+            lama = {"Cookie": f"loyalty_at={r.cookies['loyalty_at']}"}
+            c.cookies.clear()
+            assert (await c.get("/api/loyalty/me", headers=lama)).status_code == 200
+            n = len(wa.sent)
+            assert await _lupa(c, PHONE2) == await _lupa(c) and len(wa.sent) == n + 1
+            assert "1 jam" in wa.texts()[-1]
+            pertama = _tautan(wa.texts()[-1])
+            await _lupa(c)
+            assert (await _buat_sandi(c, pertama, PW2)).status_code == 400                  # tautan baru mematikan yang lama
+            assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
+            c.cookies.clear()
+            assert (await c.get("/api/loyalty/me", headers=lama)).status_code == 401
+            assert await _masuk(c, PW1) == 401 and await _masuk(c, PW2) == 200
+    run(go())
+
+
+def test_m289_batas_tiga_tautan_per_jam_dan_masa_berlaku(db, wa, situs):  # noqa: F811
+    async def go():
+        from datetime import datetime, timedelta, timezone
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            cid = (await _daftar(c, adm, oid))["customer"]["id"]
+            assert [(await _ulang_tautan(c, adm, cid))["status"] for _ in range(3)] == ["sent", "sent", "limited"]
+            n = len(wa.sent)
+            await _lupa(c)                                                                  # jatah yang sama, jawaban biasa
+            assert len(wa.sent) == n
+            link = _tautan(wa.texts()[-1])
+            lewat = datetime.now(timezone.utc) - timedelta(seconds=1)
+            await db.customers.update_one({"id": cid}, {"$set": {"password_link.expires_at": lewat}})
+            assert (await _buat_sandi(c, link, PW1)).status_code == 400
+            await db.customers.update_one({"id": cid}, {"$set": {"password_link_quota.since": lewat - timedelta(hours=1)}})
+            assert (await _ulang_tautan(c, adm, cid))["status"] == "sent"
+            # nomor HP diganti → tautan yang terkirim ke nomor lama tidak berlaku
+            link = _tautan(wa.texts()[-1])
+            _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2}))
+            assert (await _buat_sandi(c, link, PW1)).status_code == 400
+    run(go())
+
+
+def test_m289_kasir_tanpa_izin_ditolak_dan_belum_aktif_dikatakan(db, monkeypatch, situs):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            r = await _daftar(c, adm, oid)
+            assert r["password_link"]["status"] == "not_configured" and r["notification_sent"] is False
+            lain = await make_user(db, ["loyalty.read"])
+            url, body = "/api/outlet/loyalty/cashier/password-link", {"customer_id": r["customer"]["id"]}
+            assert (await c.post(url, headers=lain, json=body)).status_code == 403
+            assert (await c.post(url, headers=adm, json={"customer_id": "tidak-ada"})).status_code == 404
+            d = await _lupa(c)
+            assert d["whatsapp_active"] is False and "Hubungi toko" in d["message"]
+            assert (await c.post("/api/loyalty/password/forgot", json={"phone": "12"})).status_code == 400
+    run(go())
+
+
+def test_m289_dua_kali_pakai_bersamaan_satu_yang_berlaku(db, wa, situs, monkeypatch):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            cid = (await _daftar(c, adm, oid))["customer"]["id"]
+            link = _tautan(wa.texts()[0])
+            yield_db_ops(monkeypatch)
+            rs = await asyncio.gather(_buat_sandi(c, link, PW1), _buat_sandi(c, link, PW2))
+            assert sorted(r.status_code for r in rs) == [200, 400]
+            rs = await asyncio.gather(*(_ulang_tautan(c, adm, cid) for _ in range(5)))
+            assert [r["status"] for r in rs].count("limited") == 3                          # 1 dari pendaftaran + 2 = 3 per jam
+    run(go())

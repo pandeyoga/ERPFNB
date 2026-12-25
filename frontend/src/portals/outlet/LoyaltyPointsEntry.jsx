@@ -307,6 +307,35 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading,
 }
 
 // ─── Phase: success ──────────────────────────────────────────────
+/** Tautan sandi member (M-289): kasir melihat terkirim atau tidak, tidak pernah tautannya. */
+function PasswordLink({ result }) {
+  const [state, setState] = useState(result.password_link || null);
+  const [busy, setBusy] = useState(false);
+  const sent = state?.status === "sent";
+  const send = async () => {
+    setBusy(true);
+    try {
+      const { data } = await api.post("/outlet/loyalty/cashier/password-link", { customer_id: result.customer.id });
+      setState(data.data);
+    } catch (err) {
+      setState({ status: "failed", message: err?.response?.data?.errors?.[0]?.message || "Tautan belum terkirim. Coba lagi." });
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-2 pt-2 border-t border-border/50 flex flex-wrap items-center gap-2 text-xs" data-testid="cashier-password-link">
+      <p className={cn("flex-1 min-w-[12rem]", !state || sent ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400")}>
+        {state?.message || "Pelanggan belum bisa masuk ke halaman member? Kirim tautan untuk membuat sandi."}
+        {state?.status === "not_configured" && " Pelanggan belum bisa masuk ke halaman member; poinnya tetap tersimpan di nomor HP ini."}
+      </p>
+      {!sent && state?.status !== "not_configured" && (
+        <Button type="button" size="sm" variant="outline" onClick={send} disabled={busy} data-testid="cashier-send-password-link">
+          {busy ? "Mengirim…" : "Kirim tautan sandi"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function SuccessPhase({ result, onNext }) {
   const tier = TIER_CONFIG[result.customer?.loyalty_tier] || TIER_CONFIG.bronze;
   return (
@@ -357,9 +386,10 @@ function SuccessPhase({ result, onNext }) {
         </div>
         {result.was_created && (
           <p className="text-xs text-muted-foreground mt-2 pt-2 border-t border-border/50">
-            Akun dibuat dengan persetujuan pelanggan. Poin tersimpan di nomor HP ini. Akun online belum aktif, jadi pelanggan belum bisa login di halaman loyalty.
+            Akun dibuat dengan persetujuan pelanggan. Poin tersimpan di nomor HP ini.
           </p>
         )}
+        {result.customer?.id && <PasswordLink result={result} />}
       </div>
 
       <Button

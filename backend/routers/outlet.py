@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.clock import to_utc_iso
 from core.db import get_db
@@ -458,7 +458,12 @@ async def cashier_add_loyalty_points(
     new_total = updated.total_points if updated else customer.total_points
     total_text = f"{new_total:,}".replace(",", ".")
 
+    # M-289: member baru membuat sandinya sendiri lewat tautan WhatsApp; kasir melihat hasilnya, bukan tautannya
+    from services import member_password
+    link = await member_password.send_link(customer.id, actor=user["id"]) if was_created else None
+
     # 4. WhatsApp notification (best-effort)
+    notified = False
     try:
         from services.whatsapp_service import send_message, is_configured
         if points_awarded > 0 and await is_configured():   # dulu tanpa await → coroutine selalu "benar"
@@ -473,8 +478,7 @@ async def cashier_add_loyalty_points(
                     f"✅ *+{points_awarded} poin* untuk transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{total_text} poin*\n\n"
-                    f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
-                    f"Akun online untuk melihat poin dan menukar reward sendiri akan menyusul."
+                    f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi."
                 )
             else:
                 msg = (
@@ -484,7 +488,7 @@ async def cashier_add_loyalty_points(
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{total_text} poin*"
                 )
-            await send_message(to=phone, text=msg)
+            notified = bool((await send_message(to=phone, text=msg) or {}).get("sent"))
     except Exception as e:
         _log.getLogger("aurora.loyalty").warning("WA notification failed: %s", e)
 
@@ -500,8 +504,21 @@ async def cashier_add_loyalty_points(
         "amount_idr": amount,
         "multiplier": multiplier,
         "was_created": was_created,
-        "notification_sent": False,  # will be True if WA configured
+        "notification_sent": notified,
+        "password_link": link,
     })
+
+
+class CashierPasswordLinkRequest(BaseModel):
+    customer_id: str = Field(..., min_length=1, max_length=64)
+
+
+@router.post("/loyalty/cashier/password-link")
+async def cashier_send_password_link(payload: CashierPasswordLinkRequest,
+                                     user: dict = Depends(require_perm("loyalty.transaction.create"))):
+    """M-289: kirim (ulang) tautan sandi ke WhatsApp member. Hanya hasilnya yang dijawab, tidak pernah tautannya."""
+    from services import member_password
+    return ok_envelope(await member_password.send_link(payload.customer_id, actor=user["id"]))
 
 
 @router.get("/loyalty/cashier/lookup")

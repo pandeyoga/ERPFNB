@@ -214,7 +214,7 @@ _ALL: tuple[Coll, ...] = (
          retention=Retention("applied_at", 365, action="delete")),
     # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py",
-                                           "services/crm_analytics_service.py")),  # analitik CRM baca-saja (P3 / G8)
+                                           "services/member_password.py", "services/crm_analytics_service.py")),  # analitik CRM baca-saja (P3 / G8)
     Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py", "services/crm_analytics_service.py")),
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),

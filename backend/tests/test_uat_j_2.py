@@ -255,6 +255,7 @@ def test_new_member_whatsapp_does_not_promise_forgot_password(db, monkeypatch):
 
     async def send(*, to, text, **_k):
         sent.append(text)
+        return {"sent": True, "status": "ok"}
     monkeypatch.setattr(whatsapp_service, "is_configured", yes)
     monkeypatch.setattr(whatsapp_service, "send_message", send)
 
@@ -265,6 +266,7 @@ def test_new_member_whatsapp_does_not_promise_forgot_password(db, monkeypatch):
             _ok(await c.post("/api/outlet/loyalty/cashier/add-points", headers=adm, json={
                 "phone": PHONE, "amount_idr": 100000, "order_ref": "S-1", "outlet_id": oid, "consent_membership": True}))
     run(go())
-    assert len(sent) == 1 and "+10 poin" in sent[0]
-    text = sent[0].lower()
+    # M-289: sandi dibuat lewat tautan (pesan pertama), bukan petunjuk di pesan poin
+    assert len(sent) == 2 and "/loyalty/password#" in sent[0] and "+10 poin" in sent[1]
+    text = sent[1].lower()
     assert "lupa password" not in text and "ubah password" not in text and "nomor hp ini" in text

@@ -464,7 +464,7 @@ const outletLoyaltyPointsTour = {
   steps: [
     { target: "[data-testid='cashier-phone-input']", title: "Cari Member", content: "Masukkan **nomor HP** member lalu cari — sistem menampilkan data & saldo poin member.", placement: "bottom", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='cashier-amount-input']", title: "Nilai Transaksi", content: "Isi **nominal belanja** — preview poin yang akan didapat muncul otomatis sesuai rule.", placement: "bottom" },
-    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Konfirmasi sukses akan ditampilkan.", placement: "top", variant: "tip" },
+    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Member baru juga dikirimi **tautan untuk membuat sandi** lewat WhatsApp; hasil kirimnya terlihat di layar ini.", placement: "top", variant: "tip" },
   ],
 };
 

@@ -205,6 +205,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         "/api/public/reservations",
         "/api/public/jobs/apply",
         "/api/loyalty/register",
+        "/api/loyalty/password/",           # M-289: lupa sandi & buat sandi dari tautan
         "/api/public/analytics/track",
         "/api/admin/cms/analytics/track",   # S-17 / R3-11: duplikat publik (tanpa login) — kuota sama dengan versi publik
         "/api/errors/client",               # S-17: laporan galat klien tanpa login
