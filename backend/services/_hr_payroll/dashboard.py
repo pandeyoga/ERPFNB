@@ -17,11 +17,11 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
     # pending (draft/awaiting) kasbon — previously only `repaying` was counted, so
     # a single draft kasbon made the KPI read 0 while the pending card showed 1.
     open_advances = await db.employee_advances.count_documents(
-        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}})
+        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "approved", "repaying"]}})
     pending_adv = await db.employee_advances.count_documents(
         {**sc, "deleted_at": None, "status": {"$in": ["draft", "awaiting_approval"]}})
     advances = await db.employee_advances.find(
-        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}}).to_list(None)
+        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "approved", "repaying"]}}).to_list(None)
     outstanding = 0          # sen (P3/F5, ADR-0012)
     for a in advances:
         sched = a.get("schedule") or []

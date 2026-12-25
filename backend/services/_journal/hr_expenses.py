@@ -39,7 +39,9 @@ async def post_for_voucher_issue(voucher: dict, *, user_id: str) -> Optional[dic
 
 
 async def post_for_voucher_redeem(voucher: dict, *, user_id: str) -> Optional[dict]:
-    """Voucher redemption: Dr Voucher Liability, Cr Voucher Breakage Income."""
+    """Voucher redemption: Dr Voucher Liability, Cr Voucher Breakage Income. Voucher yang pernah dilepas dari laporan
+    penjualan (M-462) memakai kunci sumber baru: jurnal lamanya sudah dibalik tetapi tetap ada."""
+    released = len(voucher.get("release_history") or [])
     amount = read_cents(voucher, "redeemed_amount")   # integer sen
     if amount <= 0:
         return None
@@ -50,7 +52,7 @@ async def post_for_voucher_redeem(voucher: dict, *, user_id: str) -> Optional[di
         entry_date=local_date_str(voucher.get("redeemed_at")) or today_str(),
         description=f"Voucher redeem {voucher.get('code')}",
         source_type="voucher_redeem",
-        source_id=voucher["id"],
+        source_id=f"{voucher['id']}:{released + 1}" if released else voucher["id"],
         lines=[
             {"coa_id": voucher_liab, "dr_sen": amount, "cr_sen": 0,
              "memo": f"Redeem voucher {voucher.get('code')}"},

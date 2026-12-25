@@ -15,6 +15,7 @@ import pytest
 
 from core import db as core_db
 from tests.inprocess_api import client, fresh_db, make_user, run
+from tests.kasbon import no_advance_cap
 
 # ───────────────────────────── body sah per route (bentuk payload frontend) ─────────────────────────────
 
@@ -367,6 +368,7 @@ def test_body_frontend_sah_berhasil_lewat_http(seeded):
 
     async def go():
         ids = await _seed(db)
+        await no_advance_cap()
         hdr = {"Authorization": f"Bearer {create_access_token(A['id'], {'email': A['email']})}"}
         ctx = {"kas": ids["kas"], "bank": ids["bank"], "po": ids["po"], "_coa": ids["coa"]}
         out = {}

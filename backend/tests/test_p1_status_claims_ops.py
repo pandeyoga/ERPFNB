@@ -15,6 +15,7 @@ import pytest
 
 from core import db as core_db
 from core.exceptions import ConflictError
+from tests.kasbon import cash_account, no_advance_cap, pay_advance
 from tests.race import race, yield_db_ops
 
 
@@ -69,27 +70,32 @@ async def _base(db) -> dict:
 
 # ───────────────────────────── SDM ─────────────────────────────
 
-def test_l27_advance_double_approve_disburses_once(db, monkeypatch):
+def test_l27_advance_double_approve_then_double_pay_once(db, monkeypatch):
     """L-27 / A3-19: approve kasbon ganda / dua penyetuju dulu sama-sama "mencairkan" (status & jejak saling timpa).
-    Sekarang klaim `awaiting_approval → disbursing → repaying`: 1 pencairan + 1 jurnal, sisanya 409."""
+    Sekarang 1 persetujuan tanpa uang keluar (M-357), lalu 1 pencairan `approved → disbursing → repaying` + 1 jurnal."""
     from services._hr import advances
 
     async def go():
         await _base(db)
+        await no_advance_cap()
+        await cash_account(db)
         adv = await advances.create_advance({"employee_id": "e-1", "principal": 900_000, "terms_months": 3,
                                              "advance_date": "2026-12-01", "reason": "Biaya sekolah"}, user=A)
         await advances.submit_advance_for_approval(adv["id"], user=A)
         yield_db_ops(monkeypatch)
         ok, errs = await race(advances.approve_advance(adv["id"], user=B), advances.approve_advance(adv["id"], user=C))
+        assert len(ok) == 1 and len(errs) == 1, errs
+        assert await db.journal_entries.count_documents({"source_id": adv["id"]}) == 0
+        paid, perrs = await race(pay_advance(db, adv["id"]), pay_advance(db, adv["id"], user={"id": "u-kas-2"}))
         doc = await db.employee_advances.find_one({"id": adv["id"]})
         jes = await db.journal_entries.count_documents({"source_id": adv["id"], "deleted_at": None})
-        audits = await db.audit_log.count_documents({"entity_id": adv["id"], "action": "approve"})
-        return ok, errs, doc, jes, audits
+        audits = await db.audit_log.count_documents({"entity_id": adv["id"], "action": {"$in": ["approve", "disburse"]}})
+        return ok, paid, perrs, doc, jes, audits
 
-    ok, errs, doc, jes, audits = run(go())
-    assert len(ok) == 1 and len(errs) == 1 and _is409(errs[0]), errs
+    ok, paid, errs, doc, jes, audits = run(go())
+    assert len(paid) == 1 and len(errs) == 1 and _is409(errs[0]), errs
     assert doc["status"] == "repaying" and doc["journal_entry_id"] and "claim_from" not in doc
-    assert jes == 1 and audits == 1 and doc["approved_by"] == ok[0]["approved_by"]
+    assert jes == 1 and audits == 2 and doc["approved_by"] == ok[0]["approved_by"] and doc["paid_by"] == paid[0]["paid_by"]
 
 
 def test_l27_reimbursement_decide_vs_cancel_one_wins(db, monkeypatch):

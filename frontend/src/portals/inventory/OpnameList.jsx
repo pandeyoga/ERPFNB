@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import PageHeader from "@/components/shared/PageHeader";
+import { canCount } from "./OpnameOutcome";
 
 export default function OpnameList() {
   const navigate = useNavigate();
@@ -76,7 +77,7 @@ export default function OpnameList() {
                   ariaLabel="Toko"
                 />
               )}
-              <Button onClick={() => setShowStart(true)} data-testid="opn-new" disabled={!can("outlet.opname.execute")}>
+              <Button onClick={() => setShowStart(true)} data-testid="opn-new" disabled={!canCount(can)}>
                 <Plus /> Mulai Opname
               </Button>
             </>
@@ -110,7 +111,7 @@ export default function OpnameList() {
               icon={ClipboardCheck}
               title="Belum ada sesi opname"
               description="Mulai opname untuk mengambil snapshot stok sistem, lalu hitung stok fisik."
-              action={can("outlet.opname.execute") ? (
+              action={canCount(can) ? (
                 <Button onClick={() => setShowStart(true)} data-testid="opn-empty-new"><Plus /> Mulai Opname</Button>
               ) : null}
             />

@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.enums import OpnameStatus
 from core.security import scoped_outlet_ids
 from services._inventory import movement_types as MT
 
@@ -108,7 +109,7 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
             cost[(m["outlet_id"], m["item_id"])] = float(m["unit_cost"])
     method = "mutasi keluar tercatat"
     ops = {}
-    async for s in db.opname_sessions.find({"deleted_at": None, "status": {"$in": ["approved", "posted", "completed", "submitted"]},
+    async for s in db.opname_sessions.find({"deleted_at": None, "status": {"$in": list(OpnameStatus.BOOKED)},
                                             "opname_date": {"$gte": (date.fromisoformat(start) - timedelta(days=3)).isoformat(),
                                                             "$lte": (date.fromisoformat(end) + timedelta(days=3)).isoformat()}, **oq},
                                            {"_id": 0}).sort("opname_date", 1):

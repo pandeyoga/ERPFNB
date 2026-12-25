@@ -279,7 +279,7 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
-async def _load_scoped(id_: str, user: Optional[dict]) -> dict:
+async def load_sales_in_scope(id_: str, user: Optional[dict]) -> dict:
     """Fetch a daily_sales record and enforce the caller's outlet scope (no cross-outlet IDOR)."""
     db = get_db()
     s = await db.daily_sales.find_one({"id": id_, "deleted_at": None})
@@ -337,7 +337,7 @@ async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[floa
                              no_sales_reason: Optional[str] = None) -> dict:
     """Ajukan ke Finance. `grand_total` = nominal yang tampil di layar pengaju (opsional untuk klien lama)."""
     db = get_db()
-    s = await _load_scoped(id_, user)
+    s = await load_sales_in_scope(id_, user)
     if s["status"] not in ("draft", "rejected"):
         raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa submit")
     from services.daily_close_service import assert_day_open
@@ -348,7 +348,7 @@ async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[floa
     res = await db.daily_sales.update_one(
         {"id": id_, "status": {"$in": ["draft", "rejected"]}, "deleted_at": None, "updated_at": s.get("updated_at")},
         {"$set": {"status": "submitted", "submitted_at": _now(), "submitted_by": user["id"], "updated_at": _now(),
-                  "rejected_reason": None, "no_sales": bool(no_sales), "no_sales_reason": reason if no_sales else None}},
+                  "rejected_reason": None, "reopened_reason": None, "no_sales": bool(no_sales), "no_sales_reason": reason if no_sales else None}},
     )
     if not res.modified_count:
         raise ConflictError("Daily sales berubah atau sudah disubmit oleh proses lain. Muat ulang, periksa, lalu ajukan lagi.")
@@ -362,7 +362,7 @@ _VALIDATING_STALE_SEC = 300  # a crashed validation releases its claim after 5 m
 
 async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     db = get_db()
-    s = await _load_scoped(id_, user)
+    s = await load_sales_in_scope(id_, user)
     if s["status"] == "validated":
         raise ConflictError("Daily sales sudah divalidasi")
     if s["status"] not in ("submitted", "validating"):
@@ -394,6 +394,9 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     # FIN-03: claim the voucher atomically BEFORE posting (one voucher = one daily sales)
     claimed = False
     try:
+        if s.get("reopen_history"):
+            await _release_dropped_vouchers(db, s, user=user)
+
         async def post():
             return await journal_service.post_for_daily_sales(s, user_id=user["id"])
         if s.get("voucher_type") == "company":      # M-277: voucher perusahaan terpakai + jurnalnya terbit bersama penjualan
@@ -406,7 +409,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     except Exception:
         # Release only what this request took, and only when no JE exists for the record.
         posted = await db.journal_entries.find_one(
-            {"source_type": "sales", "source_id": id_, "deleted_at": None}, {"_id": 1})
+            {"source_type": "sales", "source_id": journal_service.sales_source_id(s), "deleted_at": None}, {"_id": 1})
         if claimed and not posted:
             await db.redemptions.update_one(
                 {"voucher_code": s["voucher_code"], "claimed_reference_id": id_},
@@ -445,7 +448,7 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
         return 0.0
     from services.voucher_service import COMPANY, validate_voucher, get_voucher_rules
     v = await validate_voucher(code, outlet_id=outlet_id, sales_date=sales_date,
-                               customer_phone=payload.get("customer_phone"), for_discount=True)
+                               customer_phone=payload.get("customer_phone"), for_discount=True, held_by=exclude_id)
     if not v.get("valid"):
         raise ValidationError(f"Voucher tidak bisa dipakai: {v.get('message')}", field="voucher_code")
     payload["voucher_type"] = v["voucher_type"]
@@ -480,7 +483,19 @@ async def _claim_voucher(db, code: str, daily_sales_id: str, outlet_id: str) -> 
     raise ValidationError(f"Voucher {code} sudah dipakai/kadaluarsa — hapus voucher lalu submit ulang")
 
 
-async def _sales_notice_recipients(s: dict, *, exclude: str) -> list[str]:
+async def _release_dropped_vouchers(db, s: dict, *, user: dict) -> None:
+    """M-462: laporan yang dibuka kembali tetap memegang vouchernya sampai disahkan lagi. Kode yang dihapus atau diganti saat
+    diperbaiki baru dilepas di sini, supaya pelanggan bisa memakainya lagi."""
+    await db.redemptions.update_many(
+        {"claimed_reference_type": "daily_sales", "claimed_reference_id": s["id"], "status": "claimed",
+         "voucher_code": {"$ne": s.get("voucher_code")}},
+        {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None,
+                  "updated_at": _now()}})
+    from services._hr.voucher import release_from_sales
+    await release_from_sales(s, user=user)
+
+
+async def sales_notice_recipients(s: dict, *, exclude: str) -> list[str]:
     """Penerima kabar untuk toko (M-236): pengisi & pengaju laporan + pengguna berizin mengajukan yang ditugaskan di toko
     itu. Tidak ada yang ditugaskan khusus → siapa pun yang lingkupnya mencakup toko itu (kabar tidak boleh hilang)."""
     from core.security import outlet_in_scope, users_with_any_perm
@@ -494,7 +509,7 @@ async def _sales_notice_recipients(s: dict, *, exclude: str) -> list[str]:
 
 async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
     db = get_db()
-    s = await _load_scoped(id_, user)
+    s = await load_sales_in_scope(id_, user)
     reason = (reason or "").strip()
     if not reason:
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
@@ -502,7 +517,7 @@ async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
     notice = {"type": "warn", "title": f"Penjualan {date_label(s.get('sales_date'))} ditolak Finance: {outlet.get('name') or 'toko'}",
               "body": f"Alasan: {reason}. Nominal {_rp(read_cents(s, 'grand_total'))}. Perbaiki lalu ajukan ulang.",
               "link": f"/outlet/daily-sales/{id_}/edit", "source_type": "daily_sales", "source_id": id_}
-    recipients = await _sales_notice_recipients(s, exclude=user["id"])
+    recipients = await sales_notice_recipients(s, exclude=user["id"])
 
     async def _write() -> list[str]:
         res = await db.daily_sales.update_one(
@@ -522,7 +537,7 @@ async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
 
 
 async def get_daily_sales(id_: str, *, user: Optional[dict] = None) -> dict:
-    return serialize(await _load_scoped(id_, user))
+    return serialize(await load_sales_in_scope(id_, user))
 
 
 async def daily_sales_detail(id_: str, *, user: dict) -> dict:
@@ -896,10 +911,9 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         _logging.getLogger("aurora.forecast_guard").exception("guard pre-check failed for UP")
 
     from utils.number_series import next_doc_no
-    doc_no = await next_doc_no("UP")
     doc = {
         "id": str(uuid.uuid4()),
-        "doc_no": doc_no,
+        "doc_no": None,         # diisi sesudah lolos cek anggaran
         "outlet_id": outlet_id,
         "purchase_date": payload["purchase_date"],
         "vendor_id": payload.get("vendor_id"),
@@ -918,7 +932,12 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
-    await db.urgent_purchases.insert_one(doc)
+    from services import outlet_budget_service
+    async with outlet_budget_service.spend_lock(outlet_id):         # M-082: belanja mendadak ikut memakai anggaran toko
+        outlet_budget_service.ensure_allowed(await outlet_budget_service.check_purchase(
+            outlet_id=outlet_id, bucket="other", amount_c=total_c, on_date=payload["purchase_date"], noun="Belanja ini"))
+        doc["doc_no"] = await next_doc_no("UP")
+        await db.urgent_purchases.insert_one(doc)
     await upload_service.link_receipt(doc["receipt_url"], source_type="urgent_purchase", source_id=doc["id"], user=user)
     await audit_log(user_id=user["id"], entity_type="urgent_purchase",
                     entity_id=doc["id"], action="create")
@@ -931,7 +950,7 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
                 verdict=pre_check_verdict,
                 source_type="urgent_purchase",
                 source_id=doc["id"],
-                source_doc_no=doc_no,
+                source_doc_no=doc["doc_no"],
                 reason=forecast_guard_reason,
                 user_id=user["id"],
             )
@@ -1077,7 +1096,9 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
     from services._reservation.reports import pending_count
     scope = scope_filter.get("outlet_id")                       # {} = semua toko | id | {"$in": [...]}
-    pending_res = await pending_count(None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope])
+    outlets = None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope]
+    pending_res = await pending_count(outlets)
+    from services._inventory.transfer_shortage import incoming_count
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
@@ -1085,6 +1106,7 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
         "pending_reservation_count": pending_res,
+        "incoming_transfer_count": await incoming_count(outlets),      # M-196: barang dalam perjalanan ke toko ini
     }
 
 

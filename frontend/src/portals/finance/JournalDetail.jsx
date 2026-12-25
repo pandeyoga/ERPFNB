@@ -153,6 +153,17 @@ export default function JournalDetail() {
         />
       </div>
 
+      {/* M-467: jurnal Payment dibalik lewat pembatalan Payment-nya, disahkan orang kedua */}
+      {["payment_request", "payment_run"].includes(je.source_type) && !je.reversed && can("finance.journal_entry.reverse") && (
+        <p className="text-sm text-muted-foreground" data-testid="je-detail-payment-hint">
+          Jurnal pembayaran dibalik dari dokumennya: buka{" "}
+          <Link className="text-primary hover:underline" data-testid="je-detail-payment-link"
+            to={`/finance/${je.source_type === "payment_run" ? "payment-runs" : "payments"}/${je.source_id}`}>
+            {je.source_type === "payment_run" ? "payment run-nya, pilih Payment yang salah" : "Payment-nya"}
+          </Link>, lalu pilih Ajukan pembatalan.
+        </p>
+      )}
+
       {/* L-40 / A1-28: jurnal yang dibalik tetap berstatus posted + flag `reversed` (status "reversed" tidak pernah ditulis) */}
       {je.reversed && (
         <div className="glass-card p-4 border-l-4 border-amber-500 text-sm" data-testid="je-detail-reversed-banner">

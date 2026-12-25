@@ -14,16 +14,17 @@ from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents, sum_cents
-from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load_scoped
+from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, has_group_scope, load_scoped
 
 from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
-from services._approval.constants import ENTITY_FILTERS
-from services._approval.evaluator import compute_amount, evaluate
+from services._approval.constants import ENTITY_FILTERS, EXECUTIVE, FINANCE_MANAGER, OWNER, entity_view
+from services._approval.evaluator import compute_amount, evaluate, unknown_prices
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
+from services._inventory.notices import rp
 from services._inventory.units import fmt_qty
-from services._outlet_budget._common import pr_estimate_sen, pr_line_price
+from services._outlet_budget._common import pr_estimate_sen
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
 _LEGACY_AMOUNT_FIELD = {
@@ -35,6 +36,11 @@ _LEGACY_AMOUNT_FIELD = {
     "credit_note": "total",
     "petty_cash": "amount",
     "urgent_purchase": "total",
+    "ar_invoice_send": "total_amount",
+    "stock_opname": "variance_abs_value",
+    "stock_waste": "total_value",
+    "transfer_shortage": "shortage_value",
+    "payment_cancellation": "amount",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -43,7 +49,7 @@ SELF_SERVICE_TYPES = ("reimbursement", "overtime")
 
 def scope_fields(entity_type: str) -> tuple[str, ...]:
     """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
-    return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
+    return ("from_outlet_id", "to_outlet_id") if entity_type in ("stock_transfer", "transfer_shortage") else ("outlet_id",)
 
 
 def _leave_name(d: dict) -> str:
@@ -60,6 +66,21 @@ def _adjustment_summary(d: dict) -> str:
     return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
 
 
+def _opname_summary(d: dict) -> str:
+    """"Selisih 4 barang: lebih Rp 100.000, kurang Rp 700.000" — nominal antrean adalah jumlah keduanya (M-187)."""
+    off = sum(1 for ln in d.get("lines") or [] if ln.get("counted_qty") is not None and abs(float(ln.get("variance") or 0)) >= 0.001)
+    return (f"Selisih {off} barang: lebih {rp(read_cents(d, 'variance_gain_value'))}, "
+            f"kurang {rp(read_cents(d, 'variance_loss_value'))}")
+
+
+def _shortage_summary(d: dict) -> str:
+    """"Kurang: Kopi 2 kg. Alasan: pecah di jalan" (M-197)."""
+    short = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln['qty_short'])} {ln.get('unit') or ''}".strip()
+             for ln in d.get("lines") or [] if float(ln.get("qty_short") or 0) > 0]
+    more = f" dan {len(short) - 3} barang lain" if len(short) > 3 else ""
+    return f"Kurang: {', '.join(short[:3])}{more}. Alasan: {d.get('shortage_reason') or '-'}"
+
+
 def _pr_summary(d: dict) -> str:
     """"Daging Sapi 5.000 kg, Beras 500 g" + barang yang harganya belum diketahui (B-3: nominalnya belum lengkap)."""
     lines = [ln for ln in d.get("lines") or [] if isinstance(ln, dict)]
@@ -67,8 +88,7 @@ def _pr_summary(d: dict) -> str:
                      for ln in lines[:3])
     if len(lines) > 3:
         text += f", dan {len(lines) - 3} barang lain"
-    unpriced = [ln.get("item_name") or ln.get("name") or "barang" for ln in lines if pr_line_price(ln) == 0]
-    if unpriced:
+    if unpriced := unknown_prices("purchase_request", d):
         text += f". Harga belum diketahui: {', '.join(unpriced[:3])}" + (
             f" dan {len(unpriced) - 3} lainnya" if len(unpriced) > 3 else "")
     return text
@@ -225,6 +245,37 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: f"/inventory/transfers/{d.get('id')}",
         "secondary": "outlet_id",
     },
+    # Persediaan toko (M-187, M-194, M-197): diputus modul persediaan sendiri, tanpa matriks
+    "stock_opname": {
+        "collection": "opname_sessions",
+        "statuses": ["awaiting_approval"],
+        "status_field": "status",
+        "amount_label": "Selisih",
+        "summary": _opname_summary,
+        "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('opname_date') or '')}",
+        "link": lambda d: f"/inventory/opname/{d.get('id')}",
+        "secondary": "outlet_id",
+    },
+    "stock_waste": {
+        "collection": "adjustments",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nilai",
+        "summary": _adjustment_summary,
+        "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('adjustment_date') or '')}",
+        "link": lambda d: f"/outlet/inventory/waste?id={d.get('id')}",
+        "secondary": "outlet_id",
+    },
+    "transfer_shortage": {
+        "collection": "transfers",
+        "statuses": ["awaiting_approval"],
+        "status_field": "shortage_status",
+        "amount_label": "Nilai kurang",
+        "summary": _shortage_summary,
+        "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
+        "link": lambda d: f"/inventory/transfers/{d.get('id')}",
+        "secondary": "to_outlet_id",
+    },
     "ar_invoice": {
         "collection": "ar_invoices",
         "statuses": ["submitted", "awaiting_approval"],
@@ -233,6 +284,32 @@ ENTITY_QUERY_PROFILES = {
         "describe": lambda d: d.get("invoice_no") or (d.get("id", "")[:8]),
         "link": lambda d: "/finance/ar?tab=ar-invoices",
         "secondary": "customer_name",
+    },
+    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim. Tidak ada "tolak": draf diperbaiki pembuatnya
+    "ar_invoice_send": {
+        "collection": "ar_invoices",
+        "statuses": ["draft"],
+        "status_field": "status",
+        "amount_label": "Total Invoice",
+        "describe": lambda d: f"{d.get('invoice_no')} · {d.get('customer_name') or ''}".rstrip(" ·"),
+        "summary": lambda d: f"Tanggal invoice {date_label(d.get('invoice_date'))}, jatuh tempo {date_label(d.get('due_date'))}",
+        "link": lambda d: "/finance/ar?tab=ar-invoices",
+        "secondary": "customer_name",
+        "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
+        "approve_label": "Kirim invoice",
+        "can_reject": False,
+    },
+    # M-467: Payment yang sudah dibayar diajukan batal; orang kedua yang berhak menyetujui Payment mengesahkan
+    "payment_cancellation": {
+        "collection": "payment_requests",
+        "statuses": ["submitted"],
+        "status_field": "cancellation_status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · {d.get('description') or ''}".rstrip(" ·"),
+        "summary": lambda d: f"Dibayar {date_label(d.get('payment_date'))}. Alasan dibatalkan: {d.get('cancellation_reason')}",
+        "link": lambda d: f"/finance/payments/{d.get('id')}",
+        "secondary": "outlet_id",
+        "approve_label": "Sahkan pembatalan",
     },
 }
 
@@ -252,7 +329,12 @@ QUEUE_ENTITY_LABELS = {
     "petty_cash":        "Kas Kecil",
     "urgent_purchase":   "Urgent Purchase",
     "stock_transfer":    "Stock Transfer",
+    "stock_opname":      "Selisih Opname",
+    "stock_waste":       "Bahan Terbuang",
+    "transfer_shortage": "Kiriman Kurang",
     "ar_invoice":        "AR Invoice",
+    "ar_invoice_send":   "Kirim AR Invoice",
+    "payment_cancellation": "Pembatalan Payment",
 }
 
 
@@ -274,7 +356,12 @@ def default_required_perms(entity_type: str) -> list[str]:
         "petty_cash":       ["finance.payment.approve", "outlet.daily_sales.validate"],
         "urgent_purchase":  ["finance.payment.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
+        "stock_opname":     ["inventory.opname.approve"],
+        "stock_waste":      ["outlet.waste.approve"],
+        "transfer_shortage": ["inventory.transfer.approve_loss"],
         "ar_invoice":       ["finance.payment.approve"],
+        "ar_invoice_send":  ["finance.ar.send"],
+        "payment_cancellation": [*FINANCE_MANAGER, *EXECUTIVE, *OWNER],    # penyetuju di matriks Payment bawaan
     }.get(entity_type, [])
 
 
@@ -319,6 +406,8 @@ async def document_amount(entity_type: str, entity_id: str, user: dict) -> Optio
     except NotFoundError:
         return None
     entity = serialize(doc)
+    if unknown_prices(entity_type, entity):         # M-126: sebagian harga belum diketahui → nominalnya tidak diketahui
+        return None
     return compute_amount(entity_type, entity) or legacy_amount(entity_type, entity) or None
 
 
@@ -373,6 +462,39 @@ async def _parties(rows: list[tuple[dict, dict]]) -> None:
         item["requested_by_name"] = users.get(maker_of(e))
 
 
+def _voucher_out(d: dict) -> Optional[dict]:
+    return {"account_id": d.get("account_id"), "amount": d.get("total")} if d.get("direction") == "out" else None
+
+
+def _transfer_out(d: dict) -> dict:
+    from services.cash_bank_service import transfer_out
+    return {"account_id": d.get("from_account_id"), "amount": transfer_out(d)}
+
+
+def _note_out(d: dict) -> dict:
+    from services.credit_note_service import refund_out
+    return {"account_id": refund_out(d), "amount": d.get("total")}
+
+
+def _payment_out(d: dict) -> dict:
+    from services.payment_service import funds_source
+    return funds_source(d)
+
+
+# M-019: dokumen yang mengeluarkan uang dari rekening saat (atau sesudah) disetujui → {account_id, amount}
+_MONEY_OUT = {"payment_request": _payment_out, "cash_voucher": _voucher_out, "fund_transfer": _transfer_out,
+              "credit_note": _note_out}
+
+
+async def attach_funds(rows: list[dict], user: dict) -> list[dict]:
+    """Isi `funds` (saldo buku rekening bila uangnya keluar) pada baris antrean yang akan ditampilkan."""
+    from services.cash_bank_service import funds_statuses
+    todo = [r for r in rows if r.get("money_out")]
+    for r, st in zip(todo, await funds_statuses([r["money_out"] for r in todo], user=user) if todo else []):
+        r["funds"] = st
+    return rows
+
+
 async def build_queue(
     user: Optional[dict],
     *,
@@ -403,12 +525,12 @@ async def build_queue(
     rows: list[tuple[dict, dict]] = []           # (baris antrean, dokumennya)
     for et in types:
         profile = ENTITY_QUERY_PROFILES.get(et)
-        if not profile:
+        if not profile or (profile.get("group_only") and user is not None and not has_group_scope(user)):
             continue
         sf = profile.get("status_field", "status")
         q = {**ENTITY_FILTERS.get(et, {}), "deleted_at": None, sf: {"$in": profile["statuses"]}}
         async for d in db[profile["collection"]].find(q, {"_id": 0}).sort("created_at", -1).limit(500):
-            entity = serialize(d)
+            entity = entity_view(et, serialize(d))
             if user is not None and not is_super and not doc_in_scope(user, entity, scope_fields(et)):
                 continue                                    # S-09: dokumen toko di luar lingkup pengguna
             try:
@@ -427,7 +549,8 @@ async def build_queue(
                 continue
 
             entity_amount = _total(et, entity, state)
-            if min_amount is not None and entity_amount < min_amount:
+            unknown = bool(unknown_prices(et, entity))         # M-126: nilainya bisa berapa pun → jangan tersaring
+            if min_amount is not None and entity_amount < min_amount and not unknown:
                 continue
             if outlet_only and user_outlets:
                 ent_outlet = entity.get("outlet_id")
@@ -444,6 +567,7 @@ async def build_queue(
                 "label": QUEUE_ENTITY_LABELS.get(et, et),
                 "link": profile["link"](entity),
                 "amount": entity_amount or None,
+                "amount_unknown": unknown,
                 "days_count": entity.get("days_count"),
                 "amount_label": profile["amount_label"],
                 "tier_label": (state.get("tier") or {}).get("label"),
@@ -463,6 +587,9 @@ async def build_queue(
                 # M-109/M-100: untuk dialog konfirmasi — tahap sesudah ini & akibat menyetujui tahap bawah
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
+                "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
+                "can_reject": profile.get("can_reject", True),
+                "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))
     await _parties(rows)
     out = [item for item, _ in rows]

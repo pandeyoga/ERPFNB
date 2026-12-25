@@ -323,8 +323,8 @@ def test_l35_transfer_kirim_dalam_perjalanan_terima_dengan_selisih(db):
         assert t["status"] == "in_transit" and t["total_value"] == 48_000
         assert (await _bal(db, "o1", "beras"))["value"] == 192_000
         with pytest.raises(ValidationError):                       # terima lebih dari kirim
-            await inv.receive_transfer(t["id"], user=A, lines=[{"line_index": 0, "qty_received": 5}])
-        r = await inv.receive_transfer(t["id"], user=A, lines=[{"line_index": 0, "qty_received": 3}])
+            await inv.receive_transfer(t["id"], user=B, lines=[{"line_index": 0, "qty_received": 5}])
+        r = await inv.receive_transfer(t["id"], user=B, lines=[{"line_index": 0, "qty_received": 3}], reason="pecah di jalan")
         ln = r["lines"][0]
         assert r["status"] == "received" and (ln["qty_received"], ln["qty_short"], ln["short_value"]) == (3, 1, 12_000)
         assert r["shortage_value"] == 12_000
@@ -335,7 +335,7 @@ def test_l35_transfer_kirim_dalam_perjalanan_terima_dengan_selisih(db):
         assert sum(x["cr"] for x in je["lines"] if x["coa_id"] == transit) == 48_000
         assert sum(x["dr"] for x in je["lines"] if x["coa_id"] == loss) == 12_000
         with pytest.raises(ConflictError):
-            await inv.receive_transfer(t["id"], user=A)
+            await inv.receive_transfer(t["id"], user=B)
     run(go())
 
 
@@ -360,7 +360,7 @@ def test_l35_batal_transfer_dalam_perjalanan_kembali_ke_asal(db):
             net += sum(x["dr"] - x["cr"] for x in je["lines"] if x["coa_id"] == transit)
         assert net == 0
         with pytest.raises(ConflictError):
-            await inv.receive_transfer(t["id"], user=A)
+            await inv.receive_transfer(t["id"], user=B)
     run(go())
 
 
@@ -374,7 +374,7 @@ def test_l35_terima_transfer_bersamaan_hanya_sekali(db, monkeypatch):
                                        "lines": [{"item_id": "beras", "qty": 2}]}, user=A)
         await inv.send_transfer(t["id"], user=A)
         yield_db_ops(monkeypatch)
-        ok, errs = await race(*(inv.receive_transfer(t["id"], user=A) for _ in range(4)))
+        ok, errs = await race(*(inv.receive_transfer(t["id"], user=B) for _ in range(4)))
         assert len(ok) == 1 and len(errs) == 3
         assert await _ledger(db, "o2", "beras") == (2, 20_000)
     run(go())

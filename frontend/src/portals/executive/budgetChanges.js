@@ -3,7 +3,7 @@
 import { fmtRp } from "@/lib/format";
 import { BUCKETS } from "@/lib/outletBudgetApi";
 
-const FIELDS = [...BUCKETS.map((b) => [`${b}_budget`, b.toUpperCase()]), ["combined_budget", "Gabungan"]];
+const FIELDS = [...BUCKETS.map((b) => [`${b}_budget`, b.toUpperCase()]), ["other_budget", "Lain"], ["combined_budget", "Gabungan"]];
 const MODE = { per_bucket: "Per-Bucket", combined: "Gabungan" };
 const JUMP = 5; // naik/turun ≥ 5 kali lipat → minta periksa jumlah nolnya
 
@@ -30,7 +30,8 @@ export function budgetChanges(outlets, saved, budgets) {
     });
     if (!lines.length) return [];
     const item = { outlet_id: ol.id, brand_id: ol.brand_id, budget_mode: modeOf(after) };
-    FIELDS.forEach(([key]) => { item[key] = num(after, key); });
+    // "Lain" yang tidak diketahui tidak dikirim: server mempertahankan yang sudah ada
+    FIELDS.forEach(([key]) => { if (key !== "other_budget" || after[key] != null) item[key] = num(after, key); });
     return [{ outlet: ol, item, lines }];
   });
 }

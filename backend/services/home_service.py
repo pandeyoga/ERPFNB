@@ -60,7 +60,8 @@ async def _rejected_sales_items(user: dict, perms: set[str]) -> list[dict]:
         reason = reason if len(reason) <= 120 else reason[:119] + "…"
         items.append({"id": f"sales_rejected_{r['id']}", "count": 1, "tone": "danger",
                       "path": f"/outlet/daily-sales/{r['id']}/edit",
-                      "label": f"Penjualan {date_label(r['sales_date'])} {names.get(r['outlet_id']) or 'toko'} ditolak — perbaiki"
+                      "label": f"Penjualan {date_label(r['sales_date'])} {names.get(r['outlet_id']) or 'toko'} "
+                               + ("dibuka kembali Finance — perbaiki" if r.get("reopened_reason") else "ditolak — perbaiki")
                                + (f": {reason}" if reason else "")})
     rest = len(rows) - _MAX_REJECTED
     if rest > 0:
@@ -76,10 +77,11 @@ async def _inventory_items(user: dict, perms: set[str]) -> list[dict]:
     if _has(perms, "inventory.transfer.receive"):
         from services import inventory_service
         rows, _ = await inventory_service.list_transfers(outlet_ids=scope, status="in_transit", per_page=200)
-        rows = [t for t in rows if outlet_in_scope(user, t.get("to_outlet_id"))]
+        rows = [t for t in rows if outlet_in_scope(user, t.get("to_outlet_id"))
+                and user["id"] not in (t.get("created_by"), t.get("sent_by"))]       # M-196: diterima orang lain
         if rows:
             path = f"/inventory/transfers/{rows[0]['id']}" if len(rows) == 1 else "/inventory/transfers"
-            items.append({"id": "transfers_in_transit", "label": f"{len(rows)} transfer dalam perjalanan, belum diterima",
+            items.append({"id": "transfers_in_transit", "label": f"{len(rows)} kiriman dalam perjalanan ke toko Anda, belum diterima",
                           "count": len(rows), "path": path, "tone": "warning"})
     if _has(perms, "inventory.balance.read"):
         from services._inventory import batches

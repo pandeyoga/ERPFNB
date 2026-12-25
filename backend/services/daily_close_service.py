@@ -41,6 +41,8 @@ async def _sales_check(outlet_id: str, date_str: str) -> dict:
                 "sales_id": None, "sales_status": None}
     sub_status = s.get("status")
     label = _SALES_LABELS.get(sub_status, f"Status: {sub_status}")
+    if s.get("reopened_reason") and sub_status in ("draft", "rejected"):      # M-462
+        label = "Dibuka kembali Finance, perbaiki lalu ajukan ulang"
     if sub_status != "validated" and s.get("rejected_reason"):
         label += f" (alasan: {s['rejected_reason']})"
     return {
@@ -359,6 +361,16 @@ async def get_record(record_id: str) -> dict:
     return serialize(rec)
 
 
+async def reopen_day(outlet_id: str, date_str: str, *, reason: str, user: dict) -> int:
+    """Buka semua tutup hari yang masih berlaku untuk toko + tanggal ini (POS-10: duplikat lama ikut dibuka). → jumlahnya.
+    Dipakai admin (`reopen`) dan pembukaan kembali penjualan oleh manajer keuangan (M-462)."""
+    res = await get_db().daily_close_records.update_many(
+        {"outlet_id": outlet_id, "close_date": date_str, "deleted_at": None, "status": {"$ne": "reopened"}},
+        {"$set": {"status": "reopened", "reopened_reason": reason, "reopened_by": user.get("id"),
+                  "reopened_at": _now_iso(), "updated_at": _now_iso()}})
+    return res.modified_count
+
+
 async def reopen(record_id: str, *, reason: str, user: dict) -> dict:
     """Reopen a closed daily close (super admin / manager only)."""
     db = get_db()
@@ -371,14 +383,7 @@ async def reopen(record_id: str, *, reason: str, user: dict) -> dict:
     if not (reason or "").strip():
         raise ValidationError("Alasan reopen wajib diisi", field="reason")
     # DUP-14: reopen keeps the record as history (status), it is not deleted.
-    # POS-10: reopen every live close of that outlet+day (legacy duplicates kept the day frozen).
-    res = await db.daily_close_records.update_many(
-        {"outlet_id": rec.get("outlet_id"), "close_date": rec.get("close_date"),
-         "deleted_at": None, "status": {"$ne": "reopened"}},
-        {"$set": {"status": "reopened", "reopened_reason": reason.strip(),
-                  "reopened_by": user.get("id"), "reopened_at": _now_iso(), "updated_at": _now_iso()}},
-    )
-    if not res.modified_count:
+    if not await reopen_day(rec.get("outlet_id"), rec.get("close_date"), reason=reason.strip(), user=user):
         raise ValidationError("Daily close ini sudah dibuka kembali sebelumnya")
     await audit_log(
         user_id=user.get("id"), entity_type="daily_close", entity_id=record_id,

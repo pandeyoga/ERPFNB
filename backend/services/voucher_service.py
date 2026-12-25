@@ -55,15 +55,15 @@ def _parse_float(val: Optional[str]) -> Optional[float]:
 
 async def validate_voucher(code: str, *, outlet_id: Optional[str] = None, sales_date: Optional[str] = None,
                            customer_phone: Optional[str] = None, for_discount: bool = False,
-                           voucher_type: Optional[str] = None) -> dict:
+                           voucher_type: Optional[str] = None, held_by: Optional[str] = None) -> dict:
     """Periksa satu kode di kedua jenis voucher (M-277): voucher member (hadiah poin) dan voucher terbitan perusahaan, yang
     berlaku di semua toko. Bentuk jawaban = `_validate_member` + `voucher_type`. Kode yang bisa dipakai di dua jenis
     sekaligus → `ambiguous`; kasir memilih lewat `voucher_type`."""
-    company = None if voucher_type == MEMBER else await _validate_company(code, on=sales_date or today_str())
+    company = None if voucher_type == MEMBER else await _validate_company(code, on=sales_date or today_str(), held_by=held_by)
     if voucher_type == COMPANY:
         return company or _not_found(code)
     member = await _validate_member(code, outlet_id=outlet_id, sales_date=sales_date, customer_phone=customer_phone,
-                                    for_discount=for_discount)
+                                    for_discount=for_discount, held_by=held_by)
     member["voucher_type"] = MEMBER
     if not company or (member["valid"] and not company["valid"]):
         return member
@@ -81,15 +81,16 @@ def _not_found(code: str) -> dict:
             "customer_id": None, "message": f"Kode voucher '{(code or '').strip().upper()}' tidak ditemukan"}
 
 
-async def _validate_company(code: str, *, on: str) -> Optional[dict]:
+async def _validate_company(code: str, *, on: str, held_by: Optional[str] = None) -> Optional[dict]:
     """Voucher terbitan perusahaan dalam bentuk jawaban `validate_voucher`; None bila kodenya tidak ada. Nilainya sudah
     dijanjikan di vouchernya, jadi tidak dipotong batas `max_discount_amount` (batas itu untuk hadiah member)."""
     v = await company_vouchers.find_by_code(code)
     if not v:
         return None
     benefit = reward_benefit("voucher", "fixed", cents_to_float(read_cents(v, "value")))
-    problem = await company_vouchers.why_unusable(v, on=on)
-    if not problem:
+    held = bool(held_by) and v["status"] == "redeemed" and v.get("redeemed_ref") == held_by      # M-462, lihat `held_by` di bawah
+    problem = None if held else await company_vouchers.why_unusable(v, on=on)
+    if not problem and not held:
         in_sales = await outlet_reads.voucher_in_sales_message(v["code"])
         problem = ("used", in_sales) if in_sales else None
     return {"valid": not problem, "status": problem[0] if problem else "valid", "voucher_type": COMPANY, **benefit,
@@ -104,6 +105,7 @@ async def _validate_member(
     sales_date: Optional[str] = None,
     customer_phone: Optional[str] = None,
     for_discount: bool = False,
+    held_by: Optional[str] = None,
 ) -> dict:
     """Validasi kode hadiah loyalty (Voucher Redemption & Daily Sales).
     
@@ -114,6 +116,7 @@ async def _validate_member(
         customer_phone: Optional customer phone untuk validasi customer-bound voucher
         for_discount: True = dipakai sebagai potongan harga (Daily Sales): kode barang/menu dan voucher yang nilainya
             belum diatur dijawab `not_allowed`
+        held_by: id Daily Sales yang sedang diperbaiki. Voucher yang sudah dipakai laporan itu sendiri tetap sah (M-462)
     
     Returns:
         {
@@ -150,6 +153,9 @@ async def _validate_member(
     if not redemption:
         return _not_found(code_clean)
     
+    # M-462: laporan yang dibuka kembali tetap memegang vouchernya, juga bila masa berlakunya lewat sementara diperbaiki
+    held = bool(held_by) and redemption.get("status") == "claimed" and redemption.get("claimed_reference_id") == held_by
+
     # Check status
     if redemption.get("status") == "expired":
         return {
@@ -163,7 +169,7 @@ async def _validate_member(
             "message": _member_expired(redemption),
         }
     
-    if redemption.get("status") == "claimed":
+    if redemption.get("status") == "claimed" and not held:
         return {
             "valid": False,
             "status": "used",
@@ -177,7 +183,7 @@ async def _validate_member(
     
     # Check expiry date (handle both datetime objects and ISO strings)
     expires_at = redemption.get("expires_at")
-    if expires_at:
+    if expires_at and not held:
         try:
             if isinstance(expires_at, datetime):
                 expiry_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)

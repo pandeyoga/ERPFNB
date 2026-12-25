@@ -10,13 +10,14 @@ import { AlertTriangle, Store } from "lucide-react";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { isReopened } from "@/components/shared/salesReopen";
+import { fmtDate, fmtDateTime, fmtRp } from "@/lib/format";
 
 export const validateConfirm = (ds, outletName) => ({
   title: ds.no_sales ? "Validasi laporan tanpa penjualan?" : `Validasi penjualan ${fmtRp(ds.grand_total || 0)}?`,
   description: `${outletName || "Toko"} · ${fmtDate(ds.sales_date)}\n${ds.no_sales
     ? `Toko menyatakan tidak ada penjualan: ${ds.no_sales_reason || "tanpa alasan"}. Tidak ada jurnal yang dibuat.`
-    : "Jurnal akan dibuat dari nominal ini, dan laporan tidak bisa diubah lagi oleh toko."}`,
+    : "Jurnal akan dibuat dari nominal ini, dan toko tidak bisa mengubahnya lagi kecuali manajer keuangan membukanya kembali."}`,
   confirmText: "Validasi", destructive: false, testId: "ds-validate-dialog",
 });
 
@@ -53,7 +54,17 @@ export default function DailySalesBreakdown({ ds, paymentName, loading = false }
       )}
       {ds.rejected_reason && (
         <div className="glass-card border-l-4 border-red-500 p-3 text-sm" data-testid="ds-rejected-note">
-          <strong className="text-red-700 dark:text-red-400">Ditolak:</strong> {ds.rejected_reason}
+          <strong className="text-red-700 dark:text-red-400">{isReopened(ds) ? "Dibuka kembali Finance:" : "Ditolak:"}</strong> {ds.rejected_reason}
+        </div>
+      )}
+      {!isReopened(ds) && (ds.reopen_history || []).length > 0 && (
+        <div className="glass-card border-l-4 border-amber-500 p-3 text-sm space-y-1" data-testid="ds-reopen-history">
+          <strong className="text-amber-800 dark:text-amber-400">Pernah dibuka kembali</strong>
+          {ds.reopen_history.map((h) => (
+            <p key={h.at}>
+              {fmtDateTime(h.at)} oleh {h.by_name || "Finance"}: {h.reason}. Nominal sebelumnya {fmtRp(h.grand_total || 0)}.
+            </p>
+          ))}
         </div>
       )}
 

@@ -216,6 +216,28 @@ async def redeem_in_sales(sales: dict, post_sales: Callable[[], Awaitable[dict]]
                          sales_date=sales["sales_date"], post_sales=post_sales)
 
 
+async def release_from_sales(sales: dict, *, user: dict) -> None:
+    """M-462: laporan yang dibuka kembali memegang vouchernya sampai disahkan lagi. Kode yang dihapus atau diganti saat
+    diperbaiki dilepas di sini: jurnal pemakaiannya dibalik di tanggal penjualan dan voucher bisa dipakai lagi."""
+    from services._finance.journals import reverse_journal
+    held = await get_db().vouchers.find({"redeemed_ref": sales["id"], "status": "redeemed", "deleted_at": None,
+                                         "code": {"$ne": sales.get("voucher_code")}}, {"_id": 0}).to_list(None)
+    for v in held:
+        async def _write():
+            je = v.get("journal_entry_redeem_id")
+            rev = await reverse_journal(je, user=user, reason=f"Voucher {v['code']} dilepas dari laporan penjualan",
+                                        allow_sources=("voucher_redeem",), entry_date=sales["sales_date"]) if je else None
+            await claim_transition(
+                "vouchers", v["id"], "redeemed", "issued", extra_filter={"redeemed_ref": sales["id"]},
+                set_fields={**dual("redeemed_amount", 0), "redeemed_at": None, "redeemed_outlet_id": None, "redeemed_ref": None,
+                            "redeemed_by": None, "journal_entry_redeem_id": None, "updated_at": _now()},
+                push={"release_history": {"at": _now(), "by": user["id"], "sales_id": sales["id"],
+                                          "reversal_je_id": (rev or {}).get("id")}})
+        await run_in_transaction(_write)
+        await audit_log(user_id=user["id"], entity_type="voucher", entity_id=v["id"], action="release",
+                        after={"sales_id": sales["id"]})
+
+
 async def redeemed_since(since: datetime, *, outlet_ids: Optional[list[str]], limit: int) -> list[dict]:
     """Voucher perusahaan yang dipakai sejak `since`, terbaru dulu; `outlet_ids` None = semua toko."""
     q: dict = {"status": "redeemed", "deleted_at": None, "redeemed_at": {"$gte": since.isoformat()}}

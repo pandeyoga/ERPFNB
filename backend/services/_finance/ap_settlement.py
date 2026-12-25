@@ -206,6 +206,34 @@ async def revert_gr_payment(db, *, gr_id: str, amount: float, payment_id: str) -
             await refresh_gr_payment_status(db, gr_id, now=now)
 
 
+async def payment_ap(db, *, gr_id: str | None, ap_ledger_id: str | None) -> dict | None:
+    """Catatan hutang yang dilunasi sebuah Payment (lewat GR atau langsung); None = Payment biaya, atau GR tanpa hutang."""
+    if gr_id:
+        return await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"_id": 0})
+    return await get_ap(db, ap_ledger_id) if ap_ledger_id else None
+
+
+async def unsettle_payment(db, *, gr_id: str | None, ap_ledger_id: str | None, amount: float, payment_id: str) -> None:
+    """M-467: Payment yang sudah dibayar dibatalkan → hutang & GR-nya terbuka lagi sebesar yang dibayar. Beda dari
+    `revert_*` (kompensasi, diam bila entrinya tidak ada): entri yang hilang = galat, supaya jurnal tidak terbalik sendirian."""
+    if not (gr_id or ap_ledger_id):
+        return
+    ap = await payment_ap(db, gr_id=gr_id, ap_ledger_id=ap_ledger_id)
+    if not ap and gr_id:                 # GR lama tanpa catatan hutang: hanya `paid_amount` GR yang bertambah saat dibayar
+        now = datetime.now(timezone.utc).isoformat()
+        await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"paid_amount": -cents_to_float(_amount_sen(amount))},
+                                                           "$set": {"updated_at": now}})
+        await refresh_gr_payment_status(db, gr_id, now=now)
+        return
+    if not any(p.get("payment_id") == payment_id for p in (ap or {}).get("payments") or []):
+        raise ConflictError("Pelunasan hutang dari Payment ini tidak ditemukan di buku hutang, jadi tidak bisa dibatalkan "
+                            "otomatis. Hubungi admin sistem")
+    if gr_id:
+        await revert_gr_payment(db, gr_id=gr_id, amount=amount, payment_id=payment_id)
+    else:
+        await revert_ap_payment(db, ap_ledger_id=ap_ledger_id, amount=amount, payment_id=payment_id)
+
+
 async def payment_applied(db, payment_id: str) -> bool:
     """True bila pelunasan AP dari `payment_id` sudah tercatat di ap_ledgers (apply_gr_payment) — dipakai penyapu klaim
     untuk memastikan Payment yang macet `paying` belum memotong hutang sebelum klaimnya dilepas (L-33 / R2-08)."""

@@ -54,6 +54,8 @@ class PrLineIn(BodyIn):
     est_cost: Optional[Money] = None             # PRForm
     estimated_price: Optional[Money] = None      # draf restock AI
     unit_cost: Optional[Money] = None
+    # M-126: asal harga perkiraan server (kosong = harga diketik pembuatnya); dari riwayat → dihitung ulang tiap disimpan
+    price_source: _choice("last_purchase", "reference", "offer", "estimate", "unknown") = None
     notes: Optional[Text] = None
     note: Optional[Text] = None                  # KDO/BDO
 
@@ -89,6 +91,7 @@ class PrUpdateIn(PurchaseRequestIn):
 class _PrecheckLineIn(_LooseIn):
     item_id: Optional[Id] = None
     qty: Optional[Annotated[float, Field(ge=0, le=QTY_MAX, allow_inf_nan=False)]] = None
+    unit: Optional[Short] = None                 # M-126: harga terakhir dikonversi ke satuan ini
     unit_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
     est_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
 

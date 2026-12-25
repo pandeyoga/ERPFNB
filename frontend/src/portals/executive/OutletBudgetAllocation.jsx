@@ -2,8 +2,8 @@
  * Executive — Outlet Operational Budget Allocation
  *
  * Matrix view: outlets × budget cells. Each row can independently use either:
- *   - per_bucket mode → 3 cells (KDO / FDO / BDO)
- *   - combined mode   → 1 cell (Combined pool covering KDO+FDO+BDO)
+ *   - per_bucket mode → 4 cells (KDO / FDO / BDO / Lain)
+ *   - combined mode   → 1 cell (satu budget untuk semua pembelian toko)
  *
  * Period toggle: Mingguan / Bulanan.
  * Save propagates to outlet_budgets via /api/outlet-budget/budgets/bulk.
@@ -44,7 +44,7 @@ export default function OutletBudgetAllocation() {
   const [periodKey, setPeriodKey] = useState(monthKey(new Date()));
   const [outlets, setOutlets] = useState([]);
   const { contextOutlets, loaded: scopeLoaded } = useScope();
-  // budgets[outletId] = { id?, outlet_id, brand_id, budget_mode, kdo_budget, fdo_budget, bdo_budget, combined_budget }
+  // budgets[outletId] = { id?, outlet_id, brand_id, budget_mode, kdo_budget, fdo_budget, bdo_budget, other_budget, combined_budget }
   const [budgets, setBudgets] = useState({});
   const [saved, setSaved] = useState({}); // isi matriks saat dimuat → pembanding ringkasan perubahan
   const [loading, setLoading] = useState(true);
@@ -150,6 +150,7 @@ export default function OutletBudgetAllocation() {
           kdo_budget: b.kdo_budget,
           fdo_budget: b.fdo_budget,
           bdo_budget: b.bdo_budget,
+          other_budget: b.other_budget || 0,
           combined_budget: b.combined_budget || 0,
         };
       }
@@ -201,7 +202,7 @@ export default function OutletBudgetAllocation() {
 
   // Grand totals — combine per_bucket + combined contributions
   const totals = useMemo(() => {
-    let kdo = 0, fdo = 0, bdo = 0, combined = 0, total = 0;
+    let kdo = 0, fdo = 0, bdo = 0, other = 0, combined = 0, total = 0;
     let perBucketCount = 0, combinedCount = 0;
     for (const ol of outlets) {
       const b = budgets[ol.id] || {};
@@ -214,14 +215,16 @@ export default function OutletBudgetAllocation() {
         const k = Number(b.kdo_budget || 0);
         const f = Number(b.fdo_budget || 0);
         const d = Number(b.bdo_budget || 0);
+        const o = Number(b.other_budget || 0);
         kdo += k;
         fdo += f;
         bdo += d;
-        total += k + f + d;
+        other += o;
+        total += k + f + d + o;
         perBucketCount += 1;
       }
     }
-    return { kdo, fdo, bdo, combined, total, perBucketCount, combinedCount };
+    return { kdo, fdo, bdo, other, combined, total, perBucketCount, combinedCount };
   }, [budgets, outlets]);
 
   const [pStart, pEnd] = rangeForKey(periodType, periodKey) || [null, null];
@@ -231,7 +234,7 @@ export default function OutletBudgetAllocation() {
       <PageHeader
         icon={Wallet}
         title="Budget Allocation"
-        subtitle="Set budget operasional per outlet — mode Per-Bucket (KDO/FDO/BDO terpisah) atau Gabungan (1 pool). Tidak ada carryover."
+        subtitle="Set budget operasional per outlet — mode Per-Bucket (KDO/FDO/BDO terpisah) atau Gabungan (1 pool). Semua pembelian toko dihitung. Tidak ada carryover."
         className="mb-0 md:mb-0"
         actions={
           <>
@@ -298,13 +301,14 @@ export default function OutletBudgetAllocation() {
       </div>
 
       {/* Totals strip */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3" data-testid="allocation-totals">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3" data-testid="allocation-totals">
         <CompactStatCard size="sm" label="Total KDO" value={fmtRp(totals.kdo)} icon={Layers} color="aurora-4" />
         <CompactStatCard size="sm" label="Total FDO" value={fmtRp(totals.fdo)} icon={Layers} color="aurora-3" />
         <CompactStatCard size="sm" label="Total BDO" value={fmtRp(totals.bdo)} icon={Layers} color="aurora-2" />
+        <CompactStatCard size="sm" label="Total Lain" value={fmtRp(totals.other)} icon={Layers} color="aurora-6" />
         <CompactStatCard size="sm" label="Total Gabungan" value={fmtRp(totals.combined)} icon={Combine} color="aurora-1" />
         <CompactStatCard size="sm" label="Grand Total" value={fmtRp(totals.total)} icon={Wallet} color="aurora-5"
-          sub={`${totals.perBucketCount} Per-Bucket · ${totals.combinedCount} Gabungan`} className="col-span-2 md:col-span-1" />
+          sub={`${totals.perBucketCount} Per-Bucket · ${totals.combinedCount} Gabungan`} />
       </div>
 
       {/* Matrix */}
@@ -316,7 +320,7 @@ export default function OutletBudgetAllocation() {
                 <Building2 className="h-4 w-4 text-muted-foreground" /> Matrix Allocation per Outlet
               </CardTitle>
               <CardDescription>
-                Pilih mode per baris. Pada mode Gabungan, semua KDO/FDO/BDO memakai satu pool yang sama.
+                Pilih mode per baris. Kolom Lain (boleh kosong) menambah batas total toko untuk PR biasa, PO langsung, dan belanja mendadak.
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -404,6 +408,22 @@ export default function OutletBudgetAllocation() {
                     );
                   },
                 })),
+                { key: "other", label: <span className="text-amber-800 dark:text-amber-400">Lain</span>, render: (ol) => {
+                  const b = budgets[ol.id] || {};
+                  const isCombined = (b.budget_mode || "per_bucket") === "combined";
+                  return (
+                    <MoneyInput
+                      value={isCombined ? "" : (b.other_budget ?? "")}
+                      onValueChange={(v) => setCell(ol.id, "other_budget", v)}
+                      placeholder={isCombined ? "—" : "0"}
+                      className={cn("w-[132px]", isCombined && "opacity-40")}
+                      disabled={isCombined}
+                      aria-label={`Budget pembelian lain ${ol.name}`}
+                      data-testid={`cell-${ol.code}-other`}
+                      title={isCombined ? "Mode Gabungan — gunakan kolom Gabungan" : "Untuk PR biasa, PO langsung, dan belanja mendadak"}
+                    />
+                  );
+                } },
                 { key: "combined", label: <span className="text-sky-700 dark:text-sky-400">Gabungan</span>, render: (ol) => {
                   const b = budgets[ol.id] || {};
                   const isCombined = (b.budget_mode || "per_bucket") === "combined";
@@ -425,7 +445,7 @@ export default function OutletBudgetAllocation() {
                   const isCombined = (b.budget_mode || "per_bucket") === "combined";
                   const rowTotal = isCombined
                     ? Number(b.combined_budget || 0)
-                    : Number(b.kdo_budget || 0) + Number(b.fdo_budget || 0) + Number(b.bdo_budget || 0);
+                    : Number(b.kdo_budget || 0) + Number(b.fdo_budget || 0) + Number(b.bdo_budget || 0) + Number(b.other_budget || 0);
                   return <span className="font-semibold tabular-nums whitespace-nowrap">{fmtRp(rowTotal)}</span>;
                 } },
                 { key: "source", label: "Source", render: (ol) => {
@@ -456,11 +476,15 @@ export default function OutletBudgetAllocation() {
             <ul className="text-muted-foreground space-y-0.5 mt-1 list-disc list-inside">
               <li>
                 <strong>Per-Bucket</strong>: KDO, FDO, BDO masing-masing punya budget terpisah.
-                PR yang melebihi bucket-nya akan diblokir meskipun total masih sisa.
+                Pesanan yang melebihi bagiannya ditahan meskipun total masih sisa.
               </li>
               <li>
-                <strong>Gabungan</strong>: 1 pool besar untuk semua KDO/FDO/BDO. PR jenis apapun
-                consume dari pool yang sama; diblokir hanya kalau total pool habis.
+                Semua pembelian toko (KDO/FDO/BDO, PR biasa, PO langsung, belanja mendadak) mengurangi <strong>total</strong>.
+                Bila total habis, pembelian berikutnya ditahan. Kas kecil tidak dihitung.
+              </li>
+              <li>
+                <strong>Gabungan</strong>: satu budget untuk semua pembelian toko; ditahan hanya kalau
+                budget itu habis.
               </li>
               <li>Tidak ada carryover — sisa di akhir periode <strong>hangus</strong>.</li>
               <li>Outlet bisa kirim Request Penambahan Budget; Anda meng-approve di menu khusus.</li>

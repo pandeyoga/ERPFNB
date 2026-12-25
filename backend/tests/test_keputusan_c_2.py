@@ -234,3 +234,28 @@ def test_m277_tanpa_jurnal_terbit_kewajiban_tidak_menjadi_minus(db):  # noqa: F8
         assert (await db.vouchers.find_one({"id": v["id"]}))["status"] == "redeemed" and await _kewajiban(db) == 0
         assert await db.journal_entries.count_documents({"source_type": "voucher_redeem"}) == 0
     run(go())
+
+
+def test_m277_laporan_dibuka_kembali_memegang_vouchernya_sampai_kodenya_dihapus(db):  # noqa: F811
+    """M-462: disahkan lagi dengan kode yang sama tidak menjurnal voucher dua kali; kode yang dihapus kembali bisa dipakai."""
+    async def go():
+        adm = await make_user(db, ["*"])
+        toko = await make_user(db, TOKO + KASIR, outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate", "finance.sales.reopen"])
+        pakai = {"source_type": "voucher_redeem"}
+        async with client() as c:
+            v = await _terbitkan(c, adm, expire_date=_hari())
+            url = f"/api/outlet/daily-sales/{await _ajukan(c, toko, db, v['code'])}"
+            _ok(await c.post(f"{url}/validate", headers=fin))
+            for potongan, code in ((50_000, v["code"]), (0, "")):
+                _ok(await c.post(f"{url}/reopen", headers=fin, json={"reason": "Nominal salah ketik"}))
+                assert (await _periksa(c, toko, v["code"]))["status"] == "used"             # masih milik laporan itu
+                await _ajukan(c, toko, db, code, nominal=180_000, potongan=potongan)
+                _ok(await c.post(f"{url}/validate", headers=fin))
+                assert await db.journal_entries.count_documents(pakai) == 1
+                assert await _kewajiban(db) == (0 if code else 5_000_000)
+            doc = await db.vouchers.find_one({"id": v["id"]})
+            assert (doc["status"], doc["redeemed_amount_sen"], doc["redeemed_ref"]) == ("issued", 0, None)
+            assert _ok(await c.post(KLAIM, headers=adm, json={"code": v["code"], "outlet_id": "o-2"}))["success"] is True
+            assert await db.journal_entries.count_documents(pakai) == 2 and await _kewajiban(db) == 0
+    run(go())

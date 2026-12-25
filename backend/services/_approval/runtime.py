@@ -60,8 +60,10 @@ async def _get_entity(entity_type: str, entity_id: str) -> dict:
 
 async def approve(
     entity_type: str, entity_id: str, *, user: dict, note: Optional[str] = None,
+    low_funds_reason: Optional[str] = None,
 ) -> dict:
-    """Append a step approval; advance status to approved when all steps are done."""
+    """Append a step approval; advance status to approved when all steps are done.
+    Payment melebihi saldo rekeningnya → `low_funds_reason` wajib di tiap tahap (M-019)."""
     entity = await _get_entity(entity_type, entity_id)
 
     # Status must be approvable: submitted | awaiting_approval | draft (for some)
@@ -122,8 +124,13 @@ async def approve(
     if final_status == "approved":
         update["approved_at"] = _now()
 
-    after = await _write_decision(entity_type, entity_id, from_status=cur_status, to_status=final_status,
-                                  prior_len=prior_len, set_fields=update)
+    from services.cash_bank_service import funds_guard, low_funds_fields
+    from services.payment_service import funds_source
+    src = funds_source(entity) if entity_type == "payment_request" else {"account_id": None, "amount": 0}
+    async with funds_guard(**src, user=user, entity=(entity_type, entity_id), reason=low_funds_reason,
+                           action="setujui") as low:
+        after = await _write_decision(entity_type, entity_id, from_status=cur_status, to_status=final_status,
+                                      prior_len=prior_len, set_fields={**update, **low_funds_fields(entity, low)})
     await audit_log(
         user_id=user["id"], entity_type=entity_type, entity_id=entity_id,
         action="approve_step", reason=note,

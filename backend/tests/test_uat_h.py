@@ -19,6 +19,7 @@ from core.exceptions import AuroraException, ConflictError, ValidationError
 
 A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": ["r-h"], "permissions": ["*"],
      "status": "active"}
+B = {**A, "id": "u-b", "email": "b@contoh.com", "full_name": "B"}      # orang kedua (pengesah opname, penerima kiriman)
 OUTLETS = ("o1", "o2")
 
 
@@ -78,7 +79,11 @@ async def _count(outlet, counts, *, confirm=True):
     from services import inventory_service as inv
     s = await inv.start_opname({"outlet_id": outlet}, user=A)
     await inv.update_opname_lines(s["id"], [{"item_id": i, "counted_qty": q} for i, q in counts.items()], user=A)
-    return await inv.submit_opname(s["id"], user=A, confirmed_item_ids=list(counts) if confirm else [])
+    r = await inv.submit_opname(s["id"], user=A, confirmed_item_ids=list(counts) if confirm else [])
+    if r["status"] == "awaiting_approval":                                  # di atas batas (M-187) → disahkan orang lain
+        from services._inventory.opname_approval import approve_opname
+        r = await approve_opname(s["id"], user=B)
+    return r
 
 
 def _row(rows, item, outlet="o1"):
@@ -122,7 +127,7 @@ def test_m182_transfer_batal_dan_retur_vendor_bukan_pemakaian(db):
         t2 = await inv.create_transfer({"from_outlet_id": "o1", "to_outlet_id": "o2",
                                         "lines": [{"item_id": "beras", "qty": 15}]}, user=A)
         await inv.send_transfer(t2["id"], user=A)
-        await inv.receive_transfer(t2["id"], user=A)
+        await inv.receive_transfer(t2["id"], user=B)
         rows = (await ims.stock_check())["items"]
         assert _row(rows, "beras", "o1")["par_level"] == pytest.approx(45 / 30 * 7, abs=0.01)
         assert _row(rows, "beras", "o2")["par_level"] == 0                  # penerima transfer: bukan pemakaian
@@ -324,7 +329,7 @@ def test_m189_salah_letak_koma_harus_dikonfirmasi_per_barang(db):
         assert (await inv.get_opname(s["id"]))["status"] == "in_progress"           # belum dibukukan, bisa dibetulkan
         assert await db.inventory_movements.count_documents({"ref_type": "opname"}) == 0
         done = await inv.submit_opname(s["id"], user=A, confirmed_item_ids=["beras"])   # memang benar → tidak dihalangi
-        assert done["status"] == "submitted" and done["total_variance_value"] == 11_077_900
+        assert done["status"] == "awaiting_approval" and done["total_variance_value"] == 11_077_900   # di atas batas (M-187)
         ln = {x["item_id"]: x for x in done["lines"]}
         assert ln["beras"]["variance_confirmed_by"] == "u-a" and "variance_confirmed_by" not in ln["susu"]
     run(go())
@@ -417,7 +422,7 @@ def test_route_cek_stok_dan_pengajuan_opname(db):
     bad = c.post(f"/api/inventory/opname/{sid}/submit")
     assert bad.status_code == 409 and bad.json()["errors"][0]["code"] == "OPNAME_LARGE_VARIANCE"
     ok = c.post(f"/api/inventory/opname/{sid}/submit", json={"confirmed_item_ids": ["beras"]})
-    assert ok.status_code == 200 and ok.json()["data"]["status"] == "submitted"
+    assert ok.status_code == 200 and ok.json()["data"]["status"] == "awaiting_approval"      # Rp 11 juta
     bad = c.post("/api/inventory/adjustments", json={"outlet_id": "o1", "reason": "waste",
                                                      "lines": [{"item_id": "beras", "qty_delta": 3}]})
     assert bad.status_code == 400 and bad.json()["errors"][0]["field"] == "qty_delta"

@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, Query
 from fastapi.responses import Response
 
-from core.exceptions import ValidationError, ok_envelope
+from core.exceptions import ForbiddenError, ValidationError, ok_envelope
 from core.scope import narrow_to_brand
 from core.security import (
     get_user_permissions,
@@ -19,6 +19,7 @@ from models.money_in import GoodsReceiptIn  # P1-10: body bermodel (validasi di 
 from models.procurement_in import (GrReverseIn, NoteIn, PoEmailIn, PurchaseOrderIn,  # G9 (P3)
                                    PrUpdateIn, PurchaseRequestIn, ReasonIn)
 from services._inventory.units import load_items, units_of
+from services._procurement import receiving
 from services import (
     approval_service,
     kdo_bdo_service,
@@ -35,7 +36,11 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement"])
 _PR_READER = approval_service.require_reader_or_approver("purchase_request", "procurement.pr.read", "procurement.pr.approve")
 _PO_READER = approval_service.require_reader_or_approver("purchase_order", "procurement.po.create", "procurement.po.approve")
 # M-163: penyetuju selisih harga & pembatal GR harus bisa membaca daftar yang diputuskannya (dulu hanya pencatat GR).
-_GR_READ = ("procurement.gr.create", "procurement.gr.post", "procurement.gr.reverse", "procurement.gr.match_approve")
+_GR_READ = ("procurement.gr.create", "procurement.gr.post", "procurement.gr.reverse", "procurement.gr.match_approve",
+            "procurement.gr.receive")
+# M-160: penerima barang di lokasi (gudang, manajer toko) — hanya barang dari PO lokasinya; bagian pembelian seperti semula.
+_GR_POST = ("procurement.gr.post", "procurement.gr.receive")
+_RECEIVE_READ = (*_GR_POST, "procurement.gr.create")
 
 
 def _list_scope(user: dict, outlet_id: Optional[str]) -> Optional[list[str]]:
@@ -353,10 +358,30 @@ async def list_grs(
     return ok_envelope(items, meta)
 
 
+@router.get("/receivable-pos")
+async def list_receivable_pos(outlet_id: Optional[str] = None, search: Optional[str] = Query(None, max_length=60),
+                              page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
+                              user: dict = Depends(require_any_perm(*_RECEIVE_READ))):
+    """M-160: PO lokasi pengguna yang barangnya masih ditunggu (layar Barang Datang) — tanpa nominal."""
+    items, meta = await receiving.list_receivable(outlet_ids=_list_scope(user, outlet_id), search=search, page=page, per_page=per_page)
+    return ok_envelope(items, meta)
+
+
+@router.get("/receivable-pos/{id_}")
+async def receivable_po(id_: str, user: dict = Depends(require_any_perm(*_RECEIVE_READ))):
+    """M-160: isi formulir penerimaan satu PO (baris yang masih ditunggu + sisanya)."""
+    return ok_envelope(await receiving.receivable_detail(await _po_in_scope(id_, user)))
+
+
 @router.post("/grs")
 async def post_gr(body: GoodsReceiptIn,
-                   user: dict = Depends(require_perm("procurement.gr.post"))):
+                   user: dict = Depends(require_any_perm(*_GR_POST))):
     payload = body.to_payload()  # P1-10: body bermodel (qty, nominal, tanggal, field daftar-putih)
+    if not {"*", "procurement.gr.post"} & set(await get_user_permissions(user)):
+        if not payload.get("po_id"):
+            raise ForbiddenError("Anda hanya bisa menerima barang yang ada PO-nya. Buka Barang Datang lalu pilih PO-nya; barang "
+                                 "tanpa PO dicatat bagian pembelian", code="GR_NEEDS_PO")
+        payload.pop("payment_terms_days", None)      # termin hutang ikut PO, bukan isian penerima barang
     if payload.get("outlet_id"):  # wajib & divalidasi di servis
         enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await procurement_service.post_gr(payload, user=user))

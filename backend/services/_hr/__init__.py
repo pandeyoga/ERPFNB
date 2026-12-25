@@ -4,6 +4,11 @@ Public API is re-exported by services.hr_service. Code elsewhere should
 import from services.hr_service.
 """
 # Re-export all public HR functions (private leading-underscore ones are not exported by *)
+from services._hr.advance_payout import (  # noqa: F401
+    cancel_approved_advance,
+    disburse_advance,
+    list_to_pay,
+)
 from services._hr.advances import (  # noqa: F401
     list_advances,
     get_advance,

@@ -39,6 +39,23 @@ except Exception:  # noqa: BLE001 — tes HTTP live tetap jalan walau modul back
 from tests.mongomock_compat import install as _install_mongomock_compat  # noqa: E402
 _install_mongomock_compat()
 
+
+@pytest.fixture(autouse=True)
+def _ample_funds(request, monkeypatch):
+    """M-019: uang keluar melebihi saldo buku butuh alasan. Tes lama membayar tanpa membuat jurnal saldo awal, jadi untuk
+    tes biasa saldo rekening dianggap cukup; tes yang menguji saldo memakai `pytest.mark.real_funds`."""
+    if request.node.get_closest_marker("real_funds"):
+        return
+    try:
+        from services import cash_bank_service
+    except Exception:  # noqa: BLE001 — tes HTTP live tetap jalan walau modul backend tak bisa diimpor
+        return
+
+    async def enough(items, *, user):
+        return [None for _ in items]
+    monkeypatch.setattr(cash_bank_service, "funds_statuses", enough)
+
+
 BASE_URL = os.environ.get("TEST_BACKEND_URL", "http://localhost:8001")
 API = f"{BASE_URL}/api"
 

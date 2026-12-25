@@ -328,7 +328,7 @@ const executiveOutletBudgetsTour = {
     {
       target: "[data-testid='outlet-budget-allocation']",
       title: "Alokasi Budget Outlet",
-      content: "Tetapkan plafon budget operasional (KDO/FDO/BDO) untuk tiap outlet per periode.",
+      content: "Tetapkan budget operasional tiap outlet per periode. **Semua pembelian toko** mengurangi totalnya, bukan hanya KDO/FDO/BDO.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -342,7 +342,7 @@ const executiveOutletBudgetsTour = {
     {
       target: "[data-testid='budget-matrix']",
       title: "Matriks Budget",
-      content: "Isi nominal per outlet × bucket. Gunakan **Bulk** untuk mengisi cepat, lalu **Simpan**.",
+      content: "Isi nominal per outlet × bagian. Kolom **Lain** (boleh kosong) untuk PR biasa, PO langsung, dan belanja mendadak. Gunakan **Bulk** untuk mengisi cepat, lalu **Simpan**.",
       placement: "top",
     },
     {
