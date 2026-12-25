@@ -1,7 +1,8 @@
-/** Service Charge — list periods (DataTable, row→detail) + calculate / approve / post. */
+/** Service Charge — HR memeriksa hari kerja & menghitung (tab Compensation); manajer keuangan yang bukan penghitungnya
+ *  menyetujui/menolak & membukukan (Keuangan › Uang Karyawan). Komponen yang sama, tombolnya menurut izin. */
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Receipt, Calculator, ArrowUpCircle, CheckCircle2 } from "lucide-react";
+import { Receipt, Calculator, ArrowUpCircle, CalendarCheck, CheckCircle2, XCircle } from "lucide-react";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -20,16 +21,13 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
+import { STAFF_PAY_EFFECT, confirmApprove } from "@/components/shared/approvalDecision";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
-import { fmtRp } from "@/lib/format";
+import { fmtQty, fmtRp, periodJakarta, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
+import WorkdaysDialog from "./WorkdaysDialog";
 
 const errOf = (e) => e?.response?.data?.errors?.[0] || {};
 
@@ -57,14 +55,74 @@ export async function postWithConfirm(base, id) {
   return true;
 }
 
-/** @param {{ embedded?: boolean }} props — embedded=true saat dirender sebagai tab di CompensationHub (tanpa PageHeader). */
-export default function ServiceChargeList({ embedded = false }) {
-  const { user } = useAuth();
+/** Status uang karyawan hitungan HR: "calculated" = menunggu manajer keuangan. Tanpa penerima: service charge ditahan sampai
+ *  tokonya punya karyawan (M-364); insentif berarti targetnya tidak tercapai. */
+export function StaffPayStatus({ item }) {
+  if (["calculated", "approved"].includes(item.status) && !item.allocations?.length) {
+    return item.scheme_id ? <StatusPill status="closed" label="Tidak ada insentif" /> : <StatusPill status="warn" label="Ditahan" />;
+  }
+  return <StatusPill status={item.status} label={item.status === "calculated" ? "Menunggu persetujuan" : undefined} />;
+}
+
+/** Ringkasan lalu setujui. → true bila jadi. `name` = "service charge" | "insentif". */
+async function approveStaffPay(base, item, name, outletName) {
+  if (!(await confirmApprove({
+    label: name, title: [item.doc_no, item.scheme_name].filter(Boolean).join(" · "), outlet: outletName,
+    amount: item.distributable ?? item.total_amount, amountLabel: "Untuk karyawan",
+    summary: `${periodLabel(item.period)}, ${item.allocations?.length || 0} orang`,
+    effect: STAFF_PAY_EFFECT,
+  }))) return false;
+  await api.post(`${base}/${item.id}/approve`);
+  toast.success("Disetujui, siap diposting");
+  return true;
+}
+
+/** Kembalikan ke HR beserta alasannya. → true bila jadi. */
+async function rejectStaffPay(base, item, name) {
+  const reason = await promptDialog({
+    title: `Tolak ${name}?`, label: "Alasan penolakan", multiline: true, destructive: true, testId: "staff-pay-reject-dialog",
+    description: "HR menerima alasannya, membetulkan, lalu menghitung ulang.", confirmText: "Tolak", cancelText: "Kembali",
+  });
+  if (!reason) return false;
+  await api.post(`${base}/${item.id}/reject`, { reason });
+  toast.success("Ditolak dan dikembalikan ke HR");
+  return true;
+}
+
+/** Tombol keputusan di dialog detail. Penghitungnya tidak memutus hitungannya sendiri (server menolak juga). */
+export function StaffPayActions({ base, item, name, outletName, blocked, onDone, testPrefix }) {
+  const { user, can } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (!item || !can("finance.staff_pay.approve") || !["calculated", "approved"].includes(item.status)) return null;
+  if (item.calculated_by === user?.id) {
+    return <span className="text-xs text-muted-foreground self-center" data-testid={`${testPrefix}-other`}>Anda yang menghitung, jadi harus diputuskan orang lain.</span>;
+  }
+  const run = (fn) => async () => {
+    setBusy(true);
+    try { if (await fn()) await onDone(); } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
+  };
+  return item.status === "calculated" ? (
+    <>
+      <Button variant="outline" className="text-destructive hover:text-destructive" disabled={busy}
+        onClick={run(() => rejectStaffPay(base, item, name))} data-testid={`${testPrefix}-reject`}><XCircle /> Tolak</Button>
+      <Button disabled={busy || !!blocked} title={blocked || undefined}
+        onClick={run(() => approveStaffPay(base, item, name, outletName))} data-testid={`${testPrefix}-approve`}><CheckCircle2 /> Setujui</Button>
+    </>
+  ) : (
+    <Button disabled={busy || !!blocked} title={blocked || undefined}
+      onClick={run(async () => (await postWithConfirm(base, item.id)) && !!toast.success("Diposting ke jurnal"))}
+      data-testid={`${testPrefix}-post`}><ArrowUpCircle /> Posting ke Jurnal</Button>
+  );
+}
+
+export default function ServiceChargeList() {
+  const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCalc, setShowCalc] = useState(false);
   const [detailId, setDetailId] = useState(null);
+  const [workdays, setWorkdays] = useState(null);          // { period, outletId } = dialog hari kerja terbuka
   const [periodFilter, setPeriodFilter] = useState("");
   // Bug fix 2026-05-26: useOutletScope was imported but never invoked → `outlets`
   // was an undefined identifier causing ReferenceError that crashed the entire
@@ -76,17 +134,20 @@ export default function ServiceChargeList({ embedded = false }) {
     [outlets],
   );
 
-  const canPost = (user?.permissions || []).includes("hr.service_charge.post")
-    || (user?.permissions || []).includes("*");
+  const canCalc = can("hr.service_charge.calculate");
+  const canDecide = can("finance.staff_pay.approve");
+  const canCancel = canDecide || can("hr.service_charge.post");
 
+  // ?new=1 = formulir hitung; ?workdays=<toko>&period= = lembar hari kerja (tautan notifikasi)
   useEffect(() => {
-    if (searchParams.get("new") === "1") {
-      setShowCalc(true);
-      const next = new URLSearchParams(searchParams);
-      next.delete("new");
-      setSearchParams(next, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
+    const store = searchParams.get("workdays");
+    if (!canCalc || (searchParams.get("new") !== "1" && !store)) return;
+    if (store) setWorkdays({ outletId: store, period: searchParams.get("period") || "" });
+    else setShowCalc(true);
+    const next = new URLSearchParams(searchParams);
+    ["new", "workdays", "period"].forEach((k) => next.delete(k));
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, canCalc]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,17 +160,22 @@ export default function ServiceChargeList({ embedded = false }) {
   }, [periodFilter]);
   useEffect(() => { load(); }, [load]);
 
-  const calcBtn = (
-    <Button onClick={() => setShowCalc(true)} data-testid="hr-sc-calc-btn">
-      <Calculator /> Hitung Service Charge
-    </Button>
+  const calcBtn = canCalc && (
+    <>
+      <Button variant="outline" onClick={() => setWorkdays({ period: periodFilter })} data-testid="hr-sc-workdays-btn">
+        <CalendarCheck /> Hari Kerja
+      </Button>
+      <Button onClick={() => setShowCalc(true)} data-testid="hr-sc-calc-btn">
+        <Calculator /> Hitung Service Charge
+      </Button>
+    </>
   );
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="hr-service-charge-page">
       <PageHeader icon={Receipt} title="Service Charge"
-          subtitle="Distribusi service charge per outlet & periode"
-          actions={calcBtn} />
+          subtitle={canDecide && !canCalc ? "Hitungan HR yang menunggu persetujuan dan pembukuan" : "Dibagi ke karyawan toko menurut hari kerjanya"}
+          actions={calcBtn || undefined} />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2">
           <Label htmlFor="hr-sc-period-filter" className="text-xs md:text-sm font-medium text-muted-foreground">Periode</Label>
@@ -127,23 +193,23 @@ export default function ServiceChargeList({ embedded = false }) {
       <div className="glass-card" data-testid="hr-sc-table-card">
         <DataTable
           columns={[
-            { key: "period", label: "Period", primary: true, sortable: true, render: it => <span className="font-mono">{it.period}</span> },
+            { key: "period", label: "Periode", primary: true, sortable: true, render: it => <span className="font-mono">{it.period}</span> },
             { key: "outlet", label: "Outlet", render: it => outletMap[it.outlet_id]?.name || it.outlet_id?.slice(0, 8) },
-            { key: "gross_service", label: "Gross Service", numeric: true, sortable: true, render: it => <span className="whitespace-nowrap">{fmtRp(it.gross_service)}</span> },
+            { key: "gross_service", label: "Service Charge", numeric: true, sortable: true, render: it => <span className="whitespace-nowrap">{fmtRp(it.gross_service)}</span> },
             { key: "lb_ld", label: "L&B / L&D", numeric: true, render: it => <span className="text-xs whitespace-nowrap">{fmtRp(it.lb_amount)} / {fmtRp(it.ld_amount)}</span> },
-            { key: "distributable", label: "Distributable", numeric: true, sortable: true, render: it => <span className="font-semibold whitespace-nowrap">{fmtRp(it.distributable)}</span> },
-            { key: "status", label: "Status", align: "center", sortable: true, render: it => <StatusPill status={it.status} /> },
+            { key: "distributable", label: "Untuk Karyawan", numeric: true, sortable: true, render: it => <span className="font-semibold whitespace-nowrap">{fmtRp(it.distributable)}</span> },
+            { key: "status", label: "Status", align: "center", sortable: true, render: it => <StaffPayStatus item={it} /> },
           ]}
           rows={items}
           loading={loading}
           defaultSort={{ key: "period", dir: "desc" }}
           onRowClick={(it) => setDetailId(it.id)}
           empty={<EmptyState icon={Receipt} title="Belum ada data service charge"
-            description="Tekan Hitung Service Charge untuk men-generate alokasi per outlet/periode."
-            action={<Button size="sm" onClick={() => setShowCalc(true)}><Calculator /> Hitung Service Charge</Button>} />}
-          rowAction={(it) => canPost ? (
-            <WorkflowButton base="/hr/service-charges" item={it} testPrefix="hr-sc" onDone={load} />
-          ) : null}
+            description={canCalc ? "Periksa Hari Kerja kiriman toko, lalu tekan Hitung Service Charge." : "Hitungan HR yang menunggu persetujuan muncul di sini."} />}
+          rowAction={(it) => (
+            <WorkflowButton base="/hr/service-charges" item={it} name="service charge" outletName={outletMap[it.outlet_id]?.name}
+              testPrefix="hr-sc" onDone={load} />
+          )}
           rowTestIdPrefix="hr-sc-row"
         />
       </div>
@@ -152,14 +218,17 @@ export default function ServiceChargeList({ embedded = false }) {
         open={showCalc}
         onOpenChange={setShowCalc}
         outlets={outlets}
+        onWorkdays={(at) => { setShowCalc(false); setWorkdays(at); }}
         onCalculated={async () => { setShowCalc(false); await load(); }}
       />
+      <WorkdaysDialog start={workdays} onClose={() => setWorkdays(null)} />
       <DetailDialog
         scId={detailId}
         open={!!detailId}
         outlets={outlets}
         onOpenChange={(v) => !v && setDetailId(null)}
-        canPost={canPost}
+        canCancel={canCancel}
+        onChanged={load}
         onPosted={async () => { setDetailId(null); await load(); }}
       />
     </div>
@@ -169,21 +238,42 @@ export default function ServiceChargeList({ embedded = false }) {
 const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group" };
 const pctText = (v) => `${Number((Number(v || 0) * 100).toFixed(2))}%`;
 
-function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
+/** Keadaan hari kerja toko terpilih: belum siap → sebab & tombol membukanya, supaya tidak baru tahu saat ditolak. */
+function WorkdaysReady({ sheet, onOpen }) {
+  if (!sheet?.rows) return null;
+  const blank = sheet.rows.filter((r) => r.days == null).map((r) => r.employee_name);
+  const ready = sheet.status === "submitted" && !blank.length;
+  const text = ready ? `Hari kerja sudah dikirim: ${sheet.rows.length} orang, ${fmtQty(sheet.total_days)} hari.`
+    : !sheet.rows.length ? "Toko ini belum punya karyawan. Service charge-nya bisa dihitung, tetapi ditahan sampai karyawannya diisi."
+    : blank.length ? `Hari kerja belum diisi untuk ${blank.slice(0, 5).join(", ")}${blank.length > 5 ? `, dan ${blank.length - 5} lainnya` : ""}.`
+    : "Hari kerja sudah diisi tetapi belum dikirim manajer toko.";
+  return (
+    <div className="flex items-start justify-between gap-2" data-testid="hr-sc-workdays-state">
+      <p className={ready ? "text-xs text-muted-foreground" : "text-xs text-amber-800 dark:text-amber-400"}>{text}</p>
+      {sheet.rows.length > 0 && <Button size="sm" variant="outline" onClick={onOpen} data-testid="hr-sc-workdays-open">Buka</Button>}
+    </div>
+  );
+}
+
+function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays }) {
   // lb_pct/ld_pct null = ikut aturan admin (M-383); hanya angka yang diubah tangan yang dikirim
-  const [form, setForm] = useState({ period: currentPeriod(), outlet_id: "", lb_pct: null, ld_pct: null, notes: "" });
+  const [form, setForm] = useState({ period: periodJakarta(), outlet_id: "", lb_pct: null, ld_pct: null, notes: "" });
   const [policy, setPolicy] = useState(null);
+  const [sheet, setSheet] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const { period, outlet_id: outletId } = form;
 
   useEffect(() => {
-    setPolicy(null);
+    setPolicy(null); setSheet(null);
     setForm((f) => ({ ...f, lb_pct: null, ld_pct: null }));
     if (!open || !outletId || !period) return undefined;
     let off = false;
     api.get("/hr/service-charges/policy", { params: { outlet_id: outletId, period }, scope: false })
       .then((r) => { if (!off) setPolicy(unwrap(r)); })
       .catch(() => { /* angka tetap mengikuti aturan di server */ });
+    api.get("/hr/workdays", { params: { outlet_id: outletId, period }, scope: false })
+      .then((r) => { if (!off) setSheet(unwrap(r)); })
+      .catch(() => { /* server tetap menolak menghitung bila hari kerjanya belum siap */ });
     return () => { off = true; };
   }, [open, outletId, period]);
 
@@ -239,6 +329,7 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
                 {outlets.map(o => (<SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>))}
               </SelectContent>
             </Select>
+            <WorkdaysReady sheet={sheet} onOpen={() => onWorkdays({ period, outletId })} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
@@ -273,38 +364,29 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
   );
 }
 
-function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) {
+function DetailDialog({ scId, open, onOpenChange, outlets, canCancel, onChanged, onPosted }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!scId) { setData(null); return; }
-    api.get(`/hr/service-charges/${scId}`).then(r => setData(unwrap(r))).catch(() => {});
+    try { setData(unwrap(await api.get(`/hr/service-charges/${scId}`))); } catch (e) { toast.error(unwrapError(e)); }
   }, [scId]);
+  useEffect(() => { load(); }, [load]);
 
-  const handleAction = async (action) => {
+  const cancel = async () => {
     setBusy(true);
     try {
-      if (action === "post") {
-        if (!(await postWithConfirm("/hr/service-charges", scId))) return;
-        toast.success("Diposting ke jurnal");
-        await onPosted();
-      } else if (action === "cancel") {
-        const reason = await promptDialog({
-          title: "Batalkan service charge?", label: "Alasan pembatalan", multiline: true, destructive: true,
-          description: "Jurnalnya dibalik dan potongan L&B dikembalikan. Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.",
-          placeholder: "Mis. penjualan sisa bulan belum ikut", confirmText: "Batalkan service charge", cancelText: "Kembali",
-          testId: "hr-sc-cancel-dialog",
-        });
-        if (!reason) return;
-        await api.post(`/hr/service-charges/${scId}/cancel`, { reason });
-        toast.success("Service charge dibatalkan — bisa dihitung ulang");
-        await onPosted();
-      } else {
-        const r = await api.post(`/hr/service-charges/${scId}/${action}`);
-        setData(unwrap(r));
-        toast.success("Service charge disetujui — siap diposting");
-      }
+      const reason = await promptDialog({
+        title: "Batalkan service charge?", label: "Alasan pembatalan", multiline: true, destructive: true,
+        description: "Jurnalnya dibalik dan potongan L&B dikembalikan. Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.",
+        placeholder: "Mis. penjualan sisa bulan belum ikut", confirmText: "Batalkan service charge", cancelText: "Kembali",
+        testId: "hr-sc-cancel-dialog",
+      });
+      if (!reason) return;
+      await api.post(`/hr/service-charges/${scId}/cancel`, { reason });
+      toast.success("Service charge dibatalkan — bisa dihitung ulang");
+      await onPosted();
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -319,8 +401,8 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
           <DialogTitle>Detail Service Charge</DialogTitle>
           {data && (
             <DialogDescription>
-              Period <span className="font-mono">{data.period}</span> · Outlet {outlets.find(o => o.id === data.outlet_id)?.name || data.outlet_id?.slice(0,8)}
-              {' '}· Status <StatusPill status={data.status} />
+              {periodLabel(data.period)} · {data.outlet_name || outlets.find(o => o.id === data.outlet_id)?.name || data.outlet_id?.slice(0,8)}
+              {' '}· <StaffPayStatus item={data} />
             </DialogDescription>
           )}
         </DialogHeader>
@@ -329,9 +411,11 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
           <LoadingState rows={5} />
         ) : (
           <div className="space-y-3">
-            {(data.post_blocked || data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
+            {(data.approve_blocked || data.reject_reason || data.post_blocked || data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400 space-y-1"
                 data-testid="hr-sc-detail-notes">
+                {data.approve_blocked && <p data-testid="hr-sc-detail-held">{data.approve_blocked}</p>}
+                {data.reject_reason && <p>Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.</p>}
                 {data.post_blocked && <p data-testid="hr-sc-detail-blocked">{data.post_blocked}</p>}
                 {!data.post_blocked && (data.post_warnings || []).map((w) => <p key={w}>{w}</p>)}
                 {data.incomplete_confirm && data.status !== "cancelled" && (
@@ -342,14 +426,14 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
               </div>
             )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <CompactStatCard size="sm" label="Gross" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
+              <CompactStatCard size="sm" label="Service charge" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
               <CompactStatCard size="sm" label={`L&B (${(data.lb_pct*100).toFixed(1)}%)`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
               <CompactStatCard size="sm" label={`L&D (${(data.ld_pct*100).toFixed(1)}%)`} value={fmtRp(data.ld_amount)} testId="hr-sc-detail-ld" />
-              <CompactStatCard size="sm" label="Distributable" value={fmtRp(data.distributable)} tone="success" testId="hr-sc-detail-distributable" />
+              <CompactStatCard size="sm" label="Untuk karyawan" value={fmtRp(data.distributable)} tone="success" testId="hr-sc-detail-distributable" />
             </div>
             <div>
               <h3 className="text-sm font-semibold mb-2">
-                Alokasi per Karyawan ({data.allocations?.length || 0})
+                Pembagian per Karyawan ({data.allocations?.length || 0})
               </h3>
               <div className="glass-card overflow-hidden">
                 <table className="w-full text-sm">
@@ -357,15 +441,15 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
                     <tr>
                       <th className="text-left px-3 py-2">Karyawan</th>
                       <th className="text-center px-3 py-2">Hari Kerja</th>
-                      <th className="text-right px-3 py-2">Share</th>
-                      <th className="text-right px-3 py-2">Amount</th>
+                      <th className="text-right px-3 py-2">Porsi</th>
+                      <th className="text-right px-3 py-2">Nominal</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(data.allocations || []).map((a, idx) => (
                       <tr key={idx} className="border-b border-white/5">
                         <td className="px-3 py-2">{a.employee_name || a.employee_id?.slice(0,8)}</td>
-                        <td className="px-3 py-2 text-center">{a.days_worked}</td>
+                        <td className="px-3 py-2 text-center">{fmtQty(a.days_worked)}</td>
                         <td className="px-3 py-2 text-right text-xs">{Number(a.share_pct || 0).toFixed(2)}%</td>
                         <td className="px-3 py-2 text-right tabular-nums font-medium">{fmtRp(a.amount)}</td>
                       </tr>
@@ -379,20 +463,10 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
         </div>
         <DialogFooter className="px-5 py-3 border-t border-border/60">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Tutup</Button>
-          {canPost && data?.status === "calculated" && (
-            <Button onClick={() => handleAction("approve")} disabled={busy}
-                    data-testid="hr-sc-detail-approve">
-              {busy ? "Memproses…" : "Setujui"}
-            </Button>
-          )}
-          {canPost && data?.status === "approved" && (
-            <Button onClick={() => handleAction("post")} disabled={busy}
-                    data-testid="hr-sc-detail-post">
-              {busy ? "Memposting…" : "Posting ke Jurnal"}
-            </Button>
-          )}
-          {canPost && data?.status === "posted" && (
-            <Button variant="destructive" onClick={() => handleAction("cancel")} disabled={busy}
+          <StaffPayActions base="/hr/service-charges" item={data} name="service charge" outletName={data?.outlet_name}
+            blocked={data?.approve_blocked} testPrefix="hr-sc-detail" onDone={async () => { await load(); await onChanged(); }} />
+          {canCancel && data?.status === "posted" && (
+            <Button variant="destructive" onClick={cancel} disabled={busy}
                     data-testid="hr-sc-detail-cancel">
               {busy ? "Membatalkan…" : "Batalkan"}
             </Button>
@@ -403,19 +477,21 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
   );
 }
 
-/** calculated → Approve, approved → Post (FIN-10: post only from approved). */
-export function WorkflowButton({ base, item, testPrefix, onDone }) {
+/** Aksi baris manajer keuangan: calculated → Setujui, approved → Posting. Menolak dan rinciannya di dialog detail. */
+export function WorkflowButton({ base, item, name, outletName, testPrefix, onDone }) {
+  const { user, can } = useAuth();
   const action = ({ calculated: "approve", approved: "post" })[item.status];
-  if (!action) return null;
+  if (!action || !can("finance.staff_pay.approve") || !item.allocations?.length) return null;
+  if (item.calculated_by === user?.id) {
+    return <span className="text-xs text-muted-foreground" title="Penghitungnya tidak boleh menyetujui hitungannya sendiri">Perlu orang lain</span>;
+  }
   const run = async (e) => {
     e.stopPropagation();
     try {
       if (action === "post") {
         if (!(await postWithConfirm(base, item.id))) return;
-      } else {
-        await api.post(`${base}/${item.id}/${action}`);
-      }
-      toast.success(action === "post" ? "Diposting ke jurnal" : "Disetujui — siap diposting");
+        toast.success("Diposting ke jurnal");
+      } else if (!(await approveStaffPay(base, item, name, outletName))) return;
       await onDone();
     } catch (err) { toast.error(unwrapError(err)); }
   };

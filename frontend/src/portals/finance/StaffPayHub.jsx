@@ -1,17 +1,24 @@
 /** StaffPayHub — /finance/staff-pay: uang karyawan yang menunggu keputusan keuangan (keputusan pemilik 2026-12-25).
  *
  *  - Kasbon: sudah disetujui HR, keuangan memilih rekening lalu menandai dibayar (M-357).
+ *  - Service charge & insentif: dihitung HR, disetujui dan dibukukan manajer keuangan (M-364, M-365).
  */
 import { useSearchParams } from "react-router-dom";
-import { Users, Wallet } from "lucide-react";
+import { Gift, Receipt, Users, Wallet } from "lucide-react";
 import HubTabs from "@/components/shared/HubTabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import { useVisibleTabs } from "@/lib/portalGate";
+import ServiceChargeList from "@/portals/hr/ServiceChargeList";
+import IncentiveList from "@/portals/hr/IncentiveList";
 import AdvancePayouts from "./AdvancePayouts";
 
 const TABS = [
   { id: "advances", label: "Kasbon", icon: Wallet, component: AdvancePayouts, perm: "finance.advance.disburse",
     desc: "Kasbon yang sudah disetujui HR dan menunggu uangnya dikeluarkan" },
+  { id: "service-charge", label: "Service Charge", icon: Receipt, component: ServiceChargeList, perm: "finance.staff_pay.approve",
+    desc: "Hitungan HR yang menunggu persetujuan dan pembukuan" },
+  { id: "incentive", label: "Insentif", icon: Gift, component: IncentiveList, perm: "finance.staff_pay.approve",
+    desc: "Hitungan HR yang menunggu persetujuan dan pembukuan" },
 ];
 
 export default function StaffPayHub() {

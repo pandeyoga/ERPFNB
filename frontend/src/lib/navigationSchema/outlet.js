@@ -36,6 +36,8 @@ export const outletNav = {
       icon: History,
       items: [
         { id: "end-of-day", name: "End of Day", path: "/outlet/end-of-day" },
+        { id: "outlet-workdays", name: "Hari Kerja", path: "/outlet/workdays",
+          keywords: "hari kerja absensi kehadiran service charge pembagian karyawan tim" },
       ],
     },
     {

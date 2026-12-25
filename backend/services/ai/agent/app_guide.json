@@ -405,6 +405,17 @@
    ]
   },
   {
+   "label": "Uang Karyawan",
+   "path": "/finance/staff-pay",
+   "perms": [
+    "finance.advance.disburse",
+    "finance.staff_pay.approve"
+   ],
+   "portal": "Keuangan",
+   "section": "Uang Karyawan",
+   "tours": []
+  },
+  {
    "label": "Sales Validation",
    "path": "/finance/validation",
    "perms": [
@@ -880,6 +891,16 @@
    ]
   },
   {
+   "label": "Hari Kerja",
+   "path": "/outlet/workdays",
+   "perms": [
+    "outlet.manager"
+   ],
+   "portal": "Outlet",
+   "section": "End of Day",
+   "tours": []
+  },
+  {
    "label": "Budget Toko",
    "path": "/outlet/budget",
    "perms": [
@@ -1320,6 +1341,10 @@
    "finance.refund.create",
    "finance.refund.read"
   ],
+  "/finance/staff-pay": [
+   "finance.advance.disburse",
+   "finance.staff_pay.approve"
+  ],
   "/finance/tax": [
    "finance.journal_entry",
    "finance.report"
@@ -1490,6 +1515,9 @@
   ],
   "/outlet/voucher-redeem": [
    "loyalty.redemption.create"
+  ],
+  "/outlet/workdays": [
+   "outlet.manager"
   ],
   "/owner": [
    "owner.cockpit.access"
@@ -4345,15 +4373,15 @@
    "name": "HR Advances — Kasbon Karyawan",
    "steps": [
     {
-     "content": "Kelola kasbon karyawan: pengajuan, approval, dan pelunasan. Semua advance otomatis ter-journal di akun piutang karyawan.",
+     "content": "Kelola kasbon karyawan: HR membuat dan menyetujui, lalu keuangan mencairkan uangnya di menu Keuangan › Uang Karyawan. Jurnal dan jadwal potongan baru dibuat saat uangnya dibayar.",
      "title": "Employee Advances"
     },
     {
-     "content": "Isi form:\n\n• Karyawan — pilih dari daftar\n• Jumlah — nominal kasbon\n• Alasan — keperluan mendesak\n• Jadwal pelunasan — auto-deduct dari gaji",
+     "content": "Isi form:\n\n• Karyawan — pilih dari daftar\n• Jumlah — nominal kasbon\n• Alasan — keperluan mendesak\n• Tenor — berapa bulan dipotong dari gaji\n\nKasbon baru ditambah sisa kasbon yang belum lunas tidak boleh melebihi batas di Business Rules › Control limits (bawaan 1 kali gaji pokok).",
      "title": "Buat Advance Baru"
     },
     {
-     "content": "Track pelunasan otomatis setiap bulan. Karyawan dengan outstanding advance >3 bulan akan di-flag untuk review HR.",
+     "content": "Menunggu Dicairkan — sudah disetujui HR, uangnya belum keluar.\nCicilan Berjalan — sudah dibayar, dipotong otomatis di payroll tiap bulan. Buka baris untuk melihat jadwalnya.",
      "title": "Status & Tracking"
     }
    ]
@@ -4446,21 +4474,21 @@
    ]
   },
   {
-   "description": "Distribusi service charge dari penjualan ke karyawan.",
+   "description": "Service charge toko dibagi ke karyawan menurut hari kerjanya.",
    "id": "hr-service-charge",
    "name": "Service Charge Distribution",
    "steps": [
     {
-     "content": "Distribusi service charge dari daily sales ke karyawan berdasarkan kehadiran dan level jabatan.",
+     "content": "Service charge dari penjualan toko dibagi ke karyawan toko itu menurut hari kerja yang diisi manajer tokonya.",
      "title": "Service Charge Distribution"
     },
     {
-     "content": "SC dihitung otomatis:\n\n• Rate SC — sesuai policy per outlet (misal: 5% dari sales)\n• Kehadiran — hanya karyawan hadir yang dapat\n• Level multiplier — supervisor dapat lebih banyak\n• Outlet — SC dari outlet yang bersangkutan",
-     "title": "Cara Distribusi"
+     "content": "• Periksa dulu Hari Kerja kiriman toko; yang belum lengkap menahan hitungan\n• Potongan L&B dan L&D mengikuti aturan admin\n• Sisanya dibagi menurut hari kerja tiap orang",
+     "title": "Cara menghitung"
     },
     {
-     "content": "Filter periode → hitung SC → review distribusi → submit ke payroll bulan ini. SC ter-journal otomatis ke akun beban SC.",
-     "title": "Proses & Submit"
+     "content": "Manajer keuangan menyetujui dan memposting di Keuangan › Uang Karyawan. Selesaikan sebelum membuat payroll bulan itu supaya ikut terbayar.",
+     "title": "Sesudah dihitung"
     }
    ]
   },
@@ -4470,15 +4498,15 @@
    "name": "Incentive Management",
    "steps": [
     {
-     "content": "Kelola bonus dan insentif kinerja karyawan. Insentif dihitung berdasarkan formula yang ditetapkan di Incentive Scheme.",
+     "content": "Kelola insentif karyawan. Nilainya dihitung dari penjualan menurut skema di tab Schemes.",
      "title": "Incentive Management"
     },
     {
-     "content": "• Sales Achievement — bonus jika target sales tercapai\n• Upselling Bonus — insentif per upsell item\n• Attendance Bonus — bonus kehadiran penuh\n• Performance Bonus — berdasarkan KPI evaluasi",
-     "title": "Jenis Insentif"
+     "content": "• % of sales — persen dari penjualan\n• Flat per target — nominal tetap bila target tercapai\n\nTiap skema wajib punya penerima. Persen di atas batas yang diatur pemilik ditolak.",
+     "title": "Skema insentif"
     },
     {
-     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di Admin > Configuration > Incentive Schemes.",
+     "content": "HR menghitung per bulan → manajer keuangan menyetujui dan memposting di Keuangan › Uang Karyawan → ikut payroll bulan itu.",
      "title": "Workflow Insentif"
     }
    ]
@@ -4497,7 +4525,7 @@
      "title": "Tab Kompensasi"
     },
     {
-     "content": "Urutan bulanan yang direkomendasikan:\n\n1. Payroll — generate penggajian\n2. Service Charge — distribusikan SC\n3. Incentive — hitung bonus\n4. Deductions — rekap potongan\n5. Submit ke Finance untuk payment",
+     "content": "Urutan bulanan yang direkomendasikan:\n\n1. Service Charge dan Incentive — hitung, lalu disetujui dan diposting manajer keuangan\n2. Payroll — buat setelah keduanya diposting, supaya ikut terbayar\n3. Periksa peringatan dan potongan di detail payroll\n4. Setujui, lalu posting",
      "title": "Alur Payroll Bulan Ini"
     }
    ]
