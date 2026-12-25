@@ -5,7 +5,7 @@ import { useEffect, useState, useCallback } from "react";
 import { ShieldAlert, ShieldCheck, ChevronRight, AlertTriangle } from "lucide-react";
 import { Link } from "react-router-dom";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative } from "@/lib/format";
+import { fmtRp, fmtRelative, fmtPct } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
@@ -102,7 +102,7 @@ export default function ForecastGuardWidget({ params }) {
                   </span>
                   {o.max_deviation_pct > 0 && (
                     <span className="text-xs tabular-nums font-semibold text-red-700 dark:text-red-300 w-12 text-right">
-                      max +{o.max_deviation_pct.toFixed(0)}%
+                      max +{fmtPct(o.max_deviation_pct, 0)}
                     </span>
                   )}
                 </div>
@@ -193,7 +193,7 @@ function RecentRow({ row }) {
           <span>·</span>
           <span className={cn("font-semibold tabular-nums",
             isSevere ? "text-red-700 dark:text-red-300" : "text-amber-700 dark:text-amber-300")}>
-            +{Math.abs(row.deviation_pct).toFixed(1)}%
+            +{fmtPct(Math.abs(row.deviation_pct))}
           </span>
           <span>·</span>
           <span>{fmtRelative(row.created_at)}</span>

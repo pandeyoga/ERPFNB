@@ -73,7 +73,7 @@ export default function CashPositionWidget({ to = "/finance/cash-bank?tab=cash-p
         <span title="Lama kas cukup bila tidak ada penjualan" className={cn("px-2 py-1 rounded-full text-xs font-semibold flex items-center gap-1", health.tone)}>
           <HealthIcon className="h-3 w-3" />
           {health.label}
-          {position.days_runway && ` • ${position.days_runway} hari`}
+          {position.days_runway && ` • ${fmtNumber(position.days_runway, 1)} hari`}
         </span>
       </div>
       <div className="text-2xl font-bold tracking-tight">

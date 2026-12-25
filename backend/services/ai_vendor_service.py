@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
+from utils.rupiah import angka
 
 logger = logging.getLogger("aurora.ai_vendor")
 
@@ -160,7 +161,7 @@ async def _generate_rationale(item_name: str, vendor_name: str, stats: dict, sco
     fallback = (
         f"{vendor_name}: harga rata-rata Rp {int(stats.get('avg_cost', 0)):,}".replace(",", ".")
         + (
-            f", lead time {stats.get('lead_time_avg', 0):.1f} hari"
+            f", lead time {angka(stats['lead_time_avg'])} hari"
             if stats.get("lead_time_avg") is not None else ""
         )
         + f", {stats.get('gr_count', 0)} riwayat pembelian."

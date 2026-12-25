@@ -1,8 +1,8 @@
 /** Jejak perubahan aturan bisnis (`change_log`, services/_business_rules/changes.py) → kalimat untuk pemakai. */
-import { fmtDate, fmtNumber, fmtRp } from "@/lib/format";
+import { fmtDate, fmtNumber, fmtRp, fmtPct } from "@/lib/format";
 
 const limitRp = (v) => (v == null ? "tanpa batas" : fmtRp(v));
-const pct = (v) => (v == null ? "kosong" : `${fmtNumber(v * 100, 2)}%`);
+const pct = (v) => (v == null ? "kosong" : fmtPct(v * 100, 2));
 const days = (v) => (v == null ? "kosong" : `${fmtNumber(v)} hari`);
 const yesNo = (yes, no) => (v) => (v ? yes : no);
 const date = (none) => (v) => (v ? fmtDate(v) : none);

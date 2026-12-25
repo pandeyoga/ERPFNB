@@ -24,7 +24,7 @@ from core.money import cents_to_float, legacy_to_cents, read_cents
 from services import outlet_reads, sales_days
 from services._finance import reads as finance_reads
 from core.clock import date_label, today_local
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 logger = logging.getLogger("aurora.report_schedule")
 
@@ -241,7 +241,7 @@ async def _build_exec_weekly_performance() -> dict:
         f"📊 *Executive Weekly — Pekan {week_start.strftime('%d %b')} – {today_dt.strftime('%d %b %Y')}*\n\n"
         f"💰 Sales minggu ini: {rp(this_week_sales)}\n"
         f"📊 Sales minggu lalu: {rp(last_week_sales)}\n"
-        f"{direction} Perubahan: {change_pct:+.1f}%\n\n"
+        f"{direction} Perubahan: {persen(change_pct, sign=True)}\n\n"
         f"🔴 Anomali severe terbuka: {open_anomalies}\n\n"
         f"Lihat detail di FnB Group ERP → Executive Dashboard"
     )
@@ -250,7 +250,7 @@ async def _build_exec_weekly_performance() -> dict:
 <p><strong>Periode:</strong> {week_start.strftime('%d %b')} – {today_dt.strftime('%d %b %Y')}</p>
 <p><strong>Sales minggu ini:</strong> {rp(this_week_sales)}</p>
 <p><strong>Sales minggu lalu:</strong> {rp(last_week_sales)}</p>
-<p><strong>Perubahan:</strong> <span style='color:{"green" if change_pct>=0 else "red"}'>{change_pct:+.1f}%</span></p>
+<p><strong>Perubahan:</strong> <span style='color:{"green" if change_pct>=0 else "red"}'>{persen(change_pct, sign=True)}</span></p>
 <p><strong>Anomali severe:</strong> {open_anomalies}</p>
 <p><a href='/executive'>Buka FnB ERP Executive Dashboard →</a></p>
 </div>"""

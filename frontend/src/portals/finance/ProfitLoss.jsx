@@ -21,7 +21,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import KpiCard from "@/components/shared/KpiCard";
 import OpnameNote from "@/components/shared/OpnameNote";
-import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtRp, todayJakartaISO, fmtPct } from "@/lib/format";
 import { downloadCsv } from "@/lib/csv";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -188,10 +188,10 @@ export default function ProfitLoss() {
           <div data-testid="pl-summary-cards" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <PlKpi label="Revenue" field="revenue" data={data} testId="pl-kpi-revenue" />
             <PlKpi label="Gross Profit" field="gross_profit" data={data}
-              hint={data.opname?.final === false ? data.opname.badge : `Margin ${data.totals.gross_margin_pct}%`} testId="pl-kpi-gross-profit" />
+              hint={data.opname?.final === false ? data.opname.badge : `Margin ${fmtPct(data.totals.gross_margin_pct, 2)}`} testId="pl-kpi-gross-profit" />
             <PlKpi label="Operating Expense" field="expense" data={data} invertDelta testId="pl-kpi-expense" />
             <PlKpi label="Net Income" field="net_income" data={data}
-              hint={data.opname?.final === false ? data.opname.badge : `Margin ${data.totals.net_margin_pct}%`} testId="pl-kpi-net-income" />
+              hint={data.opname?.final === false ? data.opname.badge : `Margin ${fmtPct(data.totals.net_margin_pct, 2)}`} testId="pl-kpi-net-income" />
           </div>
           <OpnameNote opname={data.opname} />
           {(data.compareInfo.partial || data.compareInfo.note) && (

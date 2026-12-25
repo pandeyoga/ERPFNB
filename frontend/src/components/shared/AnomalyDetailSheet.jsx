@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import {
   CheckCircle2, Clock, XCircle, Eye, TrendingUp, Info, Zap, ExternalLink, FileText, UserPlus, MessageSquare,
 } from "lucide-react";
-import { fmtRp, fmtRelative, fmtDateTime } from "@/lib/format";
+import { fmtRp, fmtRelative, fmtDateTime, fmtPctChange, fmtNumber } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
@@ -179,7 +179,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                 </div>
                 <div className="text-lg font-bold text-amber-800 dark:text-amber-400 tabular-nums">
                   {event.type === "vendor_leadtime" 
-                    ? `${event.observed_value?.toFixed?.(1) || event.observed_value} hari`
+                    ? `${fmtNumber(event.observed_value, 1)} hari`
                     : fmtRp(event.observed_value)
                   }
                 </div>
@@ -191,7 +191,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                 </div>
                 <div className="text-lg font-bold text-sky-700 dark:text-sky-400 tabular-nums">
                   {event.type === "vendor_leadtime"
-                    ? `${event.baseline_value?.toFixed?.(1) || event.baseline_value} hari`
+                    ? `${fmtNumber(event.baseline_value, 1)} hari`
                     : fmtRp(event.baseline_value)
                   }
                 </div>
@@ -208,7 +208,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                         "text-xl font-bold tabular-nums",
                         (event.deviation_pct >= 0) !== (event.type === "sales_deviation") ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"
                       )}>
-                        {event.deviation_pct >= 0 ? "+" : ""}{event.deviation_pct.toFixed(1)}%
+                        {fmtPctChange(event.deviation_pct)}
                       </div>
                     </div>
                     {event.z_score != null && (
@@ -217,7 +217,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                           Z-Score (σ)
                         </div>
                         <div className="text-base font-semibold tabular-nums text-muted-foreground">
-                          {event.z_score.toFixed(2)}
+                          {fmtNumber(event.z_score, 2)}
                         </div>
                       </div>
                     )}
@@ -239,7 +239,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                   {Object.entries(event.threshold_snapshot).map(([key, val]) => (
                     <div key={key} className="flex justify-between items-center">
                       <span className="text-muted-foreground">{key}:</span>
-                      <span className="font-semibold tabular-nums">{typeof val === "number" ? val.toFixed(2) : String(val)}</span>
+                      <span className="font-semibold tabular-nums">{typeof val === "number" ? fmtNumber(val, 2) : String(val)}</span>
                     </div>
                   ))}
                 </div>

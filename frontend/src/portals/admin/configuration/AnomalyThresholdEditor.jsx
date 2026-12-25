@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import RuleEditorShell from "./RuleEditorShell";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, TrendingUp, Truck, Banknote } from "lucide-react";
+import { fmtPct } from "@/lib/format";
 
 export default function AnomalyThresholdEditor(props) {
   return (
@@ -134,7 +135,7 @@ export default function AnomalyThresholdEditor(props) {
             </p>
             <p>
               <strong>Harga Vendor:</strong> {vps.enabled !== false ? "On" : "Off"}{" · "}
-              mild {vps.pct_mild ?? 15}% / severe {vps.pct_severe ?? 30}% · window {vps.window_days ?? 90}d
+              mild {fmtPct(vps.pct_mild ?? 15, 2)} / severe {fmtPct(vps.pct_severe ?? 30, 2)} · window {vps.window_days ?? 90}d
             </p>
             <p>
               <strong>Lead Time:</strong> {vlt.enabled !== false ? "On" : "Off"}{" · "}
@@ -142,7 +143,7 @@ export default function AnomalyThresholdEditor(props) {
             </p>
             <p>
               <strong>Kas/AP:</strong> {apcs.enabled !== false ? "On" : "Off"}{" · "}
-              mild {apcs.pct_mild ?? 15}% / severe {apcs.pct_severe ?? 30}%
+              mild {fmtPct(apcs.pct_mild ?? 15, 2)} / severe {fmtPct(apcs.pct_severe ?? 30, 2)}
             </p>
           </div>
         );

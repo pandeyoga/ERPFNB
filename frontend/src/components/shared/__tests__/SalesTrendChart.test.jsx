@@ -45,7 +45,7 @@ test("deret lama (hanya {date,total}, hari kosong = 0): nol dianggap belum ada l
   expect(m.rows[0].total).toBeNull();
   render(<SalesTrendChart series={old} />);
   // s.d. 23 Des (hari ini kosong): 3 hari terakhir 330 vs 3 hari sebelumnya 300 — dulu 24 Des = 0 ikut dihitung
-  expect(screen.getByTestId("sales-trend-growth")).toHaveTextContent("+10,0% 3 hari terakhir vs 3 hari sebelumnya");
+  expect(screen.getByTestId("sales-trend-growth")).toHaveTextContent("+10% 3 hari terakhir vs 3 hari sebelumnya");
 });
 
 test("semua hari kosong → pernyataan belum ada laporan", () => {

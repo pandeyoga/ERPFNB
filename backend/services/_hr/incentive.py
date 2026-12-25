@@ -23,13 +23,13 @@ from services._hr import staff_pay_approval
 from services._money.spec import mark as money_mark
 from services.control_limits import get_limits
 from services.hr_constants import _now, _period_now
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 NO_RECIPIENT = "belum punya penerima. Pilih paling sedikit satu karyawan"
 
 
 def _pct(rate) -> str:
-    return f"{round(float(rate or 0) * 100, 4):g}%".replace(".", ",")
+    return persen(float(rate or 0) * 100, 4)
 
 
 async def _assert_scheme_rate(payload: dict) -> None:

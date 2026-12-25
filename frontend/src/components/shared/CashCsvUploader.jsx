@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import DataTable from "@/components/shared/DataTable";
 import api from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtNumber } from "@/lib/format";
 import { Upload, FileSpreadsheet, Download } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -85,7 +85,7 @@ export default function CashCsvUploader({ onClose, onDone }) {
                   data-testid="cash-csv-file"
                 />
                 {file && (
-                  <div className="mt-2 text-xs font-medium">{file.name} ({(file.size / 1024).toFixed(1)} KB)</div>
+                  <div className="mt-2 text-xs font-medium">{file.name} ({fmtNumber(file.size / 1024, 1)} KB)</div>
                 )}
               </div>
             </div>

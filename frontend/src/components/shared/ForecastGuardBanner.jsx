@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ShieldCheck, Info, Loader2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const SEVERITY_STYLE = {
@@ -126,7 +126,7 @@ export default function ForecastGuardBanner({
           <span className="font-bold uppercase tracking-wide text-[11px]">{style.label}</span>
           {verdict.deviation_pct != null && verdict.severity !== "none" && (
             <span className="text-xs tabular-nums font-semibold">
-              ({verdict.deviation_pct >= 0 ? "+" : ""}{verdict.deviation_pct}%)
+              ({fmtPctChange(verdict.deviation_pct, 2)})
             </span>
           )}
           <span className="text-[11px] uppercase tracking-wider">period {verdict.period}</span>

@@ -71,9 +71,16 @@ export function qtyText(value) {
   return typeof value === "number" ? String(value).replace(".", ",") : value ?? "";
 }
 
+/** Persen untuk dibaca: 88.9 → "88,9%", 94 → "94%". Koma desimal, tanpa nol berlebih. `value` sudah dalam persen. Jangan
+ *  `toFixed()` di layar: hasilnya titik desimal (dijaga `ds.decimal-point` di scripts/ux_audit.py). */
 export function fmtPct(value, decimals = 1) {
-  if (value == null || isNaN(value)) return "-";
-  return `${(value > 0 ? "+" : "")}${Number(value).toFixed(decimals)}%`;
+  return value == null || value === "" || isNaN(value) ? "-" : `${fmtQty(value, decimals)}%`;
+}
+
+/** Persen perubahan/selisih, dengan tanda: 6.57 → "+6,6%", -3.2 → "-3,2%". */
+export function fmtPctChange(value, decimals = 1) {
+  const text = fmtPct(value, decimals);
+  return /^[1-9]|^0,/.test(text) ? `+${text}` : text;
 }
 
 /** "23 Apr 2026" — spasi = NBSP agar tanggal tidak terpecah dua baris di kolom sempit. */

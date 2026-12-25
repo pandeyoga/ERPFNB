@@ -22,7 +22,7 @@ import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtDateTime, fmtNumber, periodJakarta } from "@/lib/format";
+import { fmtDateTime, fmtNumber, periodJakarta, fmtPct } from "@/lib/format";
 
 export const FEATURE_LABELS = {
   agent: "Asisten AI (agen)",
@@ -283,7 +283,7 @@ function QualityCard() {
     setQ(null);
     api.get("/ai/quality", { params: { days }, scope: false }).then((r) => setQ(unwrap(r))).catch(() => setQ({}));
   }, [days]);
-  const pct = (v) => (v == null ? "—" : `${v}%`);
+  const pct = (v) => (v == null ? "—" : fmtPct(v));
   return (
     <Card className="p-4 space-y-3" data-testid="ai-quality-card">
       <div className="flex items-center gap-2">
@@ -440,7 +440,7 @@ export default function AISettingsPage() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="ai-usage-kpi">
         <CompactStatCard label="Biaya bulan ini" value={usage ? usd(usage.cost_usd) : "…"} icon={Wallet}
-          sub={budget ? `${pct}% dari anggaran ${usd(budget)}` : "Tanpa batas anggaran"} tone={pct >= 100 ? "danger" : pct >= (form?.alert_pct || 80) ? "warning" : "default"} />
+          sub={budget ? `${fmtPct(pct, 2)} dari anggaran ${usd(budget)}` : "Tanpa batas anggaran"} tone={pct >= 100 ? "danger" : pct >= (form?.alert_pct || 80) ? "warning" : "default"} />
         <CompactStatCard label="Jumlah panggilan" value={usage ? fmtNumber(usage.calls) : "…"} icon={Activity} />
         <CompactStatCard label="Token input" value={usage ? fmtNumber(usage.input_tokens) : "…"} icon={Cpu} />
         <CompactStatCard label="Token output" value={usage ? fmtNumber(usage.output_tokens) : "…"} icon={Cpu} />

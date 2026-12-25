@@ -12,7 +12,7 @@ import {
 import { toast } from "sonner";
 
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative, monthDateRange, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtRelative, monthDateRange, todayJakartaISO, fmtPctChange } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -607,7 +607,7 @@ function AnomalyRow({ ev, onOpen }) {
               "text-sm font-semibold tabular-nums px-2 py-0.5 rounded",
               dev >= 0 ? "bg-red-500/10 text-red-800 dark:text-red-400" : "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400",
             )}>
-              {dev >= 0 ? "+" : ""}{dev.toFixed(1)}%
+              {fmtPctChange(dev)}
             </div>
           )}
           {amount > 0 && ev.type !== "vendor_leadtime" && (

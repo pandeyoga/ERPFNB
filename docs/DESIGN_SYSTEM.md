@@ -42,7 +42,9 @@ light + dark. Semua angka di bawah adalah ukuran terhitung (computed) pada lebar
 
 - Angka: `tabular-nums`; kolom uang rata kanan. `font-mono` dipetakan ke Inter tabular (bukan font lain).
 - Format angka (`lib/format.js`): uang `fmtRp`; jumlah stok/bahan `fmtQty` (sampai 3 desimal tanpa nol berlebih: 2,5 · 12);
-  hitungan dokumen/baris `fmtNumber` (tanpa desimal). Isian jumlah: `QtyInput` + `parseQty` (koma atau titik), bukan
+  hitungan dokumen/baris `fmtNumber` (tanpa desimal); persen `fmtPct` (88,9%), naik/turun `fmtPctChange` (+6,6%), pecahan
+  lain `fmtNumber(x, 1)` (88,6 hari). Kalimat server: `utils/rupiah` (`rp`, `angka`, `persen`). `.toFixed()` atau
+  `{x_pct}%` mentah memakai titik desimal → ERROR `ds.decimal-point`. Isian jumlah: `QtyInput` + `parseQty` (koma atau titik), bukan
   `type="number"` yang membuang koma.
 - Daftar panjang menyebut jumlahnya ("Menampilkan 1–50 dari 268"): `DataTable pageSize` bila semua baris sudah dimuat,
   `TablePager` bila halaman diminta ke server.

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Receipt, Calculator, TrendingDown } from "lucide-react";
 import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
+import { fmtNumber, fmtPct } from "@/lib/format";
 
 // ───── helpers ────────────────────────────────────────────────────────
 
@@ -38,9 +39,9 @@ const NOTE_TONE = {
 
 function fmtRpShort(n) {
   if (!n && n !== 0) return "-";
-  if (Math.abs(n) >= 1_000_000) return `Rp ${(n/1_000_000).toFixed(2)}jt`;
-  if (Math.abs(n) >= 1_000) return `Rp ${(n/1_000).toFixed(0)}rb`;
-  return `Rp ${n.toFixed(0)}`;
+  if (Math.abs(n) >= 1_000_000) return `Rp ${fmtNumber(n / 1_000_000, 2)}jt`;
+  if (Math.abs(n) >= 1_000) return `Rp ${fmtNumber(n / 1_000)}rb`;
+  return `Rp ${fmtNumber(n)}`;
 }
 
 // ───── RateInput ────────────────────────────────────────────────────────────
@@ -63,7 +64,7 @@ function RateInput({ label, keyName, value, onChange, pctDisplay, disabled, hint
           className="w-32 tabular-nums"
         />
         <span className="text-sm font-semibold text-muted-foreground">
-          = {pctDisplay !== undefined ? pctDisplay : `${(parseFloat(local||0)*100).toFixed(1)}%`}
+          = {pctDisplay !== undefined ? pctDisplay : fmtPct(parseFloat(local||0)*100)}
         </span>
       </div>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}

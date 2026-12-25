@@ -36,6 +36,7 @@ export default function Sparkline({
     const y = pad + h - ((v - min) / range) * h;
     return [x, y];
   });
+  // ds-ok: koordinat SVG, titik desimal wajib
   const line = coords.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const area = `${line} L${coords[coords.length - 1][0].toFixed(1)},${height - pad} L${coords[0][0].toFixed(1)},${height - pad} Z`;
   const [lastX, lastY] = coords[coords.length - 1];

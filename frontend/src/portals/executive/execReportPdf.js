@@ -6,7 +6,7 @@
  * Data = hasil query yang sedang tampil di layar; bagian yang tidak dimuat (preset dashboard) dilewati.
  */
 import { jsPDF } from "jspdf";
-import { fmtDate, fmtNumber, fmtRp } from "@/lib/format";
+import { fmtDate, fmtNumber, fmtRp, fmtPct, fmtPctChange } from "@/lib/format";
 import { NOT_REPORTED, todaySales, weekSales } from "./salesReport";
 
 const M = 14;                 // margin (mm)
@@ -21,8 +21,7 @@ const plain = (v) => String(v ?? "-")
   .replace(/[\u00a0\u202f]/g, " ").replace(/[\u2010-\u2015\u2212]/g, "-")
   .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u2026/g, "...")
   .replace(/[^\u0020-\u00ff]/g, "?");
-const pct = (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(1).replace(".", ",")}%`;
-const share = (part, total) => (total > 0 ? `${((part / total) * 100).toFixed(1).replace(".", ",")}%` : "-");
+const share = (part, total) => (total > 0 ? fmtPct((part / total) * 100) : "-");
 
 export function buildExecReport(data, { compress = true } = {}) {
   const { scopeLabel, period, printedAt, filters = [], kpis, trend, brandMix, apAging } = data;
@@ -104,7 +103,7 @@ export function buildExecReport(data, { compress = true } = {}) {
     if (c) {
       const range = `${fmtDate(c.start, "DD MMM")} - ${fmtDate(c.end, "DD MMM")}`;
       text(c.delta_pct == null ? `Belum cukup laporan pada ${range} untuk dibandingkan.`
-        : `${pct(c.delta_pct)} vs ${trend.days} hari sebelumnya (${range}: ${fmtRp(c.total)})`, M, { size: 8, color: MUTED });
+        : `${fmtPctChange(c.delta_pct)} vs ${trend.days} hari sebelumnya (${range}: ${fmtRp(c.total)})`, M, { size: 8, color: MUTED });
       y += 4;
     }
     trendLine(trend.series, trend.end);

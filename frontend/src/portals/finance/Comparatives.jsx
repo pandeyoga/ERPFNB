@@ -8,7 +8,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import LoadingState from "@/components/shared/LoadingState";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import OpnameNote from "@/components/shared/OpnameNote";
-import { fmtRp, fmtNumber, periodJakarta } from "@/lib/format";
+import { fmtRp, fmtNumber, periodJakarta, fmtPctChange } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -110,7 +110,7 @@ export default function Comparatives() {
               color="aurora-3" testId="comp-previous" />
             <CompactStatCard
               label={`Δ ${data.compare_to.toUpperCase()}`}
-              value={data.delta_pct == null ? "—" : `${data.delta_pct >= 0 ? "+" : ""}${data.delta_pct}%`}
+              value={data.delta_pct == null ? "—" : fmtPctChange(data.delta_pct, 2)}
               sub={data.delta == null ? data.note : `${data.delta >= 0 ? "+" : ""}${fmt(data.delta)} · ${data.label}`}
               icon={data.delta > 0 ? TrendingUp : data.delta < 0 ? TrendingDown : Minus}
               tone={data.delta > 0 ? "success" : data.delta < 0 ? "danger" : "default"}

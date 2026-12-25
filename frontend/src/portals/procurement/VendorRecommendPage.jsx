@@ -20,7 +20,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 
 function RankBadge({ rank }) {
@@ -144,18 +144,18 @@ export default function VendorRecommendPage() {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="font-semibold" data-testid={`vrec-cand-name-${c.vendor_id}`}>{c.vendor_name}</div>
                   <div className="text-[11px] uppercase tracking-wide font-semibold px-2 py-0.5 rounded border bg-violet-500/10 text-violet-800 dark:text-violet-300 border-violet-500/30 tabular-nums" data-testid={`vrec-cand-score-${c.vendor_id}`}>
-                    Score {(c.score * 100).toFixed(0)}%
+                    Score {fmtPct(c.score * 100, 0)}
                   </div>
                 </div>
                 <div className="text-xs text-muted-foreground tabular-nums mt-1 flex flex-wrap gap-x-3">
                   <span>Rata-rata: <b className="text-foreground">{fmtRp(c.metrics?.avg_cost || 0)}</b></span>
                   <span>Terakhir: <b className="text-foreground">{fmtRp(c.metrics?.last_cost || 0)}</b></span>
                   {c.metrics?.lead_time_avg != null && (
-                    <span>Lead time: <b className="text-foreground">{c.metrics.lead_time_avg} hari</b></span>
+                    <span>Lead time: <b className="text-foreground">{fmtNumber(c.metrics.lead_time_avg, 1)} hari</b></span>
                   )}
                   <span>GR: <b className="text-foreground">{c.metrics?.gr_count || 0}</b></span>
                   {c.metrics?.scorecard > 0 && (
-                    <span>Scorecard: <b className="text-foreground">{c.metrics.scorecard.toFixed(1)}/5</b></span>
+                    <span>Scorecard: <b className="text-foreground">{fmtNumber(c.metrics.scorecard, 1)}/5</b></span>
                   )}
                   {c.metrics?.recency_days != null && (
                     <span>Terakhir diterima: <b className="text-foreground">{c.metrics.recency_days} hari lalu</b></span>
@@ -184,10 +184,10 @@ export default function VendorRecommendPage() {
           ))}
           {data.weights && (
             <div className="text-xs text-muted-foreground text-center pt-2" data-testid="vrec-weights">
-              Bobot: harga {(data.weights.price * 100).toFixed(0)}% ·
-              lead time {(data.weights.lead_time * 100).toFixed(0)}% ·
-              scorecard {(data.weights.scorecard * 100).toFixed(0)}% ·
-              recency {(data.weights.recency * 100).toFixed(0)}%
+              Bobot: harga {fmtPct(data.weights.price * 100, 0)} ·
+              lead time {fmtPct(data.weights.lead_time * 100, 0)} ·
+              scorecard {fmtPct(data.weights.scorecard * 100, 0)} ·
+              recency {fmtPct(data.weights.recency * 100, 0)}
             </div>
           )}
         </div>
@@ -229,7 +229,7 @@ export default function VendorRecommendPage() {
                     <span className="flex-1 truncate">{c.vendor_name}</span>
                     <span className="tabular-nums text-muted-foreground">{fmtRp(c.metrics?.avg_cost || 0)}</span>
                     <span className="tabular-nums text-violet-700 dark:text-violet-300 font-semibold">
-                      {(c.score * 100).toFixed(0)}%
+                      {fmtPct(c.score * 100, 0)}
                     </span>
                   </div>
                 ))}

@@ -16,7 +16,7 @@ import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPct } from "@/lib/format";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { hasSodOverride } from "./cashBankShared";
 
@@ -191,7 +191,7 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
               <CompactStatCard label="Baris" value={s.baris} />
               <CompactStatCard label="Sudah cocok" value={s.sudah_cocok} tone="success" />
               <CompactStatCard label="Usulan" value={s.usulan} tone="info" />
-              <CompactStatCard label="Tertangani" value={`${s.persen_tertangani}%`} tone={s.belum || s.pilihan ? "warning" : "success"}
+              <CompactStatCard label="Tertangani" value={fmtPct(s.persen_tertangani, 2)} tone={s.belum || s.pilihan ? "warning" : "success"}
                 sub={[s.pilihan && `${s.pilihan} perlu dipilih`, `${s.belum} belum`, s.diajukan && `${s.diajukan} diajukan`].filter(Boolean).join(" · ")} />
             </div>
             <SegmentedFilter value={filter} onChange={setFilter} ariaLabel="Filter status"

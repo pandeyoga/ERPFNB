@@ -45,6 +45,7 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
+from utils.rupiah import angka
 
 KINDS = {
     "ar_credit_note": {"series": "CN", "label": "Credit note pelanggan"},
@@ -193,7 +194,7 @@ async def _build_ap(payload: dict) -> dict:
         received = float(gl.get("qty_received") or 0)
         left = received - returned.get(idx, 0.0)
         if qty > left + 1e-6:
-            raise ValidationError(f"Retur {gl.get('item_name')}: maksimal {left:g} {gl.get('unit') or ''}".strip(),
+            raise ValidationError(f"Retur {gl.get('item_name')}: maksimal {angka(left, 3)} {gl.get('unit') or ''}".strip(),
                                   field="lines")
         # money-ok: harga bersih per satuan (ADR-0004), bukan nominal
         unit_net = float(gl.get("total_cost") or 0) / received if received else float(gl.get("unit_cost") or 0)

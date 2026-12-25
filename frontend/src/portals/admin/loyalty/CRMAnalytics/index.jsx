@@ -20,19 +20,18 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import HubTabs, { groupTabs } from "@/components/shared/HubTabs";
+import { fmtNumber, fmtPct } from "@/lib/format";
 
 const TIER_COLORS = { bronze: "#CD7F32", silver: "#9CA3AF", gold: "#F59E0B" };
 const SEG_ICONS = { new: UserCheck, active: Activity, at_risk: UserMinus, churned: UserX };
 
 function fmt(n) {
   if (n === null || n === undefined) return "-";
-  if (n >= 1_000_000_000) return `Rp ${(n / 1_000_000_000).toFixed(1)}M`;
-  if (n >= 1_000_000) return `Rp ${(n / 1_000_000).toFixed(1)}jt`;
-  if (n >= 1_000) return `Rp ${(n / 1_000).toFixed(0)}k`;
+  if (n >= 1_000_000_000) return `Rp ${fmtNumber(n / 1_000_000_000, 1)}M`;
+  if (n >= 1_000_000) return `Rp ${fmtNumber(n / 1_000_000, 1)}jt`;
+  if (n >= 1_000) return `Rp ${fmtNumber(n / 1_000)}k`;
   return `Rp ${n}`;
 }
-
-function pct(n) { return `${n}%`; }
 
 /** Legend seragam untuk semua chart di halaman ini (12px, ikon kecil). */
 const LEGEND_PROPS = { iconSize: 10, wrapperStyle: { fontSize: 12, paddingTop: 8 } };
@@ -107,7 +106,7 @@ function CohortHeatmap({ data }) {
               const val = row.retention[String(i)];
               return (
                 <span className={`inline-block px-2 py-1 rounded-sm font-medium ${cellColor(val)}`}>
-                  {val !== undefined ? `${val}%` : "—"}
+                  {val !== undefined ? fmtPct(val) : "—"}
                 </span>
               );
             },
@@ -136,7 +135,7 @@ function RFMChart({ data }) {
           <ResponsiveContainer width="100%" height={220}>
             <PieChart>
               <Pie data={data.segments} dataKey="count" nameKey="segment" cx="50%" cy="50%"
-                   innerRadius={55} outerRadius={90} paddingAngle={2} label={({segment,pct})=>`${pct}%`}
+                   innerRadius={55} outerRadius={90} paddingAngle={2} label={({segment,pct})=>fmtPct(pct, 2)}
                    labelLine={false}>
                 {data.segments.map((s, i) => <Cell key={i} fill={s.color} />)}
               </Pie>
@@ -153,7 +152,7 @@ function RFMChart({ data }) {
               <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: s.color }} />
               <span className="text-sm flex-1">{s.segment}</span>
               <span className="text-sm font-medium">{s.count.toLocaleString("id-ID")}</span>
-              <span className="text-xs text-muted-foreground w-12 text-right tabular-nums">{s.pct}%</span>
+              <span className="text-xs text-muted-foreground w-12 text-right tabular-nums">{fmtPct(s.pct, 2)}</span>
               <div className="w-24 h-2 rounded-full bg-muted overflow-hidden">
                 <div className="h-full rounded-full" style={{ width: `${s.pct}%`, backgroundColor: s.color }} />
               </div>
@@ -215,15 +214,15 @@ export default function CRMAnalytics({ embedded = false }) {
 
   const kpi1 = overview ? [
     { label: "Total Customers",     value: overview.total_customers?.toLocaleString("id-ID"), icon: Users,       color: "aurora-1" },
-    { label: "Active Rate",         value: pct(overview.active_rate),                   icon: UserCheck,   color: "aurora-4" },
-    { label: "Churn Rate",          value: pct(overview.churn_rate),                    icon: UserX,       color: "aurora-6" },
-    { label: "Avg Retention",       value: pct(retention?.avg_retention || 0),          icon: TrendingUp,  color: "aurora-2" },
+    { label: "Active Rate",         value: fmtPct(overview.active_rate),                   icon: UserCheck,   color: "aurora-4" },
+    { label: "Churn Rate",          value: fmtPct(overview.churn_rate),                    icon: UserX,       color: "aurora-6" },
+    { label: "Avg Retention",       value: fmtPct(retention?.avg_retention || 0),          icon: TrendingUp,  color: "aurora-2" },
   ] : [];
 
   const kpi2 = overview ? [
     { label: "Avg CLV",             value: fmt(overview.avg_clv),                        icon: Crown,       color: "aurora-5" },
     { label: "Avg Order Value",     value: fmt(overview.avg_order_value),                icon: ShoppingBag, color: "aurora-3" },
-    { label: "Repeat Purchase Rate",value: pct(overview.repeat_purchase_rate),           icon: Target,      color: "aurora-2" },
+    { label: "Repeat Purchase Rate",value: fmtPct(overview.repeat_purchase_rate),           icon: Target,      color: "aurora-2" },
     { label: "Lifetime Revenue",    value: fmt(overview.total_lifetime_revenue),         icon: DollarSign,  color: "aurora-4" },
   ] : [];
 
@@ -340,8 +339,8 @@ export default function CRMAnalytics({ embedded = false }) {
         <TabsContent value="retention" className="space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="grid grid-cols-2 gap-3 w-full sm:w-auto sm:min-w-[360px]">
-              <CompactStatCard size="sm" label="Avg Retention" value={pct(retention?.avg_retention || 0)} icon={TrendingUp} color="aurora-4" tone="success" />
-              <CompactStatCard size="sm" label="Avg Churn" value={pct(retention?.avg_churn || 0)} icon={UserX} color="aurora-6" tone="danger" />
+              <CompactStatCard size="sm" label="Avg Retention" value={fmtPct(retention?.avg_retention || 0)} icon={TrendingUp} color="aurora-4" tone="success" />
+              <CompactStatCard size="sm" label="Avg Churn" value={fmtPct(retention?.avg_churn || 0)} icon={UserX} color="aurora-6" tone="danger" />
             </div>
             <Segmented
               value={retentionMonths}
@@ -359,8 +358,8 @@ export default function CRMAnalytics({ embedded = false }) {
                 <LineChart data={retention.monthly} margin={{ top: 5, right: 15, left: 0, bottom: 5 }}>
                   <CartesianGrid {...gridProps} />
                   <XAxis dataKey="label" {...axisProps} />
-                  <YAxis domain={[0, 100]} tickFormatter={v => `${v}%`} {...axisProps} />
-                  <Tooltip content={<GlassTooltip valueFormatter={(v) => `${v}%`} />} />
+                  <YAxis domain={[0, 100]} tickFormatter={v => fmtPct(v)} {...axisProps} />
+                  <Tooltip content={<GlassTooltip valueFormatter={(v) => fmtPct(v)} />} />
                   <Legend {...LEGEND_PROPS} />
                   <Line type="monotone" dataKey="retention_rate" name="Retention Rate %" stroke="#10B981"
                         strokeWidth={2.5} dot={{ r: 4 }} activeDot={{ r: 6 }} />
@@ -388,11 +387,11 @@ export default function CRMAnalytics({ embedded = false }) {
                   { key: "retention_rate", label: "Retention", numeric: true, sortable: true,
                     render: (r) => (
                       <span className={`font-medium ${r.retention_rate >= 80 ? 'text-emerald-700 dark:text-emerald-400' : r.retention_rate >= 60 ? 'text-amber-800 dark:text-amber-400' : 'text-red-700 dark:text-red-400'}`}>
-                        {r.retention_rate}%
+                        {fmtPct(r.retention_rate, 2)}
                       </span>
                     ) },
                   { key: "churn_rate", label: "Churn", numeric: true, sortable: true,
-                    render: (r) => <span className="text-red-700 dark:text-red-400">{r.churn_rate}%</span> },
+                    render: (r) => <span className="text-red-700 dark:text-red-400">{fmtPct(r.churn_rate, 2)}</span> },
                 ]}
               />
             </div>
@@ -423,7 +422,7 @@ export default function CRMAnalytics({ embedded = false }) {
                     key={s.key}
                     label={s.label}
                     value={s.count.toLocaleString("id-ID")}
-                    sub={`${s.pct}% · ${s.desc}`}
+                    sub={`${fmtPct(s.pct, 2)} · ${s.desc}`}
                     icon={SEG_ICONS[s.key] || Activity}
                     color={SEG_COLOR_TOKEN[s.key] || "aurora-1"}
                   />
@@ -434,7 +433,7 @@ export default function CRMAnalytics({ embedded = false }) {
                 <h3 className="text-sm md:text-base font-semibold mb-3">Segment Share</h3>
                 <div className="flex h-10 rounded-full overflow-hidden">
                   {segments.segments.map(s => (
-                    <div key={s.key} className="h-full transition-all" title={`${s.label}: ${s.pct}%`}
+                    <div key={s.key} className="h-full transition-all" title={`${s.label}: ${fmtPct(s.pct, 2)}`}
                          style={{ width: `${s.pct}%`, backgroundColor: s.color }} />
                   ))}
                 </div>
@@ -443,7 +442,7 @@ export default function CRMAnalytics({ embedded = false }) {
                     <div key={s.key} className="flex items-center gap-1.5 text-xs">
                       <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: s.color }} />
                       <span>{s.label}</span>
-                      <span className="font-medium">{s.pct}%</span>
+                      <span className="font-medium">{fmtPct(s.pct, 2)}</span>
                     </div>
                   ))}
                 </div>
@@ -578,7 +577,7 @@ export default function CRMAnalytics({ embedded = false }) {
                 <BarChart data={clv.by_tier.map(t=>({...t, tier: t.tier.charAt(0).toUpperCase()+t.tier.slice(1)}))}>
                   <CartesianGrid {...gridProps} />
                   <XAxis dataKey="tier" {...axisProps} />
-                  <YAxis {...axisProps} tickFormatter={v => `${(v/1000000).toFixed(1)}jt`} />
+                  <YAxis {...axisProps} tickFormatter={v => `${fmtNumber(v / 1000000, 1)}jt`} />
                   <Tooltip content={<GlassTooltip valueFormatter={(v) => fmt(v)} />} />
                   <Bar dataKey="avg_spend" name="Avg Spend" radius={[4,4,0,0]}>
                     {clv.by_tier.map((t, i) => <Cell key={i} fill={TIER_COLORS[t.tier] || "#6B7280"} />)}

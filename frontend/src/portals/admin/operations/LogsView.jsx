@@ -10,7 +10,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import ErrorState from "@/components/shared/ErrorState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtDateTime } from "@/lib/format";
+import { fmtDateTime, fmtNumber } from "@/lib/format";
 import ListToolbar from "@/components/shared/ListToolbar";
 
 const LEVELS = ["", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -133,7 +133,7 @@ export default function LogsView() {
               { key: "level", label: "Level", sortable: true, render: (row) => { const lvl = row.level || "INFO"; return <span className={`px-2 py-0.5 rounded text-xs font-medium ${LEVEL_STYLES[lvl] || LEVEL_STYLES.INFO}`}>{lvl}</span>; } },
               { key: "route", label: "Method/Route", render: (row) => <span className="text-xs font-medium tabular-nums break-all">{row.method ? <><span className="text-muted-foreground">{row.method}</span> {row.route}</> : row.msg?.slice(0, 80)}</span> },
               { key: "status_code", label: "Status", numeric: true, sortable: true, render: (row) => { const code = row.status_code; const cls = !code ? "" : code >= 500 ? "text-red-700 dark:text-red-400 font-semibold" : code >= 400 ? "text-amber-800 dark:text-amber-400 font-semibold" : "text-emerald-700 dark:text-emerald-400"; return <span className={cls}>{code || "-"}</span>; } },
-              { key: "duration_ms", label: "ms", numeric: true, sortable: true, render: (row) => row.duration_ms?.toFixed(1) || "-" },
+              { key: "duration_ms", label: "ms", numeric: true, sortable: true, render: (row) => fmtNumber(row.duration_ms, 1) },
               { key: "request_id", label: "Request ID", render: (row) => <span className="text-xs font-medium tabular-nums text-muted-foreground">{row.request_id?.slice(0, 8) || "-"}</span> },
             ]}
             rows={rows}

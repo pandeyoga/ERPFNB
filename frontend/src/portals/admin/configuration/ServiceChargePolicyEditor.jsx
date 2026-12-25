@@ -4,7 +4,7 @@
 import { Label } from "@/components/ui/label";
 import { QtyInput } from "@/components/shared/NumberInput";
 import RuleEditorShell from "./RuleEditorShell";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 
 export default function ServiceChargePolicyEditor(props) {
   return (
@@ -32,7 +32,7 @@ export default function ServiceChargePolicyEditor(props) {
                   onValueChange={(v) => setField("service_charge_pct", Number(v || 0))}
                   data-testid="sc-service-charge-pct"
                 />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(sc * 100).toFixed(2)}% dari penjualan</p>
+                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{fmtPct(sc * 100, 2)} dari penjualan</p>
               </div>
               <div>
                 <Label htmlFor="sc-lb-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;B %</Label>
@@ -44,7 +44,7 @@ export default function ServiceChargePolicyEditor(props) {
                   onValueChange={(v) => setField("lb_pct", Number(v || 0))}
                   data-testid="sc-lb-pct"
                 />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(lb * 100).toFixed(2)}% potongan loss/breakage</p>
+                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{fmtPct(lb * 100, 2)} potongan loss/breakage</p>
               </div>
               <div>
                 <Label htmlFor="sc-ld-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;D %</Label>
@@ -56,7 +56,7 @@ export default function ServiceChargePolicyEditor(props) {
                   onValueChange={(v) => setField("ld_pct", Number(v || 0))}
                   data-testid="sc-ld-pct"
                 />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(ld * 100).toFixed(2)}% potongan loss/damage</p>
+                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{fmtPct(ld * 100, 2)} potongan loss/damage</p>
               </div>
             </div>
 
@@ -66,7 +66,7 @@ export default function ServiceChargePolicyEditor(props) {
 
             {(lb + ld) > sc && sc > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300" data-testid="sc-warning">
-                Total potongan ({((lb + ld) * 100).toFixed(2)}%) melebihi service charge ({(sc * 100).toFixed(2)}%).
+                Total potongan ({fmtPct((lb + ld) * 100, 2)}) melebihi service charge ({fmtPct(sc * 100, 2)}).
               </div>
             )}
           </div>
@@ -84,9 +84,9 @@ export default function ServiceChargePolicyEditor(props) {
         return (
           <div className="text-xs space-y-1 tabular-nums" data-testid="sc-preview">
             <div>Penjualan contoh: {fmtRp(sample)}</div>
-            <div>SC ({(sc * 100).toFixed(2)}%): {fmtRp(gross)}</div>
-            <div>L&amp;B ({(lb * 100).toFixed(2)}%): − {fmtRp(lbAmt)}</div>
-            <div>L&amp;D ({(ld * 100).toFixed(2)}%): − {fmtRp(ldAmt)}</div>
+            <div>SC ({fmtPct(sc * 100, 2)}): {fmtRp(gross)}</div>
+            <div>L&amp;B ({fmtPct(lb * 100, 2)}): − {fmtRp(lbAmt)}</div>
+            <div>L&amp;D ({fmtPct(ld * 100, 2)}): − {fmtRp(ldAmt)}</div>
             <div className="border-t border-border/40 pt-1 mt-1">
               <strong>Net pool karyawan: {fmtRp(net)}</strong>
             </div>
