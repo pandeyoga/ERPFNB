@@ -20,7 +20,7 @@ from core.db import get_db
 from core.exceptions import ForbiddenError
 from core.security import get_user_permissions, outlet_in_scope
 
-from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_STATUS_FIELD
+from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_STATUS_FIELD, entity_view
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
 from services._approval.permissions import FINANCE_SOD_TYPES, _user_matches_step, enforce_sod, maker_of
@@ -101,6 +101,7 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
     `reason`/`code` = mengapa tidak bisa menyetujui (kalimat siap tampil). `state` = hasil `evaluate` bila sudah ada;
     lingkup toko diperiksa pemanggil (`load_scoped` / `doc_in_scope`)."""
     ctx = ctx or await viewer_context(user)
+    entity = entity_view(entity_type, entity)
     status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     state = state or await evaluate(entity_type, entity)
     steps, idx = state.get("steps") or [], state.get("current_step_idx")

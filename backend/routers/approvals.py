@@ -5,7 +5,7 @@ from pydantic import Field
 
 from core.db import serialize
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
-from core.security import current_user, load_scoped
+from core.security import current_user, load_scoped, require_group_scope
 from models.money_in import BodyIn, Id, OptDate, Short, Text
 from services import approval_service
 
@@ -117,6 +117,8 @@ async def quick_action(body: QuickActionIn,
     # bukan penyetuju jenis ini → 403; dokumen toko lain → 404 (S-09); lalu tahap yang sedang berjalan.
     if not await approval_service.may_approve_type(user, et):
         raise ForbiddenError("Anda bukan penyetuju dokumen jenis ini", code="INSUFFICIENT_PERMISSION")
+    if ENTITY_QUERY_PROFILES[et].get("group_only"):
+        require_group_scope(user, approval_service.QUEUE_ENTITY_LABELS[et])
     doc = await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
                             fields=approval_service.scope_fields(et), label=f"{et}")
     verdict = await approval_service.decide(et, serialize(doc), user, warn=False)
@@ -189,6 +191,12 @@ async def quick_action(body: QuickActionIn,
         from services import outlet_service
         res = await (outlet_service.approve_urgent_purchase(eid, user=user) if action == "approve"
                      else outlet_service.reject_urgent_purchase(eid, reason=reason, user=user))
+    elif et == "ar_invoice_send":
+        if action != "approve":
+            raise ValidationError("Draf invoice tidak ditolak dari sini. Minta pembuatnya memperbaiki, atau ubah draf itu di "
+                                  "Finance › Piutang (AR)", field="action")
+        from services import _ar as ar_service
+        res = await ar_service.send_invoice(eid, user_id=user["id"], user=user)
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

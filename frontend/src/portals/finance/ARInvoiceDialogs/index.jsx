@@ -20,7 +20,21 @@ import { useScope } from "@/contexts/ScopeContext";
 import useOutletScope from "@/hooks/useOutletScope";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { canDecideOwn, hasSodOverride } from "../cashBankShared";
+
+/** Draf invoice dikirim pemegang izin kirim, dan selalu orang lain dari pembuatnya (M-473; server: `enforce_sod`). */
+export const canSendInvoice = (user, inv) => inv.status === "draft" && permitted(user, "finance.ar.send") && canDecideOwn(user, inv);
+
+/** Keterangan di draf untuk yang tidak bisa mengirimnya: siapa yang ditunggu. */
+export function DraftWaitNote({ invoice, user }) {
+  if (invoice.status !== "draft" || canSendInvoice(user, invoice)) return null;
+  return (
+    <p className="text-xs text-muted-foreground" data-testid={`draft-wait-${invoice.invoice_no}`}>
+      {permitted(user, "finance.ar.send") ? "Draf Anda sendiri. Menunggu dikirim manajer keuangan lain" : "Menunggu dikirim manajer keuangan"}
+    </p>
+  );
+}
 
 
 // ── PPN keluaran (P1-1; audit L-13): estimasi memakai ketentuan Profil Pajak pada tanggal invoice — angka final
@@ -115,7 +129,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
     try {
       await api.post("/ar/invoices", form);
       toast.success(form.auto_post ? "Invoice berhasil dibuat"
-        : "Invoice tersimpan sebagai draft — diterbitkan (Kirim invoice) oleh pengguna keuangan lain");
+        : "Invoice tersimpan sebagai draf. Menunggu dikirim manajer keuangan (orang lain dari pembuatnya)");
       onCreated();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membuat invoice");
@@ -565,6 +579,7 @@ export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4 text-sm">
+          <DraftWaitNote invoice={invoice} user={user} />
           <div className="grid grid-cols-2 gap-4" data-testid="invoice-detail-summary">
             <div>
               <div className="text-muted-foreground">Customer</div>
@@ -638,12 +653,12 @@ export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="invoice-detail-close">Tutup</Button>
-          {invoice.status === "draft" && canDecideOwn(user, invoice) && (
-            <Button variant="outline" onClick={onSend} data-testid="invoice-detail-send">
+          {canSendInvoice(user, invoice) && (
+            <Button onClick={onSend} data-testid="invoice-detail-send">
               <Send className="h-4 w-4 mr-2" /> Kirim Invoice
             </Button>
           )}
-          {invoice.outstanding > 0 && (
+          {invoice.outstanding > 0 && invoice.status !== "draft" && (
             <Button onClick={onPayment} data-testid="detail-record-payment">
               <DollarSign className="h-4 w-4 mr-2" /> Catat Pembayaran
             </Button>
