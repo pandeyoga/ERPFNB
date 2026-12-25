@@ -102,3 +102,20 @@ test("kode ada di dua jenis (M-277): kasir memilih jenisnya dulu", async () => {
   expect(await screen.findByTestId("proceed-to-confirm")).toBeInTheDocument();
   expect(mockApi.get).toHaveBeenCalledWith("/outlet/vouchers/verify/PROMO-1", { params: { voucher_type: "company" } });
 });
+
+test("sisa hari terbaca, dan kode tidak dikenal tidak menulis masa berlaku atau poin (uji C R11)", async () => {
+  const lusa = isoDateJakarta(new Date(Date.now() + 2 * 86400000));
+  verify = { valid: true, status: "valid", voucher_type: "company", discount_type: "fixed", benefit_label: "Potongan Rp50.000", reward_name: "Voucher perusahaan", expiry: lusa, message: "Voucher valid." };
+  render(<VoucherRedemption />);
+  fireEvent.change(screen.getByTestId("voucher-code-input"), { target: { value: "promo-1" } });
+  fireEvent.click(screen.getByTestId("verify-btn"));
+  expect((await screen.findByText(/hari lagi/)).parentElement.textContent).toMatch(/\d{4} \(2 hari lagi\)$/);
+
+  verify = { valid: false, status: "invalid", voucher_type: "member", reward_name: "", expiry: null, message: "Kode voucher 'SALAH' tidak ditemukan" };
+  fireEvent.click(screen.getByTestId("back-to-lookup"));
+  fireEvent.change(screen.getByTestId("voucher-code-input"), { target: { value: "salah" } });
+  fireEvent.click(screen.getByTestId("verify-btn"));
+  expect(await screen.findByText(/tidak ditemukan/)).toBeInTheDocument();
+  expect(screen.queryByText("Berlaku Hingga")).toBeNull();
+  expect(screen.queryByText("Poin Digunakan")).toBeNull();
+});

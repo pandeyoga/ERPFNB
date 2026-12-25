@@ -103,6 +103,20 @@ test("filter tanggal dan toko diteruskan ke server, kembali ke halaman pertama, 
   expect(mockSetOutlet).toHaveBeenCalledWith("");
 });
 
+test("klik judul kolom mengurutkan seluruh daftar lewat server, dari halaman pertama (uji C R12)", async () => {
+  const terakhir = () => mockGet.mock.calls.filter(([u]) => u === "/finance/validation-queue").at(-1)[1].params;
+  mockGet.mockImplementation((url) => jawab(url).then((r) => { r.data.meta.total = 420; return r; }));
+  mockQuery = "status=validated";
+  await buka({ ...ROW, status: "validated" });
+  await klik("vq-page-next");
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", sort_by: "grand_total", sort_dir: "asc" });
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", sort_by: "grand_total", sort_dir: "desc" });
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated" });
+});
+
 describe("M-462 buka kembali penjualan", () => {
   const SAH = { ...ROW, status: "validated", journal_entry_id: "je-1", reopen_history: [
     { at: "2026-12-20T03:00:00+00:00", by_name: "Manajer Keuangan", reason: "Total kartu salah", grand_total: 8000000 }] };
