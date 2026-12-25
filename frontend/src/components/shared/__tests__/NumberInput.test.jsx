@@ -75,6 +75,66 @@ test("beberapa huruf sekaligus (saran papan klip HP): 2.5 dan 2,5 tetap 2,5", ()
   }
 });
 
+test("jumlah 1.500 yang diketik ditanyakan: tidak diam-diam menjadi 1,5", () => {
+  const { rerender } = render(<Uji Kotak={QtyInput} />);
+  act(() => kotak().focus());
+  ketik("1.50");
+  expect(lihat).toHaveBeenLastCalledWith("1.50");
+  ketik("0");
+  expect(kotak()).toHaveValue("1.500");
+  expect(kotak()).toHaveAttribute("aria-invalid", "true");
+  expect(lihat).toHaveBeenLastCalledWith("");             // sampai dipilih, layar menganggapnya belum diisi
+  ketik("0");                                              // angka ke-4 tidak meloloskan 1,5
+  expect(lihat).toHaveBeenLastCalledWith("");
+  fireEvent.blur(kotak());
+  expect(kotak()).toHaveValue("1.500");                    // pindah kotak tidak menghapus pertanyaannya
+  fireEvent.click(screen.getByTestId("qty-read-thousands"));
+  expect(lihat).toHaveBeenLastCalledWith("1500");
+  expect(kotak()).toHaveValue("1.500");
+  expect(kotak()).not.toHaveAttribute("aria-invalid", "true");
+  expect(screen.queryByTestId("qty-read-thousands")).toBeNull();
+
+  rerender(<Uji key="b" Kotak={QtyInput} decimals={2} />);  // dua desimal: angka ketiga tidak boleh sekadar dibuang
+  act(() => kotak().focus());
+  ketik("12.500");
+  expect(kotak()).toHaveValue("12.500");
+  fireEvent.click(screen.getByTestId("qty-read-decimal"));
+  expect(lihat).toHaveBeenLastCalledWith("12.5");
+  expect(kotak()).toHaveValue("12,5");
+});
+
+test("jumlah: yang tidak meragukan tidak ditanya", () => {
+  const { rerender } = render(<Uji Kotak={QtyInput} />);
+  const coba = (teks, layar, nilai, props = {}) => {
+    rerender(<Uji key={teks + layar} Kotak={QtyInput} {...props} />);
+    act(() => kotak().focus());
+    ketik(teks);
+    expect([kotak().value, lihat.mock.calls.at(-1)[0]]).toEqual([layar, nilai]);
+    expect(screen.queryByTestId("qty-read-thousands")).toBeNull();
+  };
+  coba("1,500", "1,500", "1.500");                         // koma = desimal, jelas
+  coba("0.125", "0,125", "0.125");
+  coba("1500", "1.500", "1500");
+  coba("1.500.000", "1.500.000", "1500000");
+  coba("1.500,5", "1.500,5", "1500.5");
+  coba("1.500", "1.500", "1500", { decimals: 0 });
+  coba("1.250", "1.250", "1250", { Kotak: MoneyInput });
+});
+
+test("jumlah: menghapus satu angka dari 1.500 kembali jelas, mengetiknya lagi ditanya lagi", () => {
+  render(<Uji Kotak={QtyInput} />);
+  act(() => kotak().focus());
+  ketik("1.500");
+  hapus();
+  expect([kotak().value, lihat.mock.calls.at(-1)[0]]).toEqual(["1,50", "1.50"]);
+  ketik("0");
+  expect(lihat).toHaveBeenLastCalledWith("");
+  expect(screen.getByTestId("qty-read-decimal")).toHaveTextContent("1,5");
+  fireEvent.change(kotak(), { target: { value: "2.750" } });   // tempelan yang sama meragukannya
+  expect(kotak()).toHaveValue("2.750");
+  expect(screen.getByTestId("qty-read-thousands")).toHaveTextContent("2750");
+});
+
 test("uang: titik yang diketik diabaikan; menghapus dan menyisip di tengah tetap benar", () => {
   render(<Uji />);
   const el = kotak();
