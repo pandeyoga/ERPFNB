@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import {
   Receipt, Wallet, ShoppingBag, ClipboardCheck, ArrowRight,
   CheckCircle2, AlertTriangle, Clock, FileText, Plus,
-  CalendarClock, CheckSquare, LayoutDashboard,
+  CalendarClock, CheckSquare, LayoutDashboard, Trash2, Truck,
 } from "lucide-react";
 import { useOutletHome } from "@/hooks/useOutletDashboard";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -25,6 +25,7 @@ const QUICK_ACTIONS = [
   { to: "/outlet/urgent-purchase", icon: ShoppingBag, label: "Urgent Purchase", testId: "qa-up" },
   { to: "/outlet/end-of-day", icon: CheckSquare, label: "End of Day", testId: "qa-dc" },
   { to: "/inventory/opname", icon: ClipboardCheck, label: "Mulai Opname", testId: "qa-opname" },
+  { to: "/outlet/inventory/waste?new=1", perm: "outlet.waste.create", icon: Trash2, label: "Catat bahan terbuang", testId: "qa-waste" },
 ];
 
 export default function OutletHome() {
@@ -112,6 +113,15 @@ export default function OutletHome() {
 
       {/* Uang tunai/kartu yang terlalu lama belum masuk bank (M-006) — server hanya mengirimnya ke manajer & keuangan */}
       <HeldMoneyAlert rows={home?.held_money} showOutlet={scopedOutlets.length > 1} />
+
+      {/* Kiriman dari toko lain yang belum dihitung & diterima (M-196) */}
+      {home?.incoming_transfer_count > 0 && can("inventory.transfer.receive") && (
+        <Link to="/outlet/inventory/transfers" className="glass-card-hover p-3 flex items-center gap-3" data-testid="outlet-incoming-transfers">
+          <Truck className="h-4 w-4 shrink-0 text-amber-800 dark:text-amber-400" aria-hidden />
+          <span className="flex-1 min-w-0 text-sm font-medium">Barang dalam perjalanan: {home.incoming_transfer_count} kiriman belum diterima</span>
+          <span className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">Lihat <ArrowRight className="h-3 w-3" aria-hidden /></span>
+        </Link>
+      )}
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="outlet-kpi-strip">

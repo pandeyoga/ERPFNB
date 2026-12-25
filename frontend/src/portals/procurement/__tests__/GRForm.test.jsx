@@ -5,9 +5,10 @@ import GRForm from "../GRForm";
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockToastError = jest.fn();
+const mockNavigate = jest.fn();
 let mockSearch = "po=po1";
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null }));
-jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useSearchParams: () => [new URLSearchParams(mockSearch)], useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children }) => <a href="/">{children}</a> }), { virtual: true });
+jest.mock("react-router-dom", () => ({ useNavigate: () => mockNavigate, useSearchParams: () => [new URLSearchParams(mockSearch)], useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children }) => <a href="/">{children}</a> }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: (...a) => mockToastError(...a), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
 const SCOPE = { scopedOutlets: [], outletId: "", setOutletId: () => {}, loaded: true };
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => SCOPE }));
@@ -15,12 +16,16 @@ jest.mock("@/hooks/useOutletScopeGuard", () => ({ __esModule: true, default: () 
 jest.mock("@/components/shared/OutletScopePicker", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/components/shared/PeriodLockBanner", () => ({ __esModule: true, default: () => null }));
 
-const PO = { id: "po1", doc_no: "PO-1", vendor_id: "v1", vendor_name: "Vendor", outlet_id: "o1",
-  lines: [{ item_id: "susu", item_name: "Susu", qty: 20, unit: "l", unit_cost: 1 }, { item_id: "keju", item_name: "Keju", qty: 10, unit: "kg", unit_cost: 1 }] };
+/** Bentuk jawaban GET /procurement/receivable-pos/{id} (services/_procurement/receiving.receivable_detail). */
+const line = (i, over) => ({ po_line_index: i, unit: "l", qty: 1, qty_remaining: over.qty, unit_cost: 1, discount: 0, tax_rate: 0,
+  track_batch: false, track_expiry: false, ...over });
+const PO = { id: "po1", doc_no: "PO-1", vendor_id: "v1", vendor_name: "Vendor", outlet_id: "o1", outlet_name: "Toko Uji", payment_terms_days: 14,
+  lines: [line(0, { item_id: "susu", item_name: "Susu", qty: 20 }), line(1, { item_id: "keju", item_name: "Keju", qty: 10, unit: "kg" })] };
+const poGet = (po) => (url) => Promise.resolve({ data: { data: url === "/procurement/receivable-pos/po1" ? po : [] } });
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/pos" ? [PO] : [] } }));
+  mockGet.mockImplementation(poGet(PO));
   mockPost.mockResolvedValue({ data: { data: { id: "gr1", doc_no: "GR-1", status: "posted" } } });
 });
 
@@ -54,9 +59,8 @@ test("M-130: nama yang diketik ulang melepas item lama dan memberi tahu akibatny
 
 test("total GR = yang dibukukan server: diskon & pajak tiap baris PO, bukan pajak baris pertama untuk semua", async () => {
   mockSearch = "po=po1";
-  const po = { ...PO, lines: [{ item_id: "susu", item_name: "Susu", qty: 3, unit: "l", unit_cost: 33333.33, discount: 10000, tax_rate: 0.11 },
-    { item_name: "Serbet", qty: 2, unit: "pcs", unit_cost: 100000 }] };
-  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/pos" ? [po] : [] } }));
+  mockGet.mockImplementation(poGet({ ...PO, lines: [line(0, { item_id: "susu", item_name: "Susu", qty: 3, unit_cost: 33333.33, discount: 10000, tax_rate: 0.11 }),
+    line(1, { item_name: "Serbet", qty: 2, unit: "pcs", unit_cost: 100000 })] }));
   render(<GRForm />);
   fireEvent.change((await screen.findAllByTestId("gr-line-qty-0"))[0], { target: { value: "2" } });
   expect(screen.getByTestId("gr-subtotal")).toHaveTextContent("Rp 260.000");
@@ -67,6 +71,31 @@ test("total GR = yang dibukukan server: diskon & pajak tiap baris PO, bukan paja
   expect(screen.queryByTestId("gr-tax-rate")).toBeNull();            // tarif ikut PO, tidak bisa diisi
   await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
   expect(mockPost.mock.calls[0][1].tax_rate).toBeUndefined();
+});
+
+test("M-160: penerima di lokasi — sisa PO terisi, termin ikut PO, sesudah simpan kembali ke Barang Datang", async () => {
+  mockGet.mockImplementation(poGet({ ...PO, lines: [line(1, { item_id: "keju", item_name: "Keju", qty: 10, qty_remaining: 6, unit: "kg", track_expiry: true })] }));
+  render(<GRForm receivingPath="/inventory/receiving" />);
+  expect((await screen.findAllByTestId("gr-line-qty-0"))[0]).toHaveValue(6);
+  expect(screen.getAllByTestId("gr-line-ordered-0")[0]).toHaveTextContent("10 (sisa 6)");
+  expect(screen.getByTestId("gr-outlet-locked")).toHaveValue("Toko Uji");
+  expect(screen.queryByTestId("gr-terms-days")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockToastError).toHaveBeenCalledWith("Isi Tanggal Kedaluwarsa untuk Keju");
+  fireEvent.change(screen.getAllByTestId("gr-line-expiry-0")[0], { target: { value: "2027-06-01" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  const [url, body] = mockPost.mock.calls[0];
+  expect([url, body.po_id, body.payment_terms_days, body.lines[0].po_line_index, body.lines[0].qty_received]).toEqual(["/procurement/grs", "po1", undefined, 1, 6]);
+  expect(mockNavigate).toHaveBeenCalledWith("/inventory/receiving");
+});
+
+test("M-160: PO yang tidak bisa diterima menampilkan alasan server dan tombol simpan mati", async () => {
+  mockGet.mockImplementation((url) => (url === "/procurement/receivable-pos/po1"
+    ? Promise.reject({ response: { data: { errors: [{ message: "PO-1 sudah diterima semua, ditutup, atau dibatalkan." }] } } })
+    : Promise.resolve({ data: { data: [] } })));
+  render(<GRForm receivingPath="/outlet/receiving" />);
+  expect((await screen.findAllByText(/PO-1 sudah diterima semua/)).length).toBeGreaterThan(0);
+  expect(screen.getByTestId("gr-save")).toBeDisabled();
 });
 
 window.HTMLElement.prototype.scrollIntoView = () => {};

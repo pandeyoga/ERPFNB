@@ -1,7 +1,7 @@
-/** Daily Sales Detail — read-only view + Validate/Reject (finance) buttons + Edit (outlet). */
+/** Daily Sales Detail — read-only view + Validate/Reject/Buka kembali (finance) buttons + Edit (outlet). */
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
-import { ArrowLeft, Edit2, CheckCircle2, XCircle, Receipt } from "lucide-react";
+import { ArrowLeft, Edit2, CheckCircle2, XCircle, Receipt, RotateCcw } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
@@ -10,6 +10,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
+import { REOPEN_PERM, reopenSales, salesPillStatus } from "@/components/shared/salesReopen";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
@@ -104,6 +105,7 @@ export default function DailySalesDetail() {
 
   const canValidate = can("finance.sales.validate") && ds.status === "submitted";
   const canReject = can("finance.sales.request_fix") && ds.status === "submitted";
+  const canReopen = can(REOPEN_PERM) && ds.status === "validated";      // M-462
   const canEdit = (ds.status === "draft" || ds.status === "rejected") && can("outlet.daily_sales.create");
 
   return (
@@ -116,7 +118,7 @@ export default function DailySalesDetail() {
           noExtras
           subtitle={outletName}
           className="mb-0 md:mb-0"
-          actions={(canEdit || canReject || canValidate) && (
+          actions={(canEdit || canReject || canValidate || canReopen) && (
             <>
               {canEdit && (
                 <Button variant="outline" asChild>
@@ -130,6 +132,11 @@ export default function DailySalesDetail() {
                   <XCircle className="h-4 w-4" /> Tolak
                 </Button>
               )}
+              {canReopen && (
+                <Button onClick={async () => { if (await reopenSales(ds, outletName)) load(); }} variant="outline" data-testid="ds-reopen">
+                  <RotateCcw className="h-4 w-4" /> Buka kembali
+                </Button>
+              )}
               {canValidate && (
                 <Button onClick={validate} data-testid="ds-validate">
                   <CheckCircle2 className="h-4 w-4" /> Validasi
@@ -140,7 +147,7 @@ export default function DailySalesDetail() {
         >
           {/* Fakta kunci di header, bukan kartu tipis (DESIGN_SYSTEM §10.10) */}
           <KeyFacts testId="ds-key-facts" items={[
-            { label: "Status", value: <StatusPill status={ds.status} /> },
+            { label: "Status", value: <StatusPill status={salesPillStatus(ds)} /> },
             { label: "Toko", value: outletName },
             { label: "Tanggal", value: fmtDate(ds.sales_date) },
             { label: "Total diterima", numeric: true, value: fmtRp(ds.grand_total || 0) },

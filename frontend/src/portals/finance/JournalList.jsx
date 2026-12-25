@@ -49,6 +49,7 @@ const SOURCE_LABEL = {
   ar_write_off: "AR Write-off",
   payment_request: "Payment",
   payment_run: "Payment Run",
+  payment_cancellation: "Pembatalan Payment",
   transfer: "Transfer",
 };
 function sourceLabel(v) {

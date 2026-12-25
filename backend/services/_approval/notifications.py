@@ -106,7 +106,9 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     approvers = await _resolve_eligible_approvers(step, outlet_id=outlet_id)
     title = f"Perlu persetujuan: {_doc_descriptor(entity_type, entity)}"
     body_parts = [step.get("label") or f"Step {step_idx + 1}"]
-    if state.get("amount"):
+    if unknown := state.get("unknown_prices"):      # M-126: jangan menyebut nominal yang belum lengkap
+        body_parts.append("harga belum diketahui: " + ", ".join(unknown[:3]) + (f" dan {len(unknown) - 3} lainnya" if len(unknown) > 3 else ""))
+    elif state.get("amount"):
         body_parts.append(f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
     if triggered_by and triggered_by.get("full_name"):
         body_parts.append(f"oleh {triggered_by['full_name']}")

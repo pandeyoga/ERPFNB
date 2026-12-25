@@ -27,12 +27,13 @@ import AsyncButton from "@/components/shared/AsyncButton";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmApprove } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { categoryLabel } from "@/pages/MyRequests";
 import { toast } from "sonner";
 import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
 import useOutletScope from "@/hooks/useOutletScope";
 import {
-  KIND_LABEL, accountOption, canApproveAmount, canDecideOwn, coaOption, errMsg, hasSodOverride, periodOptions,
+  KIND_LABEL, accountOption, canApproveAmount, canDecideOwn, coaOption, errMsg, fundsShort, hasSodOverride, periodOptions,
   useCashAccounts, usePostableCoa,
 } from "./cashBankShared";
 
@@ -75,6 +76,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
   const kind = acc ? `${acc.type === "cash" || acc.type === "petty_cash" ? "BK" : "BB"}${form.direction === "in" ? "M" : "K"}` : null;
   const total = form.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   const needsHigh = total > Number(threshold || 0);
+  const lowFunds = form.direction === "out" ? fundsShort(acc, total) : null;
   const canPost = canApproveAmount(user, total, threshold) && hasSodOverride(user);   // posting sendiri = SoD
   const lockedLines = form.source?.type === "reimbursement";
 
@@ -84,11 +86,13 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
     if (form.lines.some((l) => !l.coa_id || !(Number(l.amount) > 0))) return toast.error("Lengkapi akun & nominal tiap baris");
     setSaving(true);
     try {
-      const res = unwrap(await api.post("/finance/cash-bank/vouchers", {
+      const saved = await postMoneyOut("/finance/cash-bank/vouchers", {
         direction: form.direction, account_id: form.account_id, date: form.date, counterparty: form.counterparty,
         description: form.description, source: form.source, post_now: postNow, outlet_id: store.apiValue,
         lines: form.lines.map((l) => ({ coa_id: l.coa_id, amount: Number(l.amount), memo: l.memo || null })),
-      }, idempotencyConfig(idemKey)));
+      }, idempotencyConfig(idemKey));
+      if (!saved) return;
+      const res = unwrap(saved);
       toast.success(postNow ? `${res.doc_no} diposting` : `${res.doc_no} diajukan — menunggu persetujuan`);
       onOpenChange(false);
       onSaved();
@@ -169,6 +173,11 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
               ) : <span />}
               <span className="text-sm">Total <span className="font-semibold tabular-nums" data-testid="cb-voucher-total">{fmtRp(total)}</span></span>
             </div>
+            {lowFunds && (
+              <p className="text-xs text-amber-800 dark:text-amber-400" data-testid="cb-voucher-low-funds">
+                {lowFunds.message} Penyetuju harus menulis alasan.
+              </p>
+            )}
             {needsHigh && (
               <p className="text-xs text-amber-800 dark:text-amber-400" data-testid="cb-voucher-high">
                 Di atas {fmtRp(threshold)} — perlu persetujuan Finance Manager.
@@ -231,7 +240,7 @@ export default function CashVouchers() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const canCreate = permitted(user, "finance.voucher.create");
-  const { accounts } = useCashAccounts();
+  const { accounts, reload: reloadAccounts } = useCashAccounts();
   const [threshold, setThreshold] = useState(5000000);
   const [status, setStatus] = useState("submitted");
   const [kind, setKind] = useState("all");
@@ -259,8 +268,10 @@ export default function CashVouchers() {
     let body = {};
     if (action === "approve") {
       const ok = await confirmApprove({ label: KIND_LABEL[row.kind] || "Voucher Kas/Bank", title: row.doc_no,
-        party: row.counterparty || row.description, amount: Number(row.total || 0), effect: "Jurnal langsung diposting." });
+        party: row.counterparty || row.description, amount: Number(row.total || 0), effect: "Jurnal langsung diposting.",
+        funds: row.direction === "out" ? fundsShort(accounts.find((a) => a.id === row.account_id), row.total) : null });
       if (!ok) return;
+      body = withReason(ok);
     } else {
       const reason = await promptDialog({
         title: action === "reject" ? "Tolak voucher?" : "Batalkan voucher?",
@@ -273,11 +284,11 @@ export default function CashVouchers() {
       body = { reason };
     }
     try {
-      await api.post(`/finance/cash-bank/vouchers/${row.id}/${action}`, body);
+      if (!(await postMoneyOut(`/finance/cash-bank/vouchers/${row.id}/${action}`, body))) return;
       toast.success({ approve: "Voucher diposting", reject: "Voucher ditolak", void: "Voucher dibatalkan" }[action]);
-      load();
+      load(); reloadAccounts();
     } catch (e) { toast.error(errMsg(e, "Gagal memproses voucher")); }
-  }, [load]);
+  }, [load, accounts, reloadAccounts]);
 
   const columns = useMemo(() => [
     { key: "doc_no", label: "No. Voucher", sortable: true, nowrap: true },
@@ -381,6 +392,9 @@ export default function CashVouchers() {
               {(v.rejection_reason || v.void_reason) && (
                 <div className="text-xs text-muted-foreground">Alasan: {v.rejection_reason || v.void_reason}</div>
               )}
+              {(v.low_funds_notes || []).map((n) => (
+                <div key={n.at} className="text-xs text-muted-foreground">Saldo kurang, dilanjutkan {n.by_name}: {n.reason}</div>
+              ))}
             </div>
           )}
           empty={

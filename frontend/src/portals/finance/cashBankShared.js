@@ -1,6 +1,7 @@
 /** Kas & Bank — data bersama halaman Rekening, Voucher, Pemindahan Dana (audit 30 Nov F3a). */
 import { useCallback, useEffect, useState } from "react";
 import api, { unwrap, errMsg, fetchAll } from "@/lib/api";
+import { fmtRp } from "@/lib/format";
 import { permitted } from "@/lib/portalGate";
 
 export const ACCOUNT_TYPE_OPTIONS = [
@@ -42,6 +43,17 @@ export const activeOnly = (rows) => (rows || []).filter((r) => r.active !== fals
 export function sumBookBalance(accounts) {
   const byGl = new Map((accounts || []).filter((a) => a.gl_account_id).map((a) => [a.gl_account_id, Number(a.balance) || 0]));
   return [...byGl.values()].reduce((s, n) => s + n, 0);
+}
+
+/** Saldo buku rekening tidak cukup untuk uang keluar `amount` (M-019) → { short, message }, selain itu null. Hitungan
+ *  sama dengan server (`cash_bank_service.funds_statuses`): saldo − Payment yang disetujui dan belum dibayar. */
+export function fundsShort(account, amount) {
+  if (!account || account.balance == null || !(Number(amount) > 0)) return null;
+  const committed = Number(account.committed) || 0;
+  const short = Number(amount) - (Number(account.balance) - committed);
+  if (short <= 0) return null;
+  return { short: true, message: `Saldo buku ${account.name} ${fmtRp(account.balance)}${committed
+    ? `, dikurangi Payment lain yang sudah disetujui dan belum dibayar ${fmtRp(committed)}` : ""}. Saldo kurang ${fmtRp(short)}.` };
 }
 
 const isCashCode = (c) => /^11[01]/.test(String(c.code || ""));   // = backend `cashflow_service._cash_coa_ids`

@@ -1,5 +1,7 @@
-/** Outlet Stock Transfers — inter-outlet transfer workflow (list/create/send/receive). */
+/** Outlet Stock Transfers — kiriman antar toko (M-196): manajer toko asal membuat & mengirim, manajer toko tujuan menghitung &
+ * menerima. Siapa boleh apa dihitung server (`viewer`). */
 import { useEffect, useMemo, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowLeftRight, ArrowRight, RefreshCw, Plus, Send, PackageCheck, Trash2, Truck, Wallet,
 } from "lucide-react";
@@ -21,6 +23,8 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtRp, fmtDate, fmtNumber, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
+import { useAuth } from "@/lib/auth";
+import { ReceiveDialog } from "@/portals/inventory/TransferReceive";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // Label tab filter = label kamus StatusPill (satu kamus status untuk seluruh aplikasi).
@@ -33,8 +37,12 @@ const STATUS_META = {
 };
 
 export default function StockTransfers() {
-  const { scopedOutlets, outletId } = useOutletScopeCtx();
+  const { can, user } = useAuth();
+  const canCreate = can("inventory.transfer.create");
+  const { scopedOutlets, allOutlets, outletId } = useOutletScopeCtx();
+  const [receiving, setReceiving] = useState(null);
   const [rows, setRows] = useState([]);
+  const [moving, setMoving] = useState([]);   // semua yang di perjalanan, termasuk yang lebih lama dari 100 baris terbaru
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [detail, setDetail] = useState(null);
@@ -42,7 +50,7 @@ export default function StockTransfers() {
   const [busy, setBusy] = useState(false);
 
   const outletMap = useMemo(
-    () => Object.fromEntries(scopedOutlets.map((o) => [o.id, o])), [scopedOutlets]);
+    () => Object.fromEntries(allOutlets.map((o) => [o.id, o])), [allOutlets]);
   const oname = (id) => outletMap[id]?.name || "—";
 
   const load = useCallback(async () => {
@@ -50,8 +58,10 @@ export default function StockTransfers() {
     try {
       const params = { per_page: 100 };
       if (outletId) params.outlet_id = outletId;
-      const res = await api.get("/inventory/transfers", { params });
+      const [res, onTheWay] = await Promise.all([
+        api.get("/inventory/transfers", { params }), api.get("/inventory/transfers", { params: { ...params, status: "in_transit" } })]);
       setRows((unwrap(res) || []).map((r) => ({ ...r, _rk: r.id })));
+      setMoving(unwrap(onTheWay) || []);
     } catch (e) {
       toast.error("Gagal memuat transfers");
     } finally {
@@ -71,11 +81,22 @@ export default function StockTransfers() {
     value: rows.reduce((s, r) => s + (Number(r.total_value) || 0), 0),
   }), [rows]);
 
-  async function doAction(id, action) {
+  // Menuju toko ini dan bukan kiriman buatan sendiri → harus dihitung & diterima di sini
+  const incoming = useMemo(() => {
+    const here = new Set((outletId ? [outletId] : scopedOutlets.map((o) => o.id)));
+    return moving.filter((r) => here.has(r.to_outlet_id) && ![r.created_by, r.sent_by].includes(user?.id));
+  }, [moving, outletId, scopedOutlets, user?.id]);
+
+  async function openDetail(r, then = setDetail) {
+    try { then(unwrap(await api.get(`/inventory/transfers/${r.id}`))); }
+    catch (e) { toast.error(unwrapError(e)); }
+  }
+
+  async function send(id) {
     setBusy(true);
     try {
-      await api.post(`/inventory/transfers/${id}/${action}`);
-      toast.success(action === "send" ? "Transfer dikirim" : "Transfer diterima");
+      await api.post(`/inventory/transfers/${id}/send`);
+      toast.success("Transfer dikirim. Toko tujuan sudah diberi tahu.");
       setDetail(null);
       await load();
     } catch (e) {
@@ -108,19 +129,46 @@ export default function StockTransfers() {
       <PageHeader
         icon={ArrowLeftRight}
         title="Stock Transfers"
-        subtitle="Transfer stok antar outlet — draft → kirim → terima. Klik baris untuk detail & aksi."
+        subtitle="Toko asal mengirim, toko tujuan menghitung dan menerima. Klik baris untuk detail."
         className="mb-0 md:mb-0"
         actions={
           <>
             <Button variant="outline" onClick={load} data-testid="transfers-refresh">
               <RefreshCw className="h-4 w-4" /> Muat ulang
             </Button>
-            <Button onClick={() => setCreateOpen(true)} data-testid="transfers-new">
-              <Plus className="h-4 w-4" /> Buat Transfer
-            </Button>
+            {canCreate && (
+              <Button onClick={() => setCreateOpen(true)} data-testid="transfers-new">
+                <Plus className="h-4 w-4" /> Buat Transfer
+              </Button>
+            )}
           </>
         }
       />
+
+      {incoming.length > 0 && (
+        <section className="glass-card" data-testid="transfers-incoming" aria-labelledby="transfers-incoming-title">
+          <h2 id="transfers-incoming-title" className="text-base font-semibold px-4 pt-3 flex items-center gap-2">
+            <Truck className="h-4 w-4" aria-hidden /> Barang dalam perjalanan
+          </h2>
+          <ul className="divide-y divide-border/50">
+            {incoming.map((r) => (
+              <li key={r.id} className="px-4 py-3 flex items-center gap-3">
+                <div className="flex-1 min-w-0 text-sm">
+                  <span className="font-medium">{oname(r.from_outlet_id)}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {r.doc_no} · {(r.lines || []).length} jenis barang{r.sent_at ? ` · dikirim ${fmtDate(r.sent_at)}` : ""}
+                  </span>
+                </div>
+                {can("inventory.transfer.receive") && (
+                  <Button size="sm" onClick={() => openDetail(r, setReceiving)} data-testid={`transfers-incoming-receive-${r.id}`}>
+                    <PackageCheck /> Hitung & terima
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         <CompactStatCard label="Total Transfer" value={fmtNumber(kpis.total)} icon={ArrowLeftRight} color="aurora-1" loading={loading} testId="transfers-kpi-total" />
@@ -144,10 +192,10 @@ export default function StockTransfers() {
           rows={filtered}
           keyField="_rk"
           loading={loading}
-          onRowClick={(r) => setDetail(r)}
+          onRowClick={(r) => openDetail(r)}
           empty={<EmptyState icon={ArrowLeftRight} title={statusFilter === "all" ? "Belum ada transfer" : "Tidak ada transfer dengan status ini"}
             description="Buat transfer baru untuk memindahkan stok antar outlet."
-            action={<Button size="sm" variant="outline" onClick={() => setCreateOpen(true)}>Buat Transfer</Button>} />}
+            action={canCreate ? <Button size="sm" variant="outline" onClick={() => setCreateOpen(true)}>Buat Transfer</Button> : null} />}
           rowTestIdPrefix="transfers-row"
         />
       </div>
@@ -169,7 +217,11 @@ export default function StockTransfers() {
                   <ArrowRight className="h-4 w-4 text-muted-foreground" />
                   <div className="text-right"><div className="text-xs text-muted-foreground">Ke</div><div className="font-medium">{oname(detail.to_outlet_id)}</div></div>
                 </div>
-                <div className="text-xs text-muted-foreground">Tanggal: {fmtDate(detail.transfer_date)}</div>
+                <div className="text-xs text-muted-foreground">
+                  Tanggal: {fmtDate(detail.transfer_date)}
+                  {detail.people?.sent_by && ` · dikirim ${detail.people.sent_by}`}
+                  {detail.people?.received_by && ` · diterima ${detail.people.received_by}`}
+                </div>
                 <div className="border rounded-lg divide-y divide-border/50">
                   {(detail.lines || []).map((ln, i) => (
                     <div key={i} className="flex items-center justify-between p-2.5 text-sm">
@@ -181,17 +233,24 @@ export default function StockTransfers() {
                 <div className="flex justify-between font-semibold">
                   <span>Total</span><span className="tabular-nums">{fmtRp(detail.total_value || 0)}</span>
                 </div>
+                {detail.viewer?.receive_reason && <p className="text-xs text-muted-foreground">{detail.viewer.receive_reason}</p>}
+                {detail.shortage_status && (
+                  <p className="text-sm" data-testid="transfer-shortage-note">
+                    Ada barang yang kurang ({fmtRp(detail.shortage_value || 0)}): {detail.shortage_reason || "semua sudah ketemu"}.{" "}
+                    <Link className="underline font-medium" to={`/inventory/transfers/${detail.id}`}>Buka halaman kiriman</Link>
+                  </p>
+                )}
               </div>
               <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => setDetail(null)}>Tutup</Button>
-                {detail.status === "draft" && (
-                  <Button onClick={() => doAction(detail.id, "send")} disabled={busy} data-testid="transfer-send">
+                {detail.viewer?.can_send && (
+                  <Button onClick={() => send(detail.id)} disabled={busy} data-testid="transfer-send">
                     <Send className="h-4 w-4" /> Kirim
                   </Button>
                 )}
-                {(detail.status === "in_transit" || detail.status === "sent") && (
-                  <Button onClick={() => doAction(detail.id, "receive")} disabled={busy} data-testid="transfer-receive">
-                    <PackageCheck className="h-4 w-4" /> Terima
+                {detail.viewer?.can_receive && (
+                  <Button onClick={() => { setReceiving(detail); setDetail(null); }} data-testid="transfer-receive">
+                    <PackageCheck className="h-4 w-4" /> Hitung & terima
                   </Button>
                 )}
               </DialogFooter>
@@ -200,26 +259,31 @@ export default function StockTransfers() {
         </DialogContent>
       </Dialog>
 
+      <ReceiveDialog transfer={receiving} open={!!receiving} onClose={() => setReceiving(null)}
+        onDone={() => { setReceiving(null); load(); }} />
+
       <CreateTransferDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         outlets={scopedOutlets}
+        destinations={allOutlets}
         onCreated={() => { setCreateOpen(false); load(); }}
       />
     </div>
   );
 }
 
-function CreateTransferDialog({ open, onClose, outlets, onCreated }) {
+function CreateTransferDialog({ open, onClose, outlets, destinations, onCreated }) {
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [items, setItems] = useState([]);
   const [lines, setLines] = useState([]);
   const [busy, setBusy] = useState(false);
+  const only = outlets.length === 1 ? outlets[0].id : "";     // manajer satu toko: tokonya sendiri yang mengirim
 
   useEffect(() => {
     if (!open) return;
-    setFromId(""); setToId(""); setLines([{ item_id: "", qty: 1, unit_cost: 0 }]);
+    setFromId(only); setToId(""); setLines([{ item_id: "", qty: 1, unit_cost: 0 }]);
     (async () => {
       try {
         const res = await api.get("/inventory/balance", { params: { per_page: 500 } });
@@ -230,7 +294,7 @@ function CreateTransferDialog({ open, onClose, outlets, onCreated }) {
         setItems([...seen.values()]);
       } catch { /* ignore */ }
     })();
-  }, [open]);
+  }, [open, only]);
 
   const setLine = (i, patch) => setLines((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   const addLine = () => setLines((ls) => [...ls, { item_id: "", qty: 1, unit_cost: 0 }]);
@@ -278,7 +342,7 @@ function CreateTransferDialog({ open, onClose, outlets, onCreated }) {
               <Label htmlFor="transfer-to-trigger" className="text-xs md:text-sm font-medium mb-1 block">Ke outlet *</Label>
               <Select value={toId} onValueChange={setToId}>
                 <SelectTrigger id="transfer-to-trigger" className="glass-input" data-testid="transfer-to"><SelectValue placeholder="Pilih…" /></SelectTrigger>
-                <SelectContent>{outlets.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}</SelectContent>
+                <SelectContent>{destinations.filter((o) => o.id !== fromId).map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
           </div>

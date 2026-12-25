@@ -49,7 +49,7 @@ _SORT_FIELDS = {**_NAME_FIELDS, "chart_of_accounts": "code"}    # daftar akun se
 # CTL-09: sensitive masters need explicit read permission; employee pay/ID fields are masked otherwise
 _READ_PERMS: dict[str, tuple] = {
     "bank-accounts": ("admin.master_data.manage", "finance.bank_reconciliation", "finance.payment.create",
-                      "finance.payment.approve", "finance.ap.read"),
+                      "finance.payment.approve", "finance.ap.read", "finance.advance.disburse"),
     "number-series": ("admin.master_data.manage",),
 }
 # Data vendor terbuka untuk pemilih vendor di semua modul; rekening & NPWP hanya untuk yang membeli atau membayar

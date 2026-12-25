@@ -20,6 +20,8 @@ export const inventoryNav = {
       icon: Boxes,
       items: [
         { id: "balance", name: "Stock Balance", path: "/inventory/balance" },
+        { id: "receiving", name: "Barang Datang", path: "/inventory/receiving",
+          keywords: "terima barang datang penerimaan supplier kiriman surat jalan goods receipt gr po" },
         { id: "movements-hub", name: "Stock Movements", path: "/inventory/movements-hub", matchPaths: ["/inventory/transfers"] },
         { id: "low-stock", name: "Low Stock Alert", path: "/inventory/low-stock" },
         { id: "batches", name: "Hampir Kedaluwarsa", path: "/inventory/batches" },

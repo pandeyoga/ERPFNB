@@ -5,7 +5,11 @@ from typing import Optional
 
 from core.money import HALF_UP, cents_to_float, legacy_to_cents, read_cents, require_cents, to_cents
 from services._approval.workflow import get_workflow
-from services._outlet_budget._common import pr_estimate_sen
+from services._outlet_budget._common import pr_estimate_sen, pr_line_price
+from services._procurement.line_prices import UNKNOWN
+
+# PR yang persetujuannya sudah selesai: dokumen lama tanpa tanda harga dibaca seperti saat diputuskan
+_PR_DECIDED = ("approved", "converted", "converted_to_po", "rejected", "cancelled")
 
 
 def compute_amount_sen(entity_type: str, entity: dict, amount_field: Optional[str] = None) -> int:
@@ -39,14 +43,27 @@ def compute_amount(entity_type: str, entity: dict, amount_field: Optional[str] =
     return cents_to_float(compute_amount_sen(entity_type, entity, amount_field))
 
 
+def unknown_prices(entity_type: str, entity: dict) -> list[str]:
+    """M-126: nama barang PR yang harganya belum diketahui. Bila ada, nilai dokumennya TIDAK diketahui (bukan Rp 0)."""
+    if entity_type != "purchase_request":
+        return []
+    decided = entity.get("status") in _PR_DECIDED
+    return [ln.get("item_name") or ln.get("name") or "barang" for ln in entity.get("lines") or [] if isinstance(ln, dict)
+            and pr_line_price(ln) == 0 and (ln.get("price_source") == UNKNOWN or not decided)]
+
+
 def _tier_for_amount(workflow: dict, amount: float, *, entity: Optional[dict] = None) -> Optional[dict]:
     """Find best-matching tier for amount (rupiah; dibandingkan dalam sen), optionally filtering by entity conditions."""
     return _tier_for_sen(workflow, to_cents(amount or 0, rounding=HALF_UP), entity=entity)
 
 
-def _tier_for_sen(workflow: dict, amount_c: int, *, entity: Optional[dict] = None) -> Optional[dict]:
-    """Tier yang cocok untuk nominal integer sen: `min_amount ≤ nominal < max_amount` (batas tier rupiah → sen)."""
+def _tier_for_sen(workflow: dict, amount_c: int, *, entity: Optional[dict] = None, highest: bool = False) -> Optional[dict]:
+    """Tier yang cocok untuk nominal integer sen: `min_amount ≤ nominal < max_amount` (batas tier rupiah → sen).
+    `highest` (M-126: nilai tidak diketahui) = jenjang tertinggi yang berlaku untuk toko/brand dokumen ini."""
     tiers = (workflow.get("rule_data") or {}).get("tiers") or []
+    if highest:
+        floors = [legacy_to_cents(t.get("min_amount", 0) or 0) or 0 for t in tiers if _applies(t, entity or {})]
+        amount_c = max([amount_c, *floors])
     candidates = []  # list of (specificity, tier)
     for t in tiers:
         lo_c = legacy_to_cents(t.get("min_amount", 0) or 0) or 0
@@ -71,6 +88,12 @@ def _tier_for_sen(workflow: dict, amount_c: int, *, entity: Optional[dict] = Non
     # Highest specificity wins; in tie, first added (preserve document order)
     candidates.sort(key=lambda x: -x[0])
     return candidates[0][1]
+
+
+def _applies(tier: dict, entity: dict) -> bool:
+    """Syarat toko/brand tier ini cocok dengan dokumennya (tanpa syarat = berlaku untuk semua)."""
+    return all(not tier.get(cond) or entity.get(field) in tier[cond]
+               for cond, field in (("condition_outlet_ids", "outlet_id"), ("condition_brand_ids", "brand_id")))
 
 
 async def evaluate(entity_type: str, entity: dict) -> dict:
@@ -98,7 +121,8 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
         }
     amount_field = (wf.get("rule_data") or {}).get("amount_field")
     amount_c = compute_amount_sen(entity_type, entity, amount_field)
-    tier = _tier_for_sen(wf, amount_c, entity=entity)
+    unknown = unknown_prices(entity_type, entity)
+    tier = _tier_for_sen(wf, amount_c, entity=entity, highest=bool(unknown))
     steps = (tier or {}).get("steps") or []
     executed_count = sum(1 for s in chain if s.get("action") == "approved")
     is_complete = executed_count >= len(steps) and len(steps) > 0
@@ -107,7 +131,8 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
         "has_workflow": True,
         "workflow_id": wf.get("id"),
         "tier": tier,
-        "amount": cents_to_float(amount_c),
+        "amount": cents_to_float(amount_c),         # M-126: bila `unknown_prices` terisi, ini hanya bagian yang sudah diketahui
+        "unknown_prices": unknown,
         "steps": steps,
         "current_step_idx": current_step_idx,
         "is_complete": is_complete,

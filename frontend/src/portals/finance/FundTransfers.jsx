@@ -25,9 +25,10 @@ import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmApprove } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 import {
-  accountOption, canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions, useCashAccounts,
+  accountOption, canApproveAmount, canDecideOwn, errMsg, fundsShort, hasSodOverride, periodOptions, useCashAccounts,
 } from "./cashBankShared";
 
 const PERIODS = periodOptions();
@@ -61,6 +62,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
   const amount = Number(form.amount) || 0;
   // Setoran kas toko: tokonya dicatat supaya umur uang tunai per toko terhitung benar (M-006)
   const isDeposit = from?.type === "cash" && scopedOutlets.length > 1;
+  const lowFunds = amount > 0 ? fundsShort(from, amount + (Number(form.fee) || 0)) : null;
   const canPost = canApproveAmount(user, amount, threshold) && hasSodOverride(user);   // posting sendiri = SoD
 
   const submit = async (postNow) => {
@@ -69,11 +71,13 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
     if (!(amount > 0)) return toast.error("Isi nominal");
     setSaving(true);
     try {
-      const res = unwrap(await api.post("/finance/cash-bank/transfers", {
+      const saved = await postMoneyOut("/finance/cash-bank/transfers", {
         from_account_id: form.from_account_id, to_account_id: form.to_account_id, amount, fee: Number(form.fee) || 0,
         date: form.date, description: form.description, reference: form.reference, post_now: postNow,
         ...(isDeposit && form.outlet_id ? { outlet_id: form.outlet_id } : {}),
-      }));
+      });
+      if (!saved) return;
+      const res = unwrap(saved);
       toast.success(postNow ? `${res.doc_no} diposting` : `${res.doc_no} diajukan — menunggu persetujuan`);
       onOpenChange(false);
       onSaved();
@@ -140,6 +144,11 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
                 placeholder="No. slip / bukti transfer" data-testid="cb-transfer-reference" />
             </div>
           </div>
+          {lowFunds && (
+            <p className="text-xs text-amber-800 dark:text-amber-400" data-testid="cb-transfer-low-funds">
+              {lowFunds.message} Penyetuju harus menulis alasan.
+            </p>
+          )}
           {amount > Number(threshold || 0) && (
             <p className="text-xs text-amber-800 dark:text-amber-400">Di atas {fmtRp(threshold)} — perlu persetujuan Finance Manager.</p>
           )}
@@ -188,8 +197,10 @@ export default function FundTransfers() {
     let body = {};
     if (action === "approve") {
       const ok = await confirmApprove({ label: "Pemindahan Dana", title: row.doc_no, amount: Number(row.amount || 0),
-        party: `${row.from_account_name} → ${row.to_account_name}`, effect: "Jurnal langsung diposting." });
+        party: `${row.from_account_name} → ${row.to_account_name}`, effect: "Jurnal langsung diposting.",
+        funds: fundsShort(accounts.find((a) => a.id === row.from_account_id), Number(row.amount || 0) + Number(row.fee || 0)) });
       if (!ok) return;
+      body = withReason(ok);
     } else {
       const reason = await promptDialog({
         title: action === "reject" ? "Tolak pemindahan dana?" : "Batalkan pemindahan dana?",
@@ -202,11 +213,11 @@ export default function FundTransfers() {
       body = { reason };
     }
     try {
-      await api.post(`/finance/cash-bank/transfers/${row.id}/${action}`, body);
+      if (!(await postMoneyOut(`/finance/cash-bank/transfers/${row.id}/${action}`, body))) return;
       toast.success({ approve: "Pemindahan dana diposting", reject: "Ditolak", void: "Dibatalkan" }[action]);
       load(); reloadAccounts();
     } catch (e) { toast.error(errMsg(e, "Gagal memproses")); }
-  }, [load, reloadAccounts]);
+  }, [load, accounts, reloadAccounts]);
 
   const columns = useMemo(() => [
     { key: "doc_no", label: "No. Dokumen", sortable: true, nowrap: true },

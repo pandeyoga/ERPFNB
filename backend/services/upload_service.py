@@ -218,7 +218,17 @@ _RECEIPT_READERS: dict[str, tuple[str, ...]] = {
     # sudah diunggah, harinya belum ditutup.
     "daily_close": ("finance.sales.validate", "outlet.daily_close.execute"),
     "daily_close_pending": ("finance.sales.validate", "outlet.daily_close.execute"),
+    "stock_waste": ("outlet.waste.create", "outlet.waste.approve", "inventory.movement.read"),     # M-194: foto bahan terbuang
 }
+
+
+async def own_photo(file_id: str, *, user: dict) -> dict:
+    """Foto yang baru diunggah pengguna itu sendiri dan belum dipakai dokumen lain."""
+    a = await get_db().attachments.find_one({"id": file_id, "uploaded_by": user["id"], "source_id": {"$in": [None, ""]},
+                                             "deleted_at": None})
+    if not a or not (a.get("content_type") or "").startswith("image/"):
+        raise ValidationError("Fotonya tidak ditemukan. Ambil atau pilih ulang fotonya.", field="photo_id")
+    return public_view(a)
 
 
 async def link_receipt(url: Optional[str], *, source_type: str, source_id: str, user: dict) -> None:

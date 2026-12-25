@@ -47,11 +47,11 @@ ADVANCE_PLAN = (
 
 async def seed_advances(db) -> int:
     """Kasbon lewat produsen asli (L-53 / B-18, audit data 2026-12-12): dibuat HR Officer → diajukan → disetujui HR
-    Manager (= dicairkan + jurnal) → cicilan lunas lewat `mark_advance_installment_paid` (jurnal). Dulu dokumen
+    Manager → dicairkan staf keuangan (jurnal; M-357) → cicilan lunas lewat `mark_advance_installment_paid` (jurnal). Dulu dokumen
     `repaying`/`settled` ditulis langsung tanpa jurnal pencairan/pelunasan. Idempoten: dilewati bila kasbon sudah ada
     (seed ulang = `seed_reset.sh`, DB dikosongkan dulu)."""
     from core.security import load_active_user
-    from services._hr import advances as adv
+    from services._hr import advance_payout, advances as adv
 
     print("Seeding Employee Advances (kasbon)…")
     if await db.employee_advances.count_documents({}):
@@ -59,11 +59,13 @@ async def seed_advances(db) -> int:
         return 0
     employees = await db.employees.find({"deleted_at": None, "status": "active"}).to_list(300)
     users = {}
-    for key, email in (("maker", "hr.officer@fnbgroup.id"), ("checker", "hr.manager@fnbgroup.id")):
+    for key, email in (("maker", "hr.officer@fnbgroup.id"), ("checker", "hr.manager@fnbgroup.id"),
+                       ("payer", "finance@fnbgroup.id")):
         u = await db.users.find_one({"email": email, "deleted_at": None}, {"id": 1})
         users[key] = await load_active_user(u["id"]) if u else None
-    if not employees or not all(users.values()):
-        print("  ! Karyawan / pengguna HR demo belum ada — run seed_demo first. Skipping advances.")
+    bank = await db.bank_accounts.find_one({"code": "BCA-MAIN", "deleted_at": None}, {"id": 1})
+    if not employees or not bank or not all(users.values()):
+        print("  ! Karyawan / pengguna / rekening demo belum ada — run seed_demo first. Skipping advances.")
         return 0
     random.shuffle(employees)
 
@@ -77,13 +79,16 @@ async def seed_advances(db) -> int:
         months_back = {"repaying": 2, "settled": 8, "awaiting_approval": 0, "draft": 0}[status]
         a = await adv.create_advance({
             "employee_id": emp["id"], "terms_months": terms, "advance_date": _months_ago_date(months_back),
-            "principal": float(random.choice([1_000_000, 1_500_000, 2_000_000, 3_000_000, 5_000_000])),
+            "principal": float(random.choice([1_000_000, 1_500_000, 2_000_000, 3_000_000])),   # ≤ gaji pokok demo
             "reason": random.choice(["Biaya pengobatan keluarga", "Renovasi rumah", "Biaya sekolah anak",
                                      "Keperluan mendesak", "Modal usaha sampingan"])}, user=users["maker"])
         if status != "draft":
             await adv.submit_advance_for_approval(a["id"], user=users["maker"])
         if status in ("repaying", "settled"):
             await adv.approve_advance(a["id"], user=users["checker"])
+            await advance_payout.disburse_advance(
+                a["id"], {"bank_account_id": bank["id"], "payment_date": _months_ago_date(months_back),
+                          "low_funds_reason": "Data demo"}, user=users["payer"])
             # repaying: 1..(terms-1) cicilan lunas → sisa outstanding realistis; settled: semua lunas
             paid_n = terms if status == "settled" else random.randint(1, max(1, terms - 1))
             for line in (await adv.get_advance(a["id"]))["schedule"][:paid_n]:

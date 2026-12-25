@@ -330,6 +330,9 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
         raise NotFoundError("Journal entry tidak ditemukan")
     if original.get("reversed"):
         raise ConflictError("JE sudah pernah di-reverse", code="ALREADY_REVERSED")
+    if original.get("source_type") in ("payment_request", "payment_run") and original["source_type"] not in allow_sources:
+        raise ValidationError("Jurnal ini milik Payment yang sudah dibayar. Buka halaman Payment-nya lalu pilih Ajukan "
+                              "pembatalan; jurnalnya dibalik saat disahkan")
     if original.get("source_type") not in ("manual", None, *allow_sources):
         raise ValidationError("Hanya manual JE yang bisa di-reverse")
     if original.get("reconciled_at"):

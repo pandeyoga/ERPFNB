@@ -29,10 +29,12 @@ async def _movements(match: dict, line_match: dict, keys: dict) -> list[dict]:
 
 
 async def daily_movements(coa_ids: list[str], *, until: Optional[str] = None) -> list[dict]:
-    """Mutasi per (akun, toko, tanggal): `{"coa", "outlet", "date", "dr", "cr"}` — dasar umur uang tertahan (M-006)."""
+    """Mutasi per (akun, toko, tanggal): `{"coa", "outlet", "date", "dr", "cr"}` — dasar umur uang tertahan (M-006).
+    Jurnal yang sudah dibalik dan pembaliknya dilewati (penjualan dibuka kembali atau setoran dibatalkan = tidak pernah terjadi)."""
     if not coa_ids:
         return []
-    return await _movements({"entry_date": {"$lte": until}} if until else {}, {"lines.coa_id": {"$in": list(coa_ids)}},
+    live = {"reversed": {"$ne": True}, "reversal_of": None}
+    return await _movements({**live, **({"entry_date": {"$lte": until}} if until else {})}, {"lines.coa_id": {"$in": list(coa_ids)}},
                             {"date": "$entry_date"})
 
 

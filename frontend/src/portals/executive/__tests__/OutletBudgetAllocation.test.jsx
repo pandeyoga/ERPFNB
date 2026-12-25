@@ -62,3 +62,12 @@ test("tidak ada yang berubah atau minus → tidak dikirim, sebabnya disebut", as
   expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Budget Toko Dua tidak boleh minus"));
   expect(mockPost).not.toHaveBeenCalled();
 });
+
+test("kolom Lain menambah total toko dan hanya dikirim bila diisi", async () => {
+  await buka();
+  fireEvent.change(sel("cell-T1-other"), { target: { value: "4000000" } });
+  await simpan();
+  expect(screen.getByTestId("confirm-dialog-desc").textContent.replace(/\u00a0/g, " ")).toMatch(/• Lain Rp ?0 → Rp ?4\.000\.000/);
+  await act(async () => { fireEvent.click(screen.getByTestId("budget-changes-confirm")); });
+  expect(mockPost.mock.calls[0][1].items[0]).toMatchObject({ kdo_budget: 11000000, bdo_budget: 2000000, other_budget: 4000000 });
+});

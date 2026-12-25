@@ -192,6 +192,7 @@ def test_store_without_opname_is_marked_not_final_everywhere(db, app):  # noqa: 
     from services import owner_digest_service as od
     from services._finance.reports import profit_loss, profit_loss_breakdown
     from services._finance.scope import LedgerScope
+    from services._inventory.opname_approval import approve_opname
     from services._inventory.valuation import record_movements
     from services._period.checks import closing_checks
     from services._reports_analytics.comparatives import comparatives
@@ -228,6 +229,16 @@ def test_store_without_opname_is_marked_not_final_everywhere(db, app):  # noqa: 
         await inv.submit_opname(s["id"], user=A)
         assert [o["name"] for o in (await profit_loss(period=DEC))["opname"]["outlets"]] == ["Toko Tiga"]
         assert (await profit_loss(period=DEC, outlet_id=O1))["opname"]["final"] is True
+
+        # selisih Toko Tiga di atas batas → menunggu disahkan (M-187): HPP belum dibukukan, tandanya tetap ada
+        await record_movements([{"outlet_id": O3, "item_id": "i-1", "movement_type": MT.OPENING, "qty": 10, "unit_cost": 1_000_000,
+                                 "movement_date": "2026-12-01", "ref_type": "opening", "ref_id": "awal-3"}])
+        s = await inv.start_opname({"outlet_id": O3}, user=A)
+        await inv.update_opname_lines(s["id"], [{"item_id": "i-1", "counted_qty": 8}], user=A)
+        assert (await inv.submit_opname(s["id"], user=A))["status"] == "awaiting_approval"
+        assert [o["name"] for o in (await profit_loss(period=DEC))["opname"]["outlets"]] == ["Toko Tiga"]
+        await approve_opname(s["id"], user=B)
+        assert (await profit_loss(period=DEC))["opname"]["final"] is True
     run(go())
 
 
@@ -272,6 +283,25 @@ def test_held_money_warns_only_past_the_limit_and_settles_oldest_first(db):  # n
         await rules.create_rule({"rule_type": "control_limits_policy", "scope_type": "outlet", "scope_id": O2, "name": "Toko Dua",
                                  "rule_data": {"cash_deposit_days": 3}, "effective_from": "2026-01-01", "active": True}, user=A)
         assert (O2, "cash") not in _late(await now())                   # batas toko itu diganti jadi 3 hari
+    run(go())
+
+
+def test_reopened_sales_do_not_settle_older_cash(db):  # noqa: F811
+    """Penjualan yang dibuka kembali (jurnal + pembaliknya) dianggap tidak pernah ada, bukan setoran untuk uang tertua."""
+    from services import daily_sales_reopen
+    from services.held_money_service import _held_lots
+
+    async def lots():
+        await db["_cache_kv"].delete_many({})
+        return (await _held_lots())["cash"].get(O1)
+
+    async def go():
+        await _shops(db)
+        await _sell(db, O1, "2026-12-19", 500_000)
+        s = await _sell(db, O1, "2026-12-23", 100_000)
+        assert await lots() == [["2026-12-19", 50_000_000], ["2026-12-23", 10_000_000]]
+        await daily_sales_reopen.reopen(s["id"], user=B, reason="Salah hitung")
+        assert await lots() == [["2026-12-19", 50_000_000]]
     run(go())
 
 

@@ -4,6 +4,7 @@ P3/F4 (ADR-0012): nominal dibaca dalam integer sen (`money.read_cents`, cadangan
 `dr_sen`/`cr_sen` — nilai jurnal persediaan = nilai mutasi stok (`total_cost_sen`) persis, tanpa ambang pembulatan."""
 from typing import Optional
 
+from core.clock import today_str
 from core.money import read_cents
 from services import gl_mapping
 from services._journal._common import _post_journal
@@ -91,7 +92,8 @@ def _received(ln: dict) -> int:
 async def post_for_transfer(t: dict, *, stage: str, user_id: str) -> Optional[dict]:
     """A8/L-35: transfer antar toko lewat akun dalam perjalanan.
        send:    Dr In-Transit / Cr Persediaan(asal)                     — nilai kirim (rata-rata toko asal)
-       receive: Dr Persediaan(tujuan) [diterima] + Dr loss_breakage [susut di jalan] / Cr In-Transit [nilai kirim]
+       receive: Dr Persediaan(tujuan) [diterima] + Dr loss_breakage [susut di jalan] / Cr In-Transit [nilai kirim];
+                kekurangan yang menunggu disetujui (M-197) tetap di In-Transit → `post_for_transfer_shortage`
        cancel:  Dr Persediaan(asal) / Cr In-Transit                     — barang kembali ke toko asal"""
     rows = t.get("lines", [])
     total = sum(read_cents(ln, "total_cost") or 0 for ln in rows)
@@ -102,12 +104,14 @@ async def post_for_transfer(t: dict, *, stage: str, user_id: str) -> Optional[di
     inv = await gl_mapping.resolve("inventory", scope_outlet_id=outlet)
     if stage == "receive":
         recv = sum(_received(ln) for ln in rows)
-        short = total - recv
+        short = 0 if t.get("shortage_status") == "awaiting_approval" else total - recv
+        if recv + short <= 0:
+            return None
         lines = [{"coa_id": inv, "dr_sen": recv, "cr_sen": 0, "memo": "Transfer receive"}]
         if short > 0:
             lines.append({"coa_id": await gl_mapping.resolve("loss_breakage"), "dr_sen": short, "cr_sen": 0,
                           "memo": "Selisih transfer (susut di jalan)"})
-        lines.append({"coa_id": transit, "dr_sen": 0, "cr_sen": total, "memo": "Transfer receive"})
+        lines.append({"coa_id": transit, "dr_sen": 0, "cr_sen": recv + short, "memo": "Transfer receive"})
     else:
         dr, cr = (transit, inv) if stage == "send" else (inv, transit)
         lines = [
@@ -123,3 +127,18 @@ async def post_for_transfer(t: dict, *, stage: str, user_id: str) -> Optional[di
         user_id=user_id,
         dim_outlet=outlet,
     )
+
+
+async def post_for_transfer_shortage(t: dict, *, stage: str, amount_sen: int, outlet_id: str, user_id: str) -> Optional[dict]:
+    """Barang kurang yang tertahan di In-Transit (M-197): `loss` = disetujui rugi → Dr loss_breakage; `found<n>` = ketemu di
+    toko `outlet_id` → Dr Persediaan toko itu. Cr In-Transit; tanggal = hari keputusan."""
+    if amount_sen <= 0:
+        return None
+    debit = await gl_mapping.resolve("loss_breakage") if stage == "loss" else await gl_mapping.resolve(
+        "inventory", scope_outlet_id=outlet_id)
+    memo = "Barang kurang disetujui" if stage == "loss" else "Barang kurang ketemu"
+    return await _post_journal(
+        entry_date=today_str(), description=f"Transfer {t.get('doc_no', '')} ({memo.lower()})", source_type="transfer",
+        source_id=f"{t['id']}:{stage}", user_id=user_id, dim_outlet=outlet_id,
+        lines=[{"coa_id": debit, "dr_sen": amount_sen, "cr_sen": 0, "memo": memo},
+               {"coa_id": await gl_mapping.resolve("inventory_in_transit"), "dr_sen": 0, "cr_sen": amount_sen, "memo": memo}])

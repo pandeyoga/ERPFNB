@@ -91,6 +91,21 @@ test("geser kanan tidak menyetujui: hanya membuka ringkasan nominal, pihak, jeni
   expect(screen.getByTestId("queue-row-po1")).toBeInTheDocument();
 });
 
+test("draf invoice pelanggan (M-473): tombolnya Kirim invoice, tanpa Tolak, geser kiri tidak membuka penolakan", async () => {
+  mockItem = { entity_type: "ar_invoice_send", entity_id: "inv1", label: "Kirim AR Invoice", title: "INV-2026-00001 · PT Katering Uji",
+    status: "submitted", amount: 2500000, approve_label: "Kirim invoice", can_reject: false, created_at: "2026-12-14T03:00:00+00:00" };
+  mockPerms = ["finance.ar.send"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  expect(await screen.findByTestId("quick-approve-inv1")).toHaveTextContent("Kirim invoice");
+  expect(screen.queryByTestId("quick-reject-inv1")).toBeNull();
+  await act(async () => { mockDrag(null, { offset: { x: -110 } }); });
+  expect(screen.queryByTestId("reject-reason-input")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId("quick-approve-inv1")); });
+  expect(await screen.findByTestId("approve-confirm-dialog")).toHaveTextContent("Kirim invoice?");
+  await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action", expect.objectContaining({ entity_type: "ar_invoice_send", action: "approve" }));
+});
+
 test("penyetuju tanpa akses modul membuka dokumennya lewat Pusat Persetujuan; tombol HP punya nama", async () => {
   mockItem = PO;
   mockPerms = ["finance.payment.approve"];

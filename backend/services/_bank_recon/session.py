@@ -20,7 +20,9 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.claims import claimed
+from core.clock import date_label
 from core.db import get_db, serialize
+from core.enums import PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
@@ -66,6 +68,15 @@ def is_settled(session: dict) -> bool:
     """Sesi benar-benar selesai: sudah di-commit dan tiap sisanya beralasan (per baris atau alasan umum). Sesi lama yang
     di-commit dengan sisa tanpa alasan belum dianggap selesai — batalkan lalu commit ulang dengan alasan."""
     return session.get("status") == "committed" and bool(session.get("leftover_reason") or not unexplained_rows(session))
+
+
+async def open_session_with_payment(pay: dict) -> Optional[str]:
+    """Rentang tanggal sesi yang belum di-commit dan sudah memasangkan Payment ini (langsung atau lewat payment run-nya)."""
+    ids = [i for i in (pay["id"], pay.get("payment_run_id")) if i]
+    s = await get_db().bank_recon_sessions.find_one(
+        {"deleted_at": None, "status": {"$ne": "committed"},
+         "rows": {"$elemMatch": {"matched": True, "match_target_id": {"$in": ids}}}}, {"_id": 0, "start_date": 1, "end_date": 1})
+    return f"{date_label(s.get('start_date'))} sampai {date_label(s.get('end_date'))}" if s else None
 
 
 TARGET_TYPES = ("payment_request", "payment_run", "journal_entry")
@@ -128,6 +139,8 @@ def _live_target_filter(target_type: str) -> dict:
     """Target yang sah untuk dicocokkan: belum dihapus; JE juga harus terposting dan belum dibalik (A1-12)."""
     if target_type == "journal_entry":
         return {"deleted_at": None, "status": "posted", "reversed": {"$ne": True}}
+    if target_type == "payment_request":       # M-467: Payment yang dibatalkan setelah dibayar bukan uang keluar lagi
+        return {"deleted_at": None, "status": {"$nin": [PayStatus.CANCELLING, PayStatus.CANCELLED]}}
     return {"deleted_at": None}
 
 
@@ -141,7 +154,7 @@ async def _target(target_type: str, target_id: str) -> tuple[dict, list[dict]]:
         doc = await get_db()[_target_coll(target_type)].find_one({"id": target_id, **_live_target_filter(target_type)})
         marked = [doc]
     if not doc or not marked:
-        raise NotFoundError("Target tidak ditemukan (atau jurnalnya sudah dibalik/dihapus)")
+        raise NotFoundError("Target tidak ditemukan (atau sudah dibatalkan/dihapus)")
     return doc, marked
 
 
@@ -423,7 +436,7 @@ async def _mark_targets(session: dict, rows: list[dict], now: str) -> None:
                 {"$set": fields})
             if res.matched_count != len(ids):
                 raise ConflictError(f"{row.get('match_target_doc_no') or tid} sudah direkonsiliasi di sesi lain atau "
-                                    "jurnalnya dibalik/dihapus — lepas pasangan baris itu", code="RECON_TARGET_USED")
+                                    "sudah dibatalkan/dihapus — lepas pasangan baris itu", code="RECON_TARGET_USED")
         claims = await claim_rows(session, rows, now)   # L-43: satu baris fisik → satu sesi (409 RECON_ROW_USED)
     except BaseException:
         if not tx_active():   # fallback tanpa transaksi: lepas tanda yang sempat ditulis percobaan ini

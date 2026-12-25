@@ -332,7 +332,7 @@ GOLDEN_SALES: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe,
     "brand_prev": "79:18610711.91:1eb19f3eeae00364",
     "exec_home": "17:19421018.99:6697c6ede2670287",
     "history": "3:34691358.07:07bb4aae5b8aff7d",
-    "home_summary": "9:4698712.36:10842872dfe586fd",   # + pending_reservation_count (0); angka lain sama
+    "home_summary": "10:4698712.36:900dfca48115d90e",   # + pending_reservation_count (0), incoming_transfer_count (0); angka lain sama
     "je": "68:29283499.3:e1975457fc954946",
     "pivot_sales": "9:28220987.52:870fbde6c9dc5345",
     # Diubah sengaja (UAT M-001): beban harian dipotong 10 kali (dulu 11, hari ini ikut) + field hutang telat (0 di dunia
@@ -347,7 +347,7 @@ GOLDEN_SALES.update({
     "brand_mix": "5:10740623.62:4c83baf098a177f3",
     "brand_prev": "78:18260611.91:1a99eb0d4948acad",
     "exec_home": "17:18691018.93:8b7c1f4dbfd953bc",
-    "home_summary": "11:7402415.64:e44dbc6121f53310",
+    "home_summary": "12:7402415.64:70e041b1f0a7b940",   # + total diterima (M-042) dan incoming_transfer_count (0, M-196)
     "pivot_sales": "9:27480987.44:a1babc4b440cae58",
     "projection": "69:92858706.2:42690ab010aae08e",
     "rb_sales": "10:27481059.44:671bebb223290c30",

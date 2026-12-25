@@ -66,6 +66,7 @@ async def validate_voucher(
     sales_date: Optional[str] = None,
     customer_phone: Optional[str] = None,
     for_discount: bool = False,
+    held_by: Optional[str] = None,
 ) -> dict:
     """Validasi kode hadiah loyalty (Voucher Redemption & Daily Sales).
     
@@ -76,6 +77,7 @@ async def validate_voucher(
         customer_phone: Optional customer phone untuk validasi customer-bound voucher
         for_discount: True = dipakai sebagai potongan harga (Daily Sales): kode barang/menu dan voucher yang nilainya
             belum diatur dijawab `not_allowed`
+        held_by: id Daily Sales yang sedang diperbaiki. Voucher yang sudah dipakai laporan itu sendiri tetap sah (M-462)
     
     Returns:
         {
@@ -121,6 +123,9 @@ async def validate_voucher(
             "message": f"Kode voucher '{code_clean}' tidak ditemukan",
         }
     
+    # M-462: laporan yang dibuka kembali tetap memegang vouchernya, juga bila masa berlakunya lewat sementara diperbaiki
+    held = bool(held_by) and redemption.get("status") == "claimed" and redemption.get("claimed_reference_id") == held_by
+
     # Check status
     if redemption.get("status") == "expired":
         return {
@@ -134,7 +139,7 @@ async def validate_voucher(
             "message": "Voucher sudah kadaluarsa",
         }
     
-    if redemption.get("status") == "claimed":
+    if redemption.get("status") == "claimed" and not held:
         return {
             "valid": False,
             "status": "used",
@@ -148,7 +153,7 @@ async def validate_voucher(
     
     # Check expiry date (handle both datetime objects and ISO strings)
     expires_at = redemption.get("expires_at")
-    if expires_at:
+    if expires_at and not held:
         try:
             if isinstance(expires_at, datetime):
                 expiry_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)

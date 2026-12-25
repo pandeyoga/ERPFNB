@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/shared/StatusPill";
+import { isReopened, salesPillStatus } from "@/components/shared/salesReopen";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
@@ -102,10 +103,10 @@ export default function DailySalesList({ embedded = false, date }) {
       key: "status", label: "Status",
       render: (s) => (
         <div className="space-y-1">
-          <StatusPill status={s.status} />
+          <StatusPill status={salesPillStatus(s)} />
           {["draft", "rejected"].includes(s.status) && s.rejected_reason && (
             <div className="text-xs text-muted-foreground max-w-[260px]" data-testid={`ds-reason-${s.id}`}>
-              {s.status === "draft" ? "Pernah ditolak: " : "Alasan: "}{s.rejected_reason}
+              {isReopened(s) ? "Dibuka kembali Finance: " : s.status === "draft" ? "Pernah ditolak: " : "Alasan: "}{s.rejected_reason}
             </div>
           )}
         </div>

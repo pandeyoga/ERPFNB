@@ -119,7 +119,7 @@ const inventoryOpnameTour = {
     {
       target: "[data-testid='opname-list-page']",
       title: "Stock Opname",
-      content: "**Stock count fisik** untuk verifikasi stok sistem vs aktual. Variance yang ditemukan otomatis dicatat sebagai adjustment.",
+      content: "**Stock count fisik** untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -127,13 +127,13 @@ const inventoryOpnameTour = {
     {
       target: "[data-testid='opn-header-card']",
       title: "Buat Sesi Opname Baru",
-      content: "Klik **+ Opname Baru**. Pilih outlet dan tanggal. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
+      content: "Klik **Mulai Opname**, lalu pilih toko. Tim toko dan tim gudang sama-sama bisa menghitung. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
       placement: "bottom",
     },
     {
       target: "[data-testid='opn-table-card']",
       title: "Daftar Sesi Opname",
-      content: "Status sesi:\n\n• **In Progress** — sedang berjalan, bisa input qty fisik\n• **Diajukan** — menunggu approval\n• **Finalized** — adjustment ter-apply ke stok",
+      content: "Status sesi:\n\n• **Dalam Proses** — hasil hitung masih bisa diisi\n• **Menunggu Approval** — selisih di atas batas, stok belum berubah sampai manajer gudang mengesahkan\n• **Posted** — stok sudah disesuaikan",
       placement: "top",
     },
     {
@@ -162,13 +162,13 @@ const inventoryTransfersTour = {
     {
       target: "[data-testid='trf-header-card']",
       title: "Buat Transfer Baru",
-      content: "Klik **+ Transfer**. Isi outlet asal, outlet tujuan, item, qty. Setelah submit, status menjadi **Dalam Perjalanan** — stok sudah dikurangi dari asal.",
+      content: "Klik **+ Transfer**. Isi toko asal, toko tujuan, barang, dan jumlah, lalu klik **Kirim**. Stok toko asal berkurang dan toko tujuan diberi tahu.",
       placement: "bottom",
     },
     {
       target: "[data-testid='trf-table-card']",
       title: "Status Transfer",
-      content: "**Dalam Perjalanan** → stok sedang dalam perjalanan.\n**Diterima** → outlet tujuan sudah konfirmasi penerimaan.\n\nOutlet tujuan harus klik **Terima** untuk finalize transfer.",
+      content: "**Dalam Perjalanan** → stok sedang dalam perjalanan.\n**Diterima** → outlet tujuan sudah konfirmasi penerimaan.\n\nOrang di toko tujuan menghitung lalu menerima; yang mengirim tidak bisa menerimanya sendiri. Bila kurang, alasannya wajib diisi.",
       placement: "top",
       variant: "tip",
     },

@@ -7,7 +7,7 @@ import re
 from typing import Optional
 
 from core.db import get_db
-from services._inventory.units import convert_price
+from services._inventory.units import convert_price, units_of
 
 logger = logging.getLogger("aurora.ai")
 
@@ -101,7 +101,7 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
 
         results.append({
             "id": it["id"], "code": it.get("code"),
-            "name": it.get("name"), "unit": it.get("unit_default"),
+            "name": it.get("name"), "unit": it.get("unit_default"), "units": [u["unit"] for u in units_of(it)],
             "category_id": it.get("category_id"),
             # Phase 9C — vendor/price hint fields
             "last_price": last_price,

@@ -8,7 +8,7 @@ from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, scoped_outlet_ids
 from models.cash_in import BankAccountIn  # P3 / G9: body bermodel
-from models.money_in import CashVoucherIn, FundTransferIn, NoteIn, ReasonIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import CashVoucherIn, FundTransferIn, MoneyOutApproveIn, ReasonIn  # P1-10: body bermodel (validasi di batas)
 from services import cash_bank_service as cb
 
 router = APIRouter(prefix="/api/finance/cash-bank", tags=["cash-bank"])
@@ -90,10 +90,11 @@ async def submit_voucher(vid: str, user: dict = Depends(_CREATE)):
 
 
 @router.post("/vouchers/{vid}/approve")
-async def approve_voucher(vid: str, body: Optional[NoteIn] = None, user: dict = Depends(_DECIDE)):
+async def approve_voucher(vid: str, body: Optional[MoneyOutApproveIn] = None, user: dict = Depends(_DECIDE)):
     """Setujui & posting voucher (jurnal otomatis)."""
     await _voucher_in_scope(vid, user)
-    return ok_envelope(await cb.approve_voucher(vid, user=user, note=(body.text if body else None)))
+    return ok_envelope(await cb.approve_voucher(vid, user=user, note=(body.text if body else None),
+                                                low_funds_reason=(body.low_funds_reason if body else None)))
 
 
 @router.post("/vouchers/{vid}/reject")
@@ -127,10 +128,11 @@ async def create_transfer(body: FundTransferIn, user: dict = Depends(_CREATE)):
 
 
 @router.post("/transfers/{tid}/approve")
-async def approve_transfer(tid: str, body: Optional[NoteIn] = None, user: dict = Depends(_DECIDE)):
+async def approve_transfer(tid: str, body: Optional[MoneyOutApproveIn] = None, user: dict = Depends(_DECIDE)):
     """Setujui & posting pemindahan dana."""
     await cb.transfer_in_scope(tid, scoped_outlet_ids(user))  # P1-16
-    return ok_envelope(await cb.approve_transfer(tid, user=user, note=(body.text if body else None)))
+    return ok_envelope(await cb.approve_transfer(tid, user=user, note=(body.text if body else None),
+                                                 low_funds_reason=(body.low_funds_reason if body else None)))
 
 
 @router.post("/transfers/{tid}/reject")

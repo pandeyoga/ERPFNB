@@ -1,7 +1,7 @@
-/** Sales Validation Queue — Finance approves submitted DS → generates JE. */
+/** Sales Validation Queue — Finance approves submitted DS → generates JE; manajer keuangan bisa membukanya kembali (M-462). */
 import { useEffect, useState, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight, FileImage } from "lucide-react";
+import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight, FileImage, RotateCcw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
+import { REOPEN_PERM, isReopened, reopenSales, salesPillStatus } from "@/components/shared/salesReopen";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import StatusPill from "@/components/shared/StatusPill";
 import { fmtRp, fmtDate, fmtRelative } from "@/lib/format";
@@ -36,7 +37,7 @@ export default function ValidationQueue() {
   const [reason, setReason] = useState("");
   const [actingId, setActingId] = useState(null);
   const [detail, setDetail] = useState(null);   // baris yang rinciannya dibuka di dalam layar ini (M-235)
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const linkedId = params.get("id");
 
   const load = useCallback(async () => {
@@ -82,6 +83,16 @@ export default function ValidationQueue() {
       load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memvalidasi");
+    } finally {
+      setActingId(null);
+    }
+  }
+
+  async function reopen(ds) {
+    if (actingId) return;
+    setActingId(ds.id);
+    try {
+      if (await reopenSales(ds, ds.outlet_name)) { setDetail(null); load(); }
     } finally {
       setActingId(null);
     }
@@ -149,7 +160,7 @@ export default function ValidationQueue() {
                 <div className="min-w-0">
                   <div>{ds.outlet_name}</div>
                   {ds.status === "rejected" && ds.rejected_reason && (
-                    <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>Alasan: {ds.rejected_reason}</div>
+                    <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>{isReopened(ds) ? "Dibuka kembali: " : "Alasan: "}{ds.rejected_reason}</div>
                   )}
                   {ds.no_sales && (
                     <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-no-sales-${ds.id}`}>Tidak ada penjualan: {ds.no_sales_reason}</div>
@@ -169,7 +180,7 @@ export default function ValidationQueue() {
           ]}
           rowAction={(ds) => ds.status !== "submitted" ? (
             <div className="inline-flex items-center gap-1.5">
-              <StatusPill status={ds.status} />
+              <StatusPill status={salesPillStatus(ds)} />
               <Button onClick={() => openDetail(ds)} size="sm" variant="ghost" data-testid={`fin-vq-view-${ds.id}`}>
                 <Eye className="h-3.5 w-3.5" /> Detail
               </Button>
@@ -233,6 +244,11 @@ export default function ValidationQueue() {
             {detail?.journal_entry_id && canOpenPath(user, `/finance/journals/${detail.journal_entry_id}`) && (
               <Button variant="outline" asChild>
                 <Link to={`/finance/journals/${detail.journal_entry_id}`} data-testid="vq-detail-journal">Lihat jurnal</Link>
+              </Button>
+            )}
+            {detail?.status === "validated" && !detail.loading && can(REOPEN_PERM) && (
+              <Button variant="outline" onClick={() => reopen(detail)} disabled={!!actingId} data-testid="vq-detail-reopen">
+                <RotateCcw className="h-4 w-4" /> Buka kembali
               </Button>
             )}
             {detail?.status === "submitted" && !detail.loading && (

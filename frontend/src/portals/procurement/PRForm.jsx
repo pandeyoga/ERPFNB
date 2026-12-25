@@ -26,7 +26,8 @@ import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { isBlankLine, lineProblem } from "@/portals/outlet/dailyOrderKinds";
-import { confirmZeroPrice } from "./zeroPrice";
+import { confirmZeroPrice, priceSourceLabel } from "./zeroPrice";
+import useBudgetBlock from "@/hooks/useBudgetBlock";
 
 const emptyLine = () => ({ item_name: "", item_id: null, qty: "", unit: "pcs", est_cost: "", notes: "" });
 /** Masalah baris (jumlah kosong/0/minus, barang kosong) — aturan sama dengan pesanan harian (M-216). */
@@ -53,6 +54,7 @@ export default function PRForm() {
   });
 
   const { dirty, markSaved } = useDirtyState(form, ready);
+  const budget = useBudgetBlock();
 
   useEffect(() => {
     if (!editId) return;
@@ -68,7 +70,8 @@ export default function PRForm() {
         request_date: pr.request_date || todayJakartaISO(), needed_by: pr.needed_by || "", notes: pr.notes || "",
         lines: (pr.lines || []).map(l => ({
           item_id: l.item_id || null, item_name: l.item_name || l.name || "", qty: l.qty ?? "", unit: l.unit || "pcs",
-          est_cost: l.est_cost ?? l.unit_cost ?? l.estimated_price ?? "", notes: l.notes || l.note || "",
+          est_cost: l.est_cost || l.unit_cost || l.estimated_price || "", price_source: l.price_source || null,
+          notes: l.notes || l.note || "",
         })),
       });
       setReady(true);
@@ -96,7 +99,7 @@ export default function PRForm() {
         item_name: l.item_name || "",
         qty: Number(l.qty || 1),
         unit: l.unit || "pcs",
-        est_cost: Number(l.unit_cost || 0),
+        est_cost: Number(l.unit_cost) || "",
         notes: "",
       })),
       notes: data.note || f.notes,
@@ -159,28 +162,29 @@ export default function PRForm() {
       toast.error(`Baris ${bad + 1}${nama ? ` (${nama})` : ""}: ${problemOf(form.lines[bad])}`); return;
     }
     if (submit && !(await confirmZeroPrice(lines))) return;
+    const payload = {
+      outlet_id: form.outlet_id,
+      brand_id: form.brand_id || null,
+      source: form.source,
+      request_date: form.request_date,
+      needed_by: form.needed_by || null,
+      lines: lines.map(l => ({
+        item_id: l.item_id, item_name: l.item_name,
+        qty: Number(l.qty), unit: l.unit,
+        est_cost: Number(l.est_cost || 0), price_source: l.price_source || null, notes: l.notes,
+      })),
+      notes: form.notes,
+      status: submit ? "submitted" : "draft",
+    };
     setSaving(true);
     try {
-      const payload = {
-        outlet_id: form.outlet_id,
-        brand_id: form.brand_id || null,
-        source: form.source,
-        request_date: form.request_date,
-        needed_by: form.needed_by || null,
-        lines: lines.map(l => ({
-          item_id: l.item_id, item_name: l.item_name,
-          qty: Number(l.qty), unit: l.unit,
-          est_cost: Number(l.est_cost || 0), notes: l.notes,
-        })),
-        notes: form.notes,
-        status: submit ? "submitted" : "draft",
-      };
       const res = await (editId ? api.put(`/procurement/prs/${editId}`, payload) : api.post("/procurement/prs", payload));
       const pr = unwrap(res);
       toast.success(submit ? "PR diajukan" : "Draft PR disimpan");
       markSaved();
       navigate(`/procurement/pr/${pr.id}`);
     } catch (e) {
+      if (submit && await budget.handle(e, { ...payload, id: editId })) return;      // isi form tetap ada
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
     } finally { setSaving(false); }
   }
@@ -286,7 +290,9 @@ export default function PRForm() {
               render: (ln) => (<>
                 <ItemAutocomplete
                   value={ln.item_name}
-                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
+                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    // nama diketik ulang = barang lain: harga perkiraan barang sebelumnya tidak ikut
+                    ? { ...l, item_name: v, item_id: null, ...(l.price_source ? { est_cost: "", price_source: null } : {}) } : l)) }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
@@ -294,7 +300,8 @@ export default function PRForm() {
                         ...lines[ln._idx],
                         item_name: it.name, item_id: it.id,
                         unit: it.unit || lines[ln._idx].unit,
-                        est_cost: it.last_price ?? lines[ln._idx].est_cost,
+                        // perkiraan saja: server memakai harga pembelian terakhir toko ini saat disimpan (M-126)
+                        est_cost: it.last_price || "", price_source: it.last_price ? "last_purchase" : null,
                       };
                       return { ...f, lines };
                     });
@@ -327,10 +334,14 @@ export default function PRForm() {
               ) },
             { key: "est_cost", label: "Est. harga", numeric: true,
               render: (ln) => (
-                <MoneyInput value={ln.est_cost}
-                  aria-label={`Estimasi harga baris ${ln._idx + 1}`}
-                  onValueChange={v => setLine(ln._idx, "est_cost", v)}
-                  className="glass-input w-32 ml-auto" data-testid={`pr-line-est-cost-${ln._idx}`} />
+                <div>
+                  <MoneyInput value={ln.est_cost}
+                    aria-label={`Estimasi harga baris ${ln._idx + 1}`}
+                    onValueChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, est_cost: v, price_source: null } : l)) }))}
+                    placeholder="Otomatis"
+                    className="glass-input w-32 ml-auto" data-testid={`pr-line-est-cost-${ln._idx}`} />
+                  {priceSourceLabel(ln) && <p className="mt-1 text-xs text-muted-foreground text-right" data-testid={`pr-line-price-source-${ln._idx}`}>{priceSourceLabel(ln)}</p>}
+                </div>
               ) },
             { key: "subtotal", label: "Subtotal", numeric: true,
               render: (ln) => {
@@ -374,6 +385,10 @@ export default function PRForm() {
         />
       </div>
 
+      <p className="text-xs text-muted-foreground" data-testid="pr-price-hint">
+        Harga boleh dikosongkan: diisi otomatis dari pembelian terakhir. Barang yang belum pernah dibeli dan tanpa harga membuat PR naik ke penyetuju tertinggi.
+      </p>
+
       <div className="glass-card p-4 space-y-1" data-testid="pr-notes-card">
         <Label htmlFor="pr-notes" className="text-xs md:text-sm font-medium">Catatan</Label>
         <Textarea id="pr-notes" value={form.notes}
@@ -390,6 +405,7 @@ export default function PRForm() {
           <Send /> Ajukan PR
         </Button>
       </FormActionBar>
+      {budget.dialog}
     </div>
   );
 }

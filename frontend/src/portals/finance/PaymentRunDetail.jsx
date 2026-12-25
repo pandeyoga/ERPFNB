@@ -23,6 +23,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import KeyFacts from "@/components/shared/KeyFacts";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 
 const BACK_PATH = "/finance/ap?tab=payment-runs";
 
@@ -53,7 +54,8 @@ export default function PaymentRunDetail() {
   async function doAction(endpoint, body = {}) {
     setActing(true);
     try {
-      const res = await api.post(`/finance/payment-runs/${id}/${endpoint}`, body);
+      const res = await postMoneyOut(`/finance/payment-runs/${id}/${endpoint}`, body);
+      if (!res) return;
       const updated = unwrap(res);
       setRun(updated);
       toast.success({ confirm: "Payment run dikonfirmasi", post: "Payment run dieksekusi & dijurnal", cancel: "Payment run dibatalkan" }[endpoint] || "Berhasil");
@@ -265,7 +267,7 @@ export default function PaymentRunDetail() {
           {run.posted_at && (
             <TimelineItem
               when={run.posted_at} who={run.posted_by_name}
-              action={`Dieksekusi (Posted) — ${run.payments?.length || 0} payments`}
+              action={`Dieksekusi (Posted) — ${run.payments?.length || 0} payments${(run.low_funds_notes || []).map((n) => `. Saldo kurang: ${n.reason}`).join("")}`}
               color="bg-emerald-500" />
           )}
           {run.cancelled_at && (
@@ -312,7 +314,7 @@ export default function PaymentRunDetail() {
             <div className="flex items-start gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-sm">
               <AlertTriangle className="h-4 w-4 text-amber-800 dark:text-amber-400 mt-0.5 flex-shrink-0" />
               <div>
-                Aksi ini akan <strong>memposting Journal Entry</strong> dan menandai semua {run.payments?.length || 0} payment sebagai <strong>Dibayar</strong>. Tindakan ini <strong>tidak dapat dibatalkan</strong>.
+                Aksi ini akan <strong>memposting Journal Entry</strong> dan menandai semua {run.payments?.length || 0} payment sebagai <strong>Dibayar</strong>. Sesudah itu run tidak bisa dibatalkan sekaligus; pembatalan diajukan per Payment dan disahkan orang kedua.
               </div>
             </div>
             <div className="bg-muted/40 rounded-lg p-4 text-sm space-y-1">
@@ -321,6 +323,11 @@ export default function PaymentRunDetail() {
               <div className="flex justify-between"><span>Dari bank:</span><span>{run.bank_account_name}</span></div>
               <div className="flex justify-between"><span>Payment date:</span><span>{fmtDate(run.payment_date)}</span></div>
             </div>
+            {run.funds?.short && (
+              <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="prn-low-funds">
+                {run.funds.message} Alasan akan diminta sebelum run dieksekusi.
+              </p>
+            )}
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setShowPost(false)} data-testid="prn-post-cancel">Batal</Button>

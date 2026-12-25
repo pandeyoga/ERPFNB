@@ -1,6 +1,6 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
 
-from core.enums import payment_only
+from core.enums import ArStatus, PayStatus, payment_only
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 
@@ -20,13 +20,30 @@ ENTITY_COLLECTIONS: dict[str, str] = {
 
 # Filter tambahan per entity: dokumen yang BUKAN entity itu walau satu koleksi. L-40 (E-40 / A1-24): `payment_requests`
 # juga menyimpan PR mingguan lama (hanya-baca) — tidak masuk antrean & tidak bisa di-approve/reject sebagai Payment.
+# M-194: `adjustments` juga menyimpan catatan bahan terbuang dari toko (`waste_report`), diputus manajer toko, bukan matriks.
 ENTITY_FILTERS: dict[str, dict] = {
     "payment_request": payment_only(),
+    "stock_adjustment": {"waste_report": {"$ne": True}},
+    "stock_waste": {"waste_report": True},
+    "payment_cancellation": payment_only({"status": PayStatus.PAID}),
 }
+
+
+def entity_view(entity_type: str, doc: dict) -> dict:
+    """Dokumen seperti dibaca aturan persetujuan (`authority.decide`, antrean). Satu dokumen bisa menunggu keputusan yang
+    bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
+    if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
+        return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+    if entity_type == "payment_cancellation":       # M-467: yang diputus = pengajuan batalnya; pengaju ≠ pembuat Payment
+        status = doc.get("cancellation_status") if doc.get("status") == PayStatus.PAID else doc.get("status")
+        return {**doc, "status": status, "approval_chain": [], "created_by": doc.get("cancellation_requested_by"),
+                "created_by_name": None, "submitted_at": doc.get("cancellation_requested_at")}
+    return doc
 
 # Entities that use a non-standard field name for approval status
 ENTITY_STATUS_FIELD: dict[str, str] = {
     "budget": "approval_status",   # budgets use approval_status, not status
+    "transfer_shortage": "shortage_status",   # M-197: kirimannya sendiri sudah `received`
 }
 
 # Human-readable labels for all entity types

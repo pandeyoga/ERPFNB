@@ -22,13 +22,14 @@ BKM/BKK/BBM/BBK bernomor dengan persetujuan berjenjang + jurnal otomatis.
 from __future__ import annotations
 
 import uuid
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Iterable, Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from core import idempotency
 from core.audit import log as audit_log
-from core.claims import claim_transition, claimed
+from core.claims import claim_transition, claimed, short_lock
 from core.clock import today_str
 from core.db import get_db, serialize
 from utils.mongo_regex import prefix_match
@@ -36,6 +37,7 @@ from core.exceptions import ConflictError, ForbiddenError, NotFoundError, Valida
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
 from services.master_refs import account_gl_slot, bank_gl_account
+from utils.rupiah import rp
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -169,6 +171,7 @@ async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[
     rows = [serialize(r) for r in await db.bank_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(500)]
     gl_ids = [r["gl_account_id"] for r in rows if r.get("gl_account_id")]
     bal = await _gl_totals(gl_ids)
+    promised = await _promised(gl_ids)
     coas = {c["id"]: c async for c in db.chart_of_accounts.find({"id": {"$in": gl_ids}}, {"_id": 0, "id": 1, "code": 1, "name": 1})}
     outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
     for r in rows:
@@ -178,6 +181,8 @@ async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[
         r["gl_account_code"], r["gl_account_name"] = c.get("code"), c.get("name")
         r["balance"] = cents_to_float(bal.get(r["gl_account_id"]) or 0) if r.get("gl_account_id") else None
         r["has_journal"] = bal.get(r.get("gl_account_id")) is not None
+        # M-019: Payment disetujui yang belum dibayar dari rekening ini (formulir voucher & pemindahan memberi peringatan)
+        r["committed"] = cents_to_float(sum(p["sen"] for p in promised.get(r.get("gl_account_id"), [])))
         r["outlet_name"] = outlets.get(r.get("outlet_id"))
     if compare_bank and outlet_ids is None:
         await _compare_with_bank(rows)
@@ -192,6 +197,113 @@ async def _account(account_id: str, *, field: str = "account_id") -> dict:
         raise ValidationError(f"Rekening {a.get('name')} nonaktif", field=field)
     bank_gl_account(a, field=field)
     return a
+
+
+# ---------------- saldo cukup? (M-019, keputusan pemilik 2026-12-25) ----------------
+# Uang keluar melebihi saldo buku tetap boleh, tetapi hanya dengan alasan tertulis. Pakai `funds_guard` untuk cek + tulis;
+# `require_funds` untuk cek saja. Saldo tersedia = saldo buku akun GL rekening − Payment lain yang disetujui & belum dibayar.
+
+LOW_FUNDS = "INSUFFICIENT_FUNDS"
+
+
+async def _promised(gl_ids: Iterable[str]) -> dict[str, list[dict]]:
+    """{akun GL: [{id, sen}]} Payment disetujui yang belum dibayar, dari semua rekening yang memakai akun itu."""
+    from services.payment_service import approved_unpaid
+    gls = [g for g in set(gl_ids) if g]
+    gl_of = {a["id"]: a["gl_account_id"] async for a in get_db().bank_accounts.find(
+        {"gl_account_id": {"$in": gls}}, {"_id": 0, "id": 1, "gl_account_id": 1})} if gls else {}
+    out: dict[str, list[dict]] = {}
+    for p in await approved_unpaid(list(gl_of)):
+        out.setdefault(gl_of[p["bank_account_id"]], []).append(p)
+    return out
+
+
+async def funds_statuses(items: list[Optional[dict]], *, user: dict) -> list[Optional[dict]]:
+    """Per item `{account_id, amount (rupiah), exclude_payments}`: keadaan saldo bila uangnya keluar; None = rekening belum
+    dipilih/tanpa akun GL. `message` = kalimat untuk layar bila kurang (tepat sama dengan saldo = cukup); angka saldonya
+    tidak ditampilkan ke akun berlingkup toko untuk rekening di luar lingkupnya (P1-16)."""
+    from core.security import outlet_in_scope
+    items = [i or {} for i in items]
+    ids = {i["account_id"] for i in items if i.get("account_id")}
+    accs = {a["id"]: a async for a in get_db().bank_accounts.find(
+        {"id": {"$in": list(ids)}, "deleted_at": None, "gl_account_id": {"$nin": [None, ""]}},
+        {"_id": 0, "id": 1, "name": 1, "gl_account_id": 1, "outlet_id": 1})} if ids else {}
+    gls = list({a["gl_account_id"] for a in accs.values()})
+    book, promised = await _gl_totals(gls), await _promised(gls)
+    out: list[Optional[dict]] = []
+    for i in items:
+        acc = accs.get(i.get("account_id"))
+        if not acc:
+            out.append(None)
+            continue
+        gl, skip = acc["gl_account_id"], set(i.get("exclude_payments") or ())
+        balance, amount = book.get(gl) or 0, to_cents(i.get("amount") or 0, rounding=HALF_UP)
+        committed = sum(p["sen"] for p in promised.get(gl, []) if p["id"] not in skip)
+        short = max(amount - (balance - committed), 0)
+        if not outlet_in_scope(user, acc.get("outlet_id")):
+            out.append({"account_id": acc["id"], "account_name": acc["name"], "short": bool(short), "message":
+                        f"Saldo buku {acc['name']} tidak cukup untuk dokumen ini." if short else None})
+            continue
+        b, c, a, s = (cents_to_float(x) for x in (balance, committed, amount, short))
+        text = f"Saldo buku {acc['name']} {rp(b)}" if book.get(gl) is not None \
+            else f"{acc['name']} belum punya saldo di pembukuan (dihitung {rp(0)})"
+        if c:
+            text += f", dikurangi Payment lain yang sudah disetujui dan belum dibayar {rp(c)}"
+        out.append({"account_id": acc["id"], "account_name": acc["name"], "balance": b, "committed": c, "amount": a,
+                    "shortfall": s, "short": bool(short), "message": f"{text}. Dokumen ini mengeluarkan {rp(a)}, jadi saldo kurang {rp(s)}."
+                    if short else None})
+    return out
+
+
+async def funds_status(account_id: Optional[str], amount: float, *, user: dict,
+                       exclude_payments: Iterable[str] = ()) -> Optional[dict]:
+    return (await funds_statuses([{"account_id": account_id, "amount": amount, "exclude_payments": exclude_payments}],
+                                 user=user))[0]
+
+
+async def require_funds(account_id: Optional[str], amount: float, *, user: dict, reason: Optional[str] = None,
+                        action: str = "bayar", exclude_payments: Iterable[str] = ()) -> Optional[dict]:
+    """Cukup → None. Kurang + alasan → catatan untuk disimpan di dokumen (`low_funds_fields`). Kurang tanpa alasan, atau
+    lewat WhatsApp/Asisten AI (alasannya bukan tulisan penyetuju) → 409 `INSUFFICIENT_FUNDS`.
+
+    `amount` = rupiah yang benar-benar keluar dari rekening (Payment ber-PPh: sesudah dipotong)."""
+    st = await funds_status(account_id, amount, user=user, exclude_payments=exclude_payments)
+    if not st or not st["short"]:
+        return None
+    if user.get("via"):
+        raise ConflictError(f"{st['message']} Lewat WhatsApp atau Asisten AI alasannya tidak bisa ditulis. Buka dokumennya "
+                            "di aplikasi untuk melanjutkan.", code=LOW_FUNDS)
+    text = (reason or "").strip()
+    if not text:
+        raise ConflictError(f"{st['message']} Tulis alasan bila tetap dilanjutkan.", code=LOW_FUNDS,
+                            field="low_funds_reason")
+    return {"reason": text[:500], "action": action, "detail": st["message"], "account_id": st["account_id"],
+            "by": user["id"], "by_name": user.get("full_name") or user.get("name") or user.get("email"), "at": _now()}
+
+
+def low_funds_fields(doc: dict, note: Optional[dict]) -> dict:
+    """`$set` untuk dokumennya: alasan melanjutkan walau saldo kurang (satu entri per keputusan)."""
+    return {"low_funds_notes": [*(doc.get("low_funds_notes") or []), note]} if note else {}
+
+
+@asynccontextmanager
+async def funds_guard(account_id: Optional[str], amount: float, *, user: dict, entity: tuple[str, str],
+                      reason: Optional[str] = None, action: str = "bayar",
+                      exclude_payments: Iterable[str] = ()) -> AsyncIterator[Optional[dict]]:
+    """`require_funds` + kunci per akun GL selama blok: dua uang keluar bersamaan tidak sama-sama melihat saldo lama.
+    Sesudah blok berhasil, alasannya masuk audit log `entity` = (jenis, id)."""
+    acc: Any = await get_db().bank_accounts.find_one({"id": account_id}, {"_id": 0, "gl_account_id": 1}) if account_id else None
+    if not (acc or {}).get("gl_account_id"):
+        yield None
+        return
+    async with short_lock(f"funds:{acc['gl_account_id']}", ttl=120,
+                          message="Rekening ini sedang dipakai transaksi lain. Coba lagi sebentar"):
+        note = await require_funds(account_id, amount, user=user, reason=reason, action=action,
+                                   exclude_payments=exclude_payments)
+        yield note
+    if note:
+        await audit_log(user_id=user["id"], entity_type=entity[0], entity_id=entity[1], action="low_funds_override",
+                        reason=note["reason"], after={"action": action, "detail": note["detail"]})
 
 
 async def save_account(payload: dict, *, user: dict, account_id: Optional[str] = None) -> dict:
@@ -301,6 +413,8 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
     if payload.get("post_now"):
         await _assert_can_approve(user, total)   # sebelum insert: tanpa hak → tidak meninggalkan draft yatim
         await _sod("cash_voucher", {"created_by": user["id"]}, user, action="post_now")
+        if direction == "out":
+            await require_funds(acc["id"], total, user=user, reason=payload.get("low_funds_reason"))
     kind = voucher_kind(acc.get("type") or "bank", direction)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no(kind), "kind": kind, "direction": direction,
@@ -323,7 +437,8 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
                     after={"doc_no": doc["doc_no"], "total": total})
     if payload.get("post_now"):
         try:
-            out = await _post_voucher(doc["id"], user=user, from_status="draft")
+            out = await _post_voucher(doc["id"], user=user, from_status="draft",
+                                      low_funds_reason=payload.get("low_funds_reason"))
             await _sod_log("cash_voucher", doc, user, action="post_now")
             return out
         except BaseException:
@@ -355,15 +470,19 @@ _BUSY = "Voucher sedang/sudah diproses pengguna lain (setujui/batal bersamaan) �
 
 
 async def _post_voucher(vid: str, *, user: dict, from_status=("submitted", "draft"),
-                        note: Optional[str] = None) -> dict:
+                        note: Optional[str] = None, low_funds_reason: Optional[str] = None) -> dict:
     """Klaim `from_status → posting`, posting jurnal (+ reimburse `approved → paid`), lalu `posted`.
 
     Hanya pemenang klaim yang memosting (L-27 / R4-09). Jurnal gagal → reimburse & status dikembalikan."""
     db = get_db()
     done: dict = {"approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {})}
-    async with claimed("cash_vouchers", vid, from_status, "posting", "posted", done_fields=done, message=_BUSY) as v:
-        je = await _post_voucher_effects(db, v, user=user)
-        done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now()})
+    cur = await _get("cash_vouchers", vid, "Voucher")
+    async with funds_guard(cur["account_id"] if cur["direction"] == "out" else None, cur["total"], user=user,
+                           entity=("cash_voucher", vid), reason=low_funds_reason) as low:          # M-019
+        async with claimed("cash_vouchers", vid, from_status, "posting", "posted", done_fields=done, message=_BUSY) as v:
+            je = await _post_voucher_effects(db, v, user=user)
+            done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now(),
+                         **low_funds_fields(v, low)})
     await audit_log(user_id=user["id"], entity_type="cash_voucher", entity_id=vid, action="post",
                     after={"journal": done.get("journal_doc_no")})
     return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
@@ -404,7 +523,8 @@ async def _post_voucher_journal(v: dict, *, user: dict) -> dict:
                                dim_outlet=v.get("outlet_id"))
 
 
-async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None) -> dict:
+async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None,
+                          low_funds_reason: Optional[str] = None) -> dict:
     v = await _get("cash_vouchers", vid, "Voucher")
     if v["status"] in ("posting", "posted", "voiding", "void", "rejected"):
         raise ConflictError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
@@ -412,7 +532,7 @@ async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None) -
         raise ValidationError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
     await _assert_can_approve(user, v["total"])
     override = await _sod("cash_voucher", v, user)   # P2-5: pembuat ≠ penyetuju
-    out = await _post_voucher(vid, user=user, note=note)
+    out = await _post_voucher(vid, user=user, note=note, low_funds_reason=low_funds_reason)
     if override:
         await _sod_log("cash_voucher", v, user, action="approve")
     return out
@@ -491,6 +611,11 @@ async def get_voucher(vid: str) -> dict:
 
 # ---------------- pemindahan dana ----------------
 
+def transfer_out(t: dict) -> float:
+    """Rupiah yang keluar dari rekening asal: nominal + biaya transfer."""
+    return cents_to_float(read_cents(t, "amount") + read_cents(t, "fee"))
+
+
 async def create_transfer(payload: dict, *, user: dict) -> dict:
     db = get_db()
     src = await _account(payload.get("from_account_id"), field="from_account_id")
@@ -523,11 +648,12 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     if payload.get("post_now"):   # sebelum insert: tanpa hak/SoD → tidak meninggalkan pemindahan yatim
         await _assert_can_approve(user, amount)
         await _sod("fund_transfer", doc, user, action="post_now")
+        await require_funds(src["id"], transfer_out(doc), user=user, reason=payload.get("low_funds_reason"))
     await db.fund_transfers.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="fund_transfer", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "amount": amount})
     if payload.get("post_now"):
-        out = await _post_transfer(doc["id"], user=user)
+        out = await _post_transfer(doc["id"], user=user, low_funds_reason=payload.get("low_funds_reason"))
         await _sod_log("fund_transfer", doc, user, action="post_now")
         return out
     return serialize(doc)
@@ -536,14 +662,18 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
 _TRF_BUSY = "Pemindahan dana sedang/sudah diproses pengguna lain — muat ulang halaman"
 
 
-async def _post_transfer(tid: str, *, user: dict) -> dict:
+async def _post_transfer(tid: str, *, user: dict, low_funds_reason: Optional[str] = None) -> dict:
     """Klaim `submitted → posting`, posting jurnal, lalu `posted` — setujui ganda/bersamaan = satu jurnal (L-27)."""
     db = get_db()
     done: dict = {"approved_by": user["id"]}
-    async with claimed("fund_transfers", tid, "submitted", "posting", "posted", done_fields=done,
-                       message=_TRF_BUSY) as t:
-        je = await _post_transfer_journal(t, user=user)
-        done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now()})
+    cur = await _get("fund_transfers", tid, "Pemindahan dana")
+    async with funds_guard(cur["from_account_id"], transfer_out(cur), user=user, entity=("fund_transfer", tid),
+                           reason=low_funds_reason) as low:                                        # M-019
+        async with claimed("fund_transfers", tid, "submitted", "posting", "posted", done_fields=done,
+                           message=_TRF_BUSY) as t:
+            je = await _post_transfer_journal(t, user=user)
+            done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "approved_at": _now(),
+                         **low_funds_fields(t, low)})
     return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
 
 
@@ -552,7 +682,7 @@ async def _post_transfer_journal(t: dict, *, user: dict) -> dict:
     from services._journal._common import _post_journal
     store = {"dim_outlet": t["outlet_id"]} if t.get("outlet_id") else {}      # M-006: setoran milik toko ini
     lines = [{"coa_id": t["to_gl_account_id"], "dr": t["amount"], "memo": f"Dari {t['from_account_name']}", **store},
-             {"coa_id": t["from_gl_account_id"], **store, "cr": cents_to_float(read_cents(t, "amount") + read_cents(t, "fee")),
+             {"coa_id": t["from_gl_account_id"], **store, "cr": transfer_out(t),
               "memo": f"Ke {t['to_account_name']}"}]
     if t["fee"]:
         lines.append({"coa_id": await gl_mapping.resolve("bank_charges"), "dr": t["fee"], "memo": "Biaya transfer"})
@@ -561,7 +691,8 @@ async def _post_transfer_journal(t: dict, *, user: dict) -> dict:
                                source_id=t["id"], lines=lines, user_id=user["id"])
 
 
-async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None) -> dict:
+async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None,
+                           low_funds_reason: Optional[str] = None) -> dict:
     t = await _get("fund_transfers", tid, "Pemindahan dana")
     if t["status"] in ("posting", "posted", "voiding", "void", "rejected"):
         raise ConflictError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
@@ -569,7 +700,7 @@ async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None) 
         raise ValidationError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
     await _assert_can_approve(user, t["amount"])
     override = await _sod("fund_transfer", t, user)   # P2-5: pembuat ≠ penyetuju
-    out = await _post_transfer(tid, user=user)
+    out = await _post_transfer(tid, user=user, low_funds_reason=low_funds_reason)
     if override:
         await _sod_log("fund_transfer", t, user, action="approve")
     return out

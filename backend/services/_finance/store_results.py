@@ -13,6 +13,7 @@ from typing import Optional
 
 from core.clock import date_label, period_label, today_str
 from core.db import get_db
+from core.enums import OpnameStatus
 from core.money import require_cents
 from services._finance.reports import _pl_net, pl_section, profit_loss_between
 from services._finance.scope import LedgerScope, coerce_scope
@@ -77,7 +78,7 @@ async def opname_gaps(date_from: str, date_to: str, *, scope: Optional[LedgerSco
             booked.add(key)
     waiting = {k for k, v in sold.items() if v > 0} - booked
     if waiting:      # opname tanpa selisih nilai tidak berjurnal, tetapi sudah selesai
-        done = await inventory_reads.find_opname(status="submitted", outlet=sorted({o for _, o in waiting}),
+        done = await inventory_reads.find_opname(status=list(OpnameStatus.BOOKED), outlet=sorted({o for _, o in waiting}),
                                                  date_from=date_from, date_to=date_to,
                                                  projection={"_id": 0, "outlet_id": 1, "opname_date": 1})
         waiting -= {(d["opname_date"][:7], d["outlet_id"]) for d in done}

@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
+from core.enums import ShortageStatus
 from core.money import HALF_UP, MoneyError, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import NotFoundError, ValidationError
 
@@ -379,10 +380,14 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
             transit_gl = cents_to_float(sum_cents(_sen_in(v) for v in (await _gl_by_outlet({transit_coa}, until)).values()))
         except Exception:  # noqa: BLE001
             transit_gl = None
-    transit_sub = cents_to_float(sum_cents(read_cents(t, "total_value") for t in await db.transfers.find(
-        {"deleted_at": None, "status": {"$in": ["in_transit", "sent"]},
-         **(scope_clause(user, ("from_outlet_id", "to_outlet_id")) or {})},
-        {"total_value": 1, "total_value_sen": 1}).to_list(10000)))  # L-35
+    # L-35: status kirim; M-197: barang kurang yang belum diputus tetap dalam perjalanan walau kirimannya sudah diterima
+    transit_sen = 0
+    for crit, val in (({"status": {"$in": ["in_transit", "sent"]}}, "total_value"),
+                      ({"shortage_status": {"$in": list(ShortageStatus.IN_TRANSIT)}}, "shortage_value")):
+        transit_sen += sum_cents(read_cents(t, val) for t in await db.transfers.find(
+            {"deleted_at": None, **crit, **(scope_clause(user, ("from_outlet_id", "to_outlet_id")) or {})},
+            {val: 1, f"{val}_sen": 1}).to_list(10000))
+    transit_sub = cents_to_float(transit_sen)
     return {"jenis": "stok_vs_gl", "judul": f"Persediaan: kartu stok vs GL per {until}", "rows": out,
             "ringkasan": {**_summary(out), "total_kartu_stok": cents_to_float(sum_cents(sub.values())),
                           "total_gl": cents_to_float(sum_cents(_sen_in(v) for v in gl.values())),
@@ -464,7 +469,9 @@ async def transfers(user: dict, *, days: int = 60, stale_days: int = 2) -> dict:
             sent, rec = float(ln.get("qty") or 0), ln.get("qty_received")
             if t.get("status") == "received" and rec is not None and abs(float(rec) - sent) > 1e-6:
                 issues.append(f"{ln.get('item_name') or ln.get('item_id')}: kirim {sent:g}, terima {float(rec):g}")
-        if t.get("status") == "received" and not t.get("journal_entry_receive_id") and t.get("journal_entry_send_id"):
+        if t.get("shortage_status") in ShortageStatus.IN_TRANSIT:
+            issues.append("barang kurang belum diputus manajer gudang")
+        elif t.get("status") == "received" and not t.get("journal_entry_receive_id") and t.get("journal_entry_send_id"):
             issues.append("penerimaan tanpa jurnal")
         out.append({"status": "cocok" if not issues else "selisih", "transfer": t.get("doc_no"), "tanggal": t.get("transfer_date"),
                     "dari": outlets.get(t.get("from_outlet_id")), "ke": outlets.get(t.get("to_outlet_id")), "status_dok": t.get("status"),

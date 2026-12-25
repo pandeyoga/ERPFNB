@@ -2,7 +2,7 @@
  * Outlet — Budget Tracker.
  *
  * Outlet manager view: current week + month budget vs actual,
- * with per-bucket gauge, recent KDO/BDO/FDO PRs, and request-increase CTA.
+ * rincian semua pembelian toko (M-082), gauge per bagian, PR terbaru, dan permintaan tambahan budget.
  */
 import { useEffect, useState, useCallback } from "react";
 import {
@@ -28,15 +28,18 @@ import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/shared/StatusPill";
 import LoadingState from "@/components/shared/LoadingState";
 import {
-  BUCKETS, BUCKET_LABELS, BUCKET_COLORS,
+  BUCKETS, BUCKET_LABELS, BUCKET_COLORS, SPEND_PARTS, bucketLabel,
   paceColor, paceBg, fetchMyCurrent, submitIncreaseRequest,
   fetchIncreaseRequests,
 } from "@/lib/outletBudgetApi";
 import dayjs from "dayjs";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { useAuth } from "@/lib/auth";
+import { linesTotal, withoutPrice } from "@/portals/procurement/zeroPrice";
 
 export default function OutletBudgetTracker() {
   const { outletId: scopeOutletId } = useOutletScopeCtx();
+  const mayRequest = useAuth().can("outlet_budget.request_increase");
   const [view, setView] = useState("monthly");
   const [data, setData] = useState(null); // { outlet_id, weekly, monthly }
   const [loading, setLoading] = useState(true);
@@ -64,10 +67,7 @@ export default function OutletBudgetTracker() {
         const prRes = await api.get("/procurement/prs", {
           params: { per_page: 10, outlet_id: oid },
         });
-        const items2 = (unwrap(prRes) || []).filter(
-          (p) => ["kdo", "fdo", "bdo"].includes((p.source || "").toLowerCase()),
-        );
-        setRecentPRs(items2.slice(0, 10));
+        setRecentPRs((unwrap(prRes) || []).slice(0, 10));
       } else {
         setRecentPRs([]);
       }
@@ -84,6 +84,7 @@ export default function OutletBudgetTracker() {
 
   const current = view === "weekly" ? data?.weekly : data?.monthly;
   const summary = current?.pace?.summary;
+  const ask = (bucket) => { setOpenRequest({ bucket }); setReqAmount(""); setReqReason(""); };
 
   const submitReq = async () => {
     if (!openRequest || !current) return;
@@ -184,6 +185,20 @@ export default function OutletBudgetTracker() {
                   className="h-2"
                 />
               </div>
+              {/* M-082: semua pembelian toko; jumlah kelimanya = Terpakai */}
+              <div className="mt-3 grid grid-cols-1 lg:grid-cols-5 gap-2 text-xs" data-testid="obt-breakdown">
+                {SPEND_PARTS.map((p) => (
+                  <BreakdownPill key={p.key} label={p.label} value={current.actuals?.[p.key] || 0} color={BUCKET_COLORS[p.key]} testId={`obt-spend-${p.key}`} />
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">Dihitung sejak diajukan, sebelum pajak. Kas kecil tidak termasuk.</p>
+                {current.budget_mode !== "combined" && mayRequest && (
+                  <Button size="sm" variant="outline" onClick={() => ask("other")} data-testid="btn-request-increase-other">
+                    <Plus /> Ajukan tambahan budget toko
+                  </Button>
+                )}
+              </div>
             </CardContent>
           </Card>
 
@@ -191,12 +206,7 @@ export default function OutletBudgetTracker() {
           {current.budget_mode === "combined" ? (
             <CombinedBudgetCard
               pace={current.pace?.combined}
-              actuals={current.actuals}
-              onRequestIncrease={() => {
-                setOpenRequest({ bucket: "combined" });
-                setReqAmount("");
-                setReqReason("");
-              }}
+              onRequestIncrease={mayRequest ? () => ask("combined") : null}
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 lg:gap-4">
@@ -205,11 +215,7 @@ export default function OutletBudgetTracker() {
                   key={bk}
                   bucket={bk}
                   pace={current.pace?.[bk]}
-                  onRequestIncrease={() => {
-                    setOpenRequest({ bucket: bk });
-                    setReqAmount("");
-                    setReqReason("");
-                  }}
+                  onRequestIncrease={mayRequest ? () => ask(bk) : null}
                 />
               ))}
             </div>
@@ -221,11 +227,11 @@ export default function OutletBudgetTracker() {
               <CardTitle className="flex items-center gap-2">
                 <History className="h-4 w-4" /> PR Terbaru
               </CardTitle>
-              <CardDescription>10 purchase request KDO/FDO/BDO terakhir.</CardDescription>
+              <CardDescription>10 pesanan dan purchase request toko ini yang terakhir.</CardDescription>
             </CardHeader>
             <CardContent className="overflow-x-auto">
               <DataTable
-                rows={recentPRs.map((pr) => ({ ...pr, _total: (pr.lines || []).reduce((s, l) => s + (Number(l.qty || 0) * Number(l.unit_cost || 0)), 0) }))}
+                rows={recentPRs.map((pr) => ({ ...pr, _total: linesTotal(pr.lines), _unpriced: withoutPrice(pr.lines).length > 0 }))}
                 keyField="id"
                 stickyHeader={false}
                 rowTestIdPrefix="obt-pr-row"
@@ -237,14 +243,14 @@ export default function OutletBudgetTracker() {
                     render: (pr) => <span className="text-xs font-medium tabular-nums">{pr.doc_no}</span> },
                   { key: "source", label: "Sumber",
                     render: (pr) => (
-                      <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[pr.source] }}>
-                        {(pr.source || "").toUpperCase()}
+                      <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[(pr.source || "").toLowerCase()] || BUCKET_COLORS.other }}>
+                        {BUCKETS.includes((pr.source || "").toLowerCase()) ? pr.source.toUpperCase() : "Permintaan lain"}
                       </Badge>
                     ) },
                   { key: "status", label: "Status",
                     render: (pr) => <StatusPill status={pr.status} /> },
                   { key: "_total", label: "Total", numeric: true, sortable: true,
-                    render: (pr) => fmtRp(pr._total) },
+                    render: (pr) => (pr._unpriced ? "Harga belum diketahui" : fmtRp(pr._total)) },
                 ]}
               />
             </CardContent>
@@ -270,8 +276,8 @@ export default function OutletBudgetTracker() {
                     render: (r) => <span className="text-xs whitespace-nowrap">{dayjs(r.requested_at).format("DD MMM HH:mm")}</span> },
                   { key: "bucket", label: "Bucket",
                     render: (r) => (
-                      <Badge variant="outline" style={{ borderColor: r.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[r.bucket] }}>
-                        {r.bucket === "combined" ? "GABUNGAN" : r.bucket.toUpperCase()}
+                      <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[r.bucket] }}>
+                        {bucketLabel(r.bucket)}
                       </Badge>
                     ) },
                   { key: "requested_amount", label: "Diminta", numeric: true, sortable: true,
@@ -294,10 +300,10 @@ export default function OutletBudgetTracker() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Ajukan Penambahan Budget {openRequest?.bucket === "combined" ? "Gabungan" : openRequest?.bucket?.toUpperCase()}
+              Ajukan Penambahan Budget {bucketLabel(openRequest?.bucket)}
             </DialogTitle>
             <DialogDescription>
-              Executive akan meninjau pengajuan ini. Jika disetujui, budget langsung bertambah dan PR bisa diteruskan.
+              Executive akan meninjau pengajuan ini. Jika disetujui, budget langsung bertambah dan pembelian bisa diteruskan.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -333,18 +339,18 @@ export default function OutletBudgetTracker() {
   );
 }
 
-function CombinedBudgetCard({ pace, actuals, onRequestIncrease }) {
+function CombinedBudgetCard({ pace, onRequestIncrease }) {
   const pct = pace?.pct_used || 0;
   const status = pace?.status || "green";
   return (
     <Card className={`border ${paceBg(status)}`} data-testid="bucket-card-combined">
       <CardHeader>
         <CardTitle className="flex items-center justify-between">
-          <span className="text-sky-700 dark:text-sky-400">Budget Gabungan (KDO + FDO + BDO)</span>
+          <span className="text-sky-700 dark:text-sky-400">Budget Gabungan</span>
           <Badge variant="outline" className={paceColor(status)}>{pct.toFixed(0)}%</Badge>
         </CardTitle>
         <CardDescription className="text-xs">
-          1 pool yang dipakai bersama oleh semua jenis PR (kitchen/floor/bar).
+          Satu budget yang dipakai bersama oleh semua pembelian toko.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -362,30 +368,25 @@ function CombinedBudgetCard({ pace, actuals, onRequestIncrease }) {
           </div>
         </div>
         <Progress value={Math.min(100, pct)} className="h-2.5" />
-        {actuals && (
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/40 text-xs">
-            <BreakdownPill label="KDO" value={actuals.kdo || 0} color={BUCKET_COLORS.kdo} />
-            <BreakdownPill label="FDO" value={actuals.fdo || 0} color={BUCKET_COLORS.fdo} />
-            <BreakdownPill label="BDO" value={actuals.bdo || 0} color={BUCKET_COLORS.bdo} />
-          </div>
+        {onRequestIncrease && (
+          <Button
+            size="sm" variant="outline" className="w-full gap-1 mt-1"
+            onClick={onRequestIncrease}
+            data-testid="btn-request-increase-combined"
+          >
+            <Plus className="h-3.5 w-3.5" /> Ajukan Penambahan
+          </Button>
         )}
-        <Button
-          size="sm" variant="outline" className="w-full gap-1 mt-1"
-          onClick={onRequestIncrease}
-          data-testid="btn-request-increase-combined"
-        >
-          <Plus className="h-3.5 w-3.5" /> Ajukan Penambahan
-        </Button>
       </CardContent>
     </Card>
   );
 }
 
-function BreakdownPill({ label, value, color }) {
+function BreakdownPill({ label, value, color, testId }) {
   return (
-    <div className="flex items-center justify-between rounded-md px-2 py-1.5 bg-muted/30">
-      <span className="inline-flex items-center gap-1.5 uppercase font-semibold tracking-wide text-[11px]">
-        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} aria-hidden />{label}
+    <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 bg-muted/30 lg:flex-col lg:items-start lg:gap-0.5" data-testid={testId}>
+      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+        <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: color }} aria-hidden />{label}
       </span>
       <span className="tabular-nums font-medium">{fmtRp(value)}</span>
     </div>
@@ -420,13 +421,15 @@ function BucketCard({ bucket, pace, onRequestIncrease }) {
           <span>Aktual: {fmtRp(pace?.actual || 0)}</span>
           <span>Proyeksi: {fmtRp(pace?.projected_eop || 0)}</span>
         </div>
-        <Button
-          size="sm" variant="outline" className="w-full gap-1 mt-1"
-          onClick={onRequestIncrease}
-          data-testid={`btn-request-increase-${bucket}`}
-        >
-          <Plus className="h-3.5 w-3.5" /> Ajukan Penambahan
-        </Button>
+        {onRequestIncrease && (
+          <Button
+            size="sm" variant="outline" className="w-full gap-1 mt-1"
+            onClick={onRequestIncrease}
+            data-testid={`btn-request-increase-${bucket}`}
+          >
+            <Plus className="h-3.5 w-3.5" /> Ajukan Penambahan
+          </Button>
+        )}
       </CardContent>
     </Card>
   );
@@ -441,8 +444,8 @@ function NoBudgetCard({ view }) {
           Belum ada budget aktif untuk periode {view === "weekly" ? "minggu" : "bulan"} ini
         </div>
         <div className="text-sm text-muted-foreground max-w-md mx-auto">
-          Hubungi Executive untuk menetapkan budget operasional (KDO/FDO/BDO) sebelum Anda bisa
-          submit PR. PR baru akan diblokir sampai budget ditetapkan.
+          Hubungi Executive untuk menetapkan budget operasional toko ini. Pesanan dapur, bar, dan floor
+          ditahan sampai budget ditetapkan, begitu juga pembelian lain bila toko ini sudah pernah dianggarkan.
         </div>
       </CardContent>
     </Card>

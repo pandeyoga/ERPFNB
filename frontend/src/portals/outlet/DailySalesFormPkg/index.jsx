@@ -102,6 +102,7 @@ export default function DailySalesForm() {
     notes: "",
     status: "draft",
     rejected_reason: null,
+    reopened_reason: null,
     voucher_code: "",
     voucher_discount_amount: 0,
     voucher_meta: null,
@@ -160,6 +161,7 @@ export default function DailySalesForm() {
       notes: ds.notes || "",
       status: ds.status,
       rejected_reason: ds.rejected_reason,
+      reopened_reason: ds.reopened_reason,
       voucher_code: ds.voucher_code || "",
       voucher_discount_amount: ds.voucher_discount_amount || 0,
       voucher_meta: ds.voucher_meta || null,
@@ -519,7 +521,7 @@ export default function DailySalesForm() {
           <div className="flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 text-red-700 dark:text-red-400 mt-0.5" />
             <div>
-              <div className="text-sm font-semibold text-red-700 dark:text-red-400">Daily sales ini ditolak Finance</div>
+              <div className="text-sm font-semibold text-red-700 dark:text-red-400">{form.reopened_reason ? "Daily sales ini dibuka kembali Finance" : "Daily sales ini ditolak Finance"}</div>
               <div className="text-sm mt-0.5">{form.rejected_reason}</div>
               <div className="text-xs text-muted-foreground mt-1">Perbaiki, lalu ajukan ulang.</div>
             </div>

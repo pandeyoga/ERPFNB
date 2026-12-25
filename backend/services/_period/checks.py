@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from core.clock import month_bounds, today_local
 from core.db import get_db
+from core.enums import OpnameStatus
 from core.money import HALF_UP, cents_to_float, to_cents
 from services._finance.store_results import opname_note
 from services._period._common import assert_period, first_unclosed_before, next_period
@@ -97,8 +98,10 @@ async def closing_checks(period: str) -> dict:
     checks.append(_check("negative_stock", "Stok tidak ada yang minus", "warn" if negative else "ok", count=negative,
                          detail=f"{negative} pasangan item dan toko bersaldo minus", fix_link="/inventory/balance"))
     opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
-    checks.append(_check("open_opname", "Opname selesai", "warn" if opname else "ok", count=opname,
-                         detail=f"{opname} sesi opname belum disubmit", fix_link="/inventory/opname"))
+    waiting = await inventory_reads.count_opname(status=["submitting", *OpnameStatus.WAITING])
+    checks.append(_check("open_opname", "Opname selesai", "warn" if opname + waiting else "ok", count=opname + waiting,
+                         detail=f"{opname} sesi opname belum diajukan, {waiting} menunggu disahkan (stok & HPP-nya belum "
+                                "disesuaikan)", fix_link="/inventory/opname"))
     hpp = await opname_note(*month_bounds(period))        # M-030: HPP Rp 0 dengan penjualan = laba belum final
     checks.append(_check("opname_booked", "HPP semua toko sudah dibukukan (stok opname)", "ok" if hpp["final"] else "warn",
                          count=len(hpp["outlets"]), detail=hpp["note"] or "Semua toko yang berjualan sudah punya HPP bulan ini",

@@ -144,7 +144,7 @@ const procurementPOListTour = {
     {
       target: "[data-testid='po-table-card']",
       title: "Kirim & GR",
-      content: "Dari detail PO: klik **Kirim ke Vendor** untuk update status. Saat barang tiba, buat **GR (Goods Receipt)** untuk konfirmasi penerimaan.",
+      content: "Dari detail PO: klik **Kirim ke Vendor** untuk update status. Saat barang tiba, gudang atau manajer toko mencatatnya di menu **Barang Datang**; bagian pembelian juga bisa membuat **GR (Goods Receipt)** dari sini.",
       placement: "top",
       variant: "tip",
     },
@@ -167,7 +167,7 @@ const procurementGRTour = {
     {
       target: "[data-testid='gr-list-header']",
       title: "Posting GR Baru",
-      content: "Klik **+ GR** lalu pilih PO yang diterima. Isi qty aktual yang diterima (boleh berbeda dengan PO jika barang partial).",
+      content: "Gudang & manajer toko mencatat kiriman lokasinya lewat menu **Barang Datang**. Bagian pembelian membuka PO-nya lalu membuat GR; **Posting GR** di sini untuk barang tanpa PO. Isi qty yang benar-benar diterima.",
       placement: "bottom",
     },
     {
