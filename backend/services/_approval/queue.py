@@ -19,11 +19,11 @@ from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load
 from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
 from services._approval.constants import ENTITY_FILTERS
-from services._approval.evaluator import compute_amount, evaluate
+from services._approval.evaluator import compute_amount, evaluate, unknown_prices
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
 from services._inventory.units import fmt_qty
-from services._outlet_budget._common import pr_estimate_sen, pr_line_price
+from services._outlet_budget._common import pr_estimate_sen
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
 _LEGACY_AMOUNT_FIELD = {
@@ -67,8 +67,7 @@ def _pr_summary(d: dict) -> str:
                      for ln in lines[:3])
     if len(lines) > 3:
         text += f", dan {len(lines) - 3} barang lain"
-    unpriced = [ln.get("item_name") or ln.get("name") or "barang" for ln in lines if pr_line_price(ln) == 0]
-    if unpriced:
+    if unpriced := unknown_prices("purchase_request", d):
         text += f". Harga belum diketahui: {', '.join(unpriced[:3])}" + (
             f" dan {len(unpriced) - 3} lainnya" if len(unpriced) > 3 else "")
     return text
@@ -319,6 +318,8 @@ async def document_amount(entity_type: str, entity_id: str, user: dict) -> Optio
     except NotFoundError:
         return None
     entity = serialize(doc)
+    if unknown_prices(entity_type, entity):         # M-126: sebagian harga belum diketahui → nominalnya tidak diketahui
+        return None
     return compute_amount(entity_type, entity) or legacy_amount(entity_type, entity) or None
 
 
@@ -427,7 +428,8 @@ async def build_queue(
                 continue
 
             entity_amount = _total(et, entity, state)
-            if min_amount is not None and entity_amount < min_amount:
+            unknown = bool(unknown_prices(et, entity))         # M-126: nilainya bisa berapa pun → jangan tersaring
+            if min_amount is not None and entity_amount < min_amount and not unknown:
                 continue
             if outlet_only and user_outlets:
                 ent_outlet = entity.get("outlet_id")
@@ -444,6 +446,7 @@ async def build_queue(
                 "label": QUEUE_ENTITY_LABELS.get(et, et),
                 "link": profile["link"](entity),
                 "amount": entity_amount or None,
+                "amount_unknown": unknown,
                 "days_count": entity.get("days_count"),
                 "amount_label": profile["amount_label"],
                 "tier_label": (state.get("tier") or {}).get("label"),
