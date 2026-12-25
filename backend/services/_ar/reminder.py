@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 from core.db import get_db, serialize
+from core.status_labels import status_label
 from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.ar")
@@ -25,7 +26,7 @@ async def send_reminder(invoice_id: str, channel: str, *, user_id: str) -> dict:
         f"Total: {rp(inv['total_amount'])}\n"
         f"Outstanding: {rp(inv['outstanding'])}\n"
         f"Jatuh Tempo: {inv['due_date']}\n"
-        f"Status: {inv['status'].upper()}"
+        f"Status: {status_label(inv['status'])}"
     )
 
     result = {"channel": channel, "sent": False, "message": msg}
