@@ -1,7 +1,7 @@
 """Executive services: KPI dashboards, drill-down, sales trend."""
 import logging
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from core.clock import today_local
+from core.clock import month_bounds, today_local
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -9,7 +9,7 @@ from core.db import get_db
 from core.money import HALF_UP, cents_to_float, prorate, to_cents
 from services import executive_service as _self_module  # noqa: F401  # for self ref
 from services import inventory_service, outlet_reads, sales_days
-from services._finance import reads as finance_reads
+from services._finance import reads as finance_reads, store_results
 from services._inventory import reads as inventory_reads
 from services.cache_service import cache_or_compute
 
@@ -98,12 +98,14 @@ async def kpis(
     outlet_ids: Optional[list[str]] = None,
 ) -> dict:
     """Top-level executive KPIs:
-    - sales MTD / WTD (validated daily sales grand_total)
+    - sales_mtd: Revenue bulan itu = pendapatan Laba Rugi untuk cakupan yang sama (M-042); hari ini/kemarin/WTD =
+      penjualan harian tervalidasi. Semuanya tanpa service charge & pajak
     - inventory_value (latest valuation)
     - ap_exposure (sum unpaid GR)
     - opname_pending (in_progress sessions)
     - submitted_validations
-    - top outlets by sales MTD
+    - top outlets by Revenue MTD
+    - opname: tanda toko yang HPP bulan itu belum dibukukan (M-030)
 
     Phase 9A: optional brand_ids / outlet_ids filters.
     """
@@ -111,23 +113,23 @@ async def kpis(
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     period = period or today.strftime("%Y-%m")
     period_start = f"{period}-01"
-    next_period = _next_period(period)
-    next_start = f"{next_period}-01"
+    period_end = month_bounds(period)[1]
 
     shown = await effective_outlets(brand_ids=brand_ids, outlet_ids=outlet_ids)
 
-    # Sales MTD (validated)
+    # Revenue MTD = Laba Rugi (jurnal tiap Daily Sales tervalidasi + pendapatan lain, mis. invoice pelanggan). Sen.
     validated = {"status": outlet_reads.SALES_VALIDATED, "outlet": shown}
-    by_outlet: list[dict] = []
-    sales_mtd = 0      # P3/F7a (ADR-0012): total KPI dalam integer sen, rupiah hanya di respons
-    for d in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", date_from=period_start,
-                                             date_before=next_start, **validated):
-        sales_mtd += int(d["total"])
-        by_outlet.append({
-            "outlet_id": d["_id"],
-            "total": cents_to_float(int(d["total"])),   # ADR-0012 F3: Σ integer sen → rupiah tepat
-            "trx": d["trx"], "days": d["days"],
-        })
+    scope = store_results.outlets_scope(shown)
+    rows = await store_results.pl_rows(period_start, period_end, scope=scope)
+    revenue: dict[Optional[str], int] = {}
+    for r in rows:
+        if r["section"] == "revenue":
+            revenue[r["outlet_id"]] = revenue.get(r["outlet_id"], 0) + r["amount"]
+    days = {d["_id"]: d for d in await outlet_reads.sales_totals(group_by="outlet_id", date_from=period_start,
+                                                                 date_to=period_end, **validated)}
+    by_outlet = [{"outlet_id": oid, "total": cents_to_float(v), "trx": days.get(oid, {}).get("trx", 0),
+                  "days": days.get(oid, {}).get("days", 0)}
+                 for oid, v in sorted(revenue.items(), key=lambda x: -x[1]) if oid]
 
     # Sales WTD (Mon–today)
     weekday = today.weekday()  # 0=Mon
@@ -179,7 +181,8 @@ async def kpis(
         "outlets_expected": len(expected),          # toko yang ditunggu laporannya hari ini
         "wtd_reported_days": len(wtd_days),
         "sales_wtd": cents_to_float(wtd_total),
-        "sales_mtd": cents_to_float(sales_mtd),
+        "sales_mtd": cents_to_float(sum(revenue.values())),
+        "opname": await store_results.opname_note(period_start, period_end, scope=scope, rows=rows),
         "top_outlets": by_outlet[:5],
         "inventory_value": cents_to_float(inv_value),
         "inventory_item_count": inv_count,

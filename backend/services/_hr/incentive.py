@@ -149,7 +149,7 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         raise ValidationError("Scheme tidak aktif")
 
     outlet_id = scheme.get("scope_id") if scheme.get("scope_type") == "outlet" else payload.get("outlet_id")
-    # Compute base sales (validated daily_sales grand_total in period)
+    # Compute base sales (validated daily_sales, penjualan tanpa service charge & pajak)
     # FIN-12: basis = net revenue (revenue buckets), excluding tax & service charge
     # F3: Σ basis dalam sen; P3/F5 (ADR-0012): nominal run dalam integer sen; insentif = basis × tarif (HALF_UP) + flat
     base_sen = await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=period,

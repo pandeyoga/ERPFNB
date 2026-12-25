@@ -203,6 +203,12 @@ GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, ja
     "vs_actual_brand": "42:29327025.44:cfd1c2684e4d1a65",
     "vs_actual_multi": "45:24359189.96:25e930e861d547f5",
 }
+# Keputusan pemilik 2026-12-25 (paket F): cek tutup buku +1 (opname, M-030), revenue & laba kotor dari Laba Rugi (M-042).
+GOLDEN_GL.update({
+    "checks": "23:26.0:1ef7d796a3bdba46",
+    "rb_cogs": "16:18350354.72:67560a1d05e0c2c9",
+    "exec_home": "17:7756757.01:a672c6c317713874",
+})
 
 
 def test_f7a_golden_gl_reports_identical(db, frozen):
@@ -264,6 +270,10 @@ GOLDEN_ARAP: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     "rb_ap": "7:1124803.46:698871aee2d6ec72",
     "scorecard": "0:0:4f53cda18c2baa0c",
 }
+# Keputusan pemilik 2026-12-25 (paket F): revenue bulan ini = Laba Rugi (M-042).
+GOLDEN_ARAP.update({
+    "home": "9:600705.15:b4db996a0cd4a43b",
+})
 
 
 def test_f7a_golden_ar_ap_reports_identical(db, frozen):
@@ -331,6 +341,17 @@ GOLDEN_SALES: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe,
     "rb_sales": "10:28221059.52:d1db3c75ea58da5f",
     "recon_summary": "9:2500056.0:904c332b15c5661c",
 }
+# Keputusan pemilik 2026-12-25 (paket F): revenue = Laba Rugi (M-042), ramalan kas dua garis (M-002).
+GOLDEN_SALES.update({
+    "brand": "82:37811890.75:ae8ced6ad23aa8ca",
+    "brand_mix": "5:10740623.62:4c83baf098a177f3",
+    "brand_prev": "78:18260611.91:1a99eb0d4948acad",
+    "exec_home": "17:18691018.93:8b7c1f4dbfd953bc",
+    "home_summary": "11:7402415.64:e44dbc6121f53310",
+    "pivot_sales": "9:27480987.44:a1babc4b440cae58",
+    "projection": "69:92858706.2:42690ab010aae08e",
+    "rb_sales": "10:27481059.44:671bebb223290c30",
+})
 
 
 def test_f7a_golden_sales_reports_identical(db, frozen):

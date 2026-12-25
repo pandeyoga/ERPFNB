@@ -16,6 +16,7 @@ from core.exceptions import ValidationError
 from core.money import cents_to_float as rp
 from services._finance.reports import profit_loss_between
 from services._finance.scope import LedgerScope
+from services._finance.store_results import opname_note
 from services.cache_service import cache_or_compute
 from services.period_compare import CompareWindow, cogs_gap_note, compare_window
 
@@ -184,12 +185,15 @@ async def compute_profit_walk(
                for s in stages if s["kind"] in ("positive", "negative") and s["delta"] is not None]
     drivers.sort(key=lambda x: x["abs_delta"], reverse=True)
 
-    def margin(field: str) -> Optional[float]:
-        return round(total[field] * 100 / total["revenue"], 1) if total["revenue"] else None
+    opname = await opname_note(span.first, span.last, scope=reader.scope)
+
+    def margin(field: str) -> Optional[float]:      # M-030: HPP belum lengkap → margin 100% bukan angka sungguhan
+        return round(total[field] * 100 / total["revenue"], 1) if total["revenue"] and opname["final"] else None
 
     return {
         "period": span.as_dict(),
         "compare": {**other.as_dict(), **pair.as_dict()} if pair else None,
+        "opname": opname,
         "stages": stages,
         "summary": {
             "revenue": rp(total["revenue"]),
@@ -223,7 +227,7 @@ async def compute_period_compare(
         rows.append({"metric": metric, "values": {k: rp(pls[k][field]) for k in kinds},
                      "delta": rp(delta) if delta is not None else None, "delta_pct": pair.pct(field) if pair else None})
     return {
-        "periods": [s.as_dict() for s in spans.values()],
+        "periods": [{**s.as_dict(), "opname": await opname_note(s.first, s.last, scope=reader.scope)} for s in spans.values()],
         "metrics": rows,
         "compare": {"kinds": kinds[:2], **pair.as_dict()} if pair else None,
     }

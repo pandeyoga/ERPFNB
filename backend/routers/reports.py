@@ -246,7 +246,8 @@ async def daily_sales_preview(
     return ok_envelope(rows[:limit], {
         "total": len(rows),
         "limit": limit,
-        "grand_total": cents_to_float(sum(to_cents(r["grand_total"], rounding=HALF_UP) for r in rows)),   # Σ sen
+        **{k: cents_to_float(sum(to_cents(r[k], rounding=HALF_UP) for r in rows))   # Σ sen
+           for k in ("net_sales", "service_charge", "tax_amount", "grand_total")},
         "transaction_count": sum(r["transaction_count"] for r in rows),
     })
 

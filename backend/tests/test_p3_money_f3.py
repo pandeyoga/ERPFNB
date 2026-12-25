@@ -281,6 +281,21 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan
  "urgent": "4:105004.05:9601a17811f74dbf",
  "vouchers": "5:5306502.0:8f63e6702075fcf0"
 }
+# Keputusan pemilik 2026-12-25 (paket F): revenue tanpa service charge & pajak = Laba Rugi (M-042), saldo kas = pembukuan (M-005),
+# margin toko yang belum opname kosong (M-030). Nilainya dihitung tangan di tests/test_keputusan_f.py.
+GOLDEN.update({
+    "briefing": "27:27004984.12:e6871ec8b5f052fe",
+    "cash_pos": "39:49584393.99:fbaf95adbcfd469d",
+    "digest": "12:14344251.69:901b2d0672f24f8f",
+    "drill": "55:21190964.43:b7c65211fba08372",
+    "excel": "12:17606684.86:2af6f398c3049ec9",
+    "heatmap": "95:14140768.16:cf2cfbdbb4be8b62",
+    "home": "9:5370269.81:b44046aa915378d9",
+    "kpis": "14:13320772.12:2b45113b92b81ff9",
+    "sched_daily": "5:2580248.5:012487ff447a127c",
+    "sched_weekly": "3:5380238.98:eb37631cfebadf5f",
+    "trend": "93:13913468.14:c28ec5340dfe66c1",
+})
 
 
 def test_f3_golden_readers_identical_after_conversion(db, frozen):
@@ -408,8 +423,8 @@ def test_f3_migration_backfills_legacy_docs_exactly_and_idempotently(db, frozen)
 
 
 def test_f3_b11_legacy_text_bucket_counted_and_unreadable_text_reported(db, frozen):
-    """B-11: angka-teks lama di `revenue_buckets[].amount` ("250000") terbaca migrasi → ikut basis insentif (dulu `$sum`
-    melewatkan teks = insentif kurang). Teks bukan angka ("Rp 250.000") tidak dijadikan 0 / dibuang: uji kering &
+    """B-11: angka-teks lama di `revenue_buckets[].amount` ("250000") terbaca migrasi → terbaca `amount_sen` (dulu `$sum`
+    melewatkan teks). Teks bukan angka ("Rp 250.000") tidak dijadikan 0 / dibuang: uji kering &
     migrasi melaporkan id-nya saja, startup berhenti sampai data diperbaiki."""
     from services._hr import incentive
     from services._money.migrate import MARK, MoneyMigrationError, migrate_all, preview
@@ -443,7 +458,7 @@ def test_f3_b11_legacy_text_bucket_counted_and_unreadable_text_reported(db, froz
         run_ = await incentive.calculate_incentive({"scheme_id": sch["id"], "period": FROZEN.strftime("%Y-%m")}, user=B)
         return run_["base_sales"]
 
-    assert run(go()) == 400_000.0
+    assert run(go()) == 150_000.0      # M-042: basis insentif = penjualan toko (100.000 + 50.000), bukan rincian per kategori
 
 
 def test_f3_petty_cash_balance_exact_sen(db, frozen):
