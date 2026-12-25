@@ -61,6 +61,18 @@ async def _outlet_filter(user: dict, outlet_id: Optional[str]) -> Optional[list[
     return ids
 
 
+async def _stock_at(sess: dict) -> dict[str, float]:
+    """Stok fisik per barang per tanggal opname dibukukan. Opname bulan lalu dihitung sesudah akhir bulannya: hitungannya
+    sudah berisi barang yang masuk sesudah itu, jadi dipakai stok per tanggal pembukuannya."""
+    lines = sess.get("lines") or []
+    if str(sess.get("counted_on") or "") <= sess["opname_date"]:
+        return {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in lines}
+    from services._inventory.valuation import stock_rows
+    counted = [ln["item_id"] for ln in lines if ln.get("counted_qty") is not None]
+    return {r["item_id"]: float(r["qty"]) for r in await stock_rows(
+        outlet_id=sess["outlet_id"], item_ids=counted, as_of=sess["opname_date"])}
+
+
 async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: Optional[str] = None,
                          end: Optional[str] = None, threshold_pct: float = 5.0) -> dict:
     from services.ai_purchasing.units import dim_of
@@ -119,8 +131,7 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
             continue
         first, last = ss[0], ss[-1]
         method = "opname awal & akhir + penerimaan"
-        open_q = {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in first.get("lines") or []}
-        close_q = {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in last.get("lines") or []}
+        open_q, close_q = await _stock_at(first), await _stock_at(last)
         ins: dict[str, float] = defaultdict(float)
         async for m in db.inventory_movements.find({"deleted_at": None, "outlet_id": oid, "movement_date": {"$gt": first["opname_date"], "$lte": last["opname_date"]},
                                                     "qty": {"$gt": 0},

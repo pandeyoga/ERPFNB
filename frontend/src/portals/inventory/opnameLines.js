@@ -76,6 +76,22 @@ export function collectUpdates(lines, counts) {
   });
 }
 
+/** Sesi dimuat ulang di luar tombol simpan (ganti periode, "sudah ikut terhitung"): isian yang belum disimpan tetap, sisanya
+ *  mengikuti server. `before` = baris yang sedang tampil, `after` = baris dari jawaban server. */
+export function keepUnsaved(counts, before, after) {
+  const mine = new Set(collectUpdates(before, counts).map((u) => u.item_id));
+  return { ...countsOf(after), ...Object.fromEntries(Object.entries(counts).filter(([id]) => mine.has(id))) };
+}
+
+/** Kiriman ulang hitungan yang tersimpan (angkanya sama): dianggap dihitung sekarang, jadi barang yang keluar-masuk sebelumnya
+ *  sudah termasuk di dalamnya. */
+export function recountOf(ln) {
+  if (!ln) return [];
+  if (!ln.batches?.length) return [{ item_id: ln.item_id, counted_qty: ln.counted_qty }];
+  return ln.batches.filter((r) => r.counted_qty != null)
+    .map((r) => ({ item_id: ln.item_id, ...batchRef(r), counted_qty: r.counted_qty }));
+}
+
 /** Hitungan jauh dari stok sistem — aturan & angka batas yang sama dengan server (`_inventory/opname_check.is_large`). */
 export function isFar(systemQty, countedQty, unitCost, rule) {
   if (!rule) return false;

@@ -5,7 +5,6 @@ import { Plus, ClipboardCheck, Eye } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -15,13 +14,14 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, todayJakartaISO, fmtQty } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty, periodLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import PageHeader from "@/components/shared/PageHeader";
 import { canCount } from "./OpnameOutcome";
+import { bookedLine, bookingNote, closedNote, periodOptions } from "./opnamePeriod";
 
 export default function OpnameList() {
   const navigate = useNavigate();
@@ -90,9 +90,14 @@ export default function OpnameList() {
           columns={[
             { key: "doc_no", label: "Doc No", primary: true, sortable: true,
               render: s => <span className="font-medium tabular-nums">{s.doc_no || s.id.slice(0, 8)}</span> },
-            { key: "opname_date", label: "Tanggal", sortable: true, render: s => fmtDate(s.opname_date) },
+            { key: "counted_on", label: "Dihitung", sortable: true, render: s => fmtDate(s.counted_on) },
             { key: "outlet", label: "Outlet", render: s => outletMap[s.outlet_id]?.name || s.outlet_id },
-            { key: "period", label: "Period", sortable: true, render: s => s.period },
+            { key: "period", label: "Periode", sortable: true, render: s => (
+              <div>
+                <div>{periodLabel(s.period)}</div>
+                {bookedLine(s) && <div className="text-xs text-muted-foreground" data-testid={`opn-booked-${s.id}`}>{bookedLine(s)}</div>}
+              </div>
+            ) },
             { key: "counted", label: "Counted", numeric: true, sortAccessor: s => s.counted_items || 0,
               render: s => <span className="tabular-nums">{s.counted_items || 0} / {s.total_items || 0}</span> },
             { key: "total_variance_value", label: "Variance Value", help: <InlineHelp id="opname-variance" size="xs" placement="top" />,
@@ -104,7 +109,7 @@ export default function OpnameList() {
           rows={items}
           loading={loading}
           rowTestIdPrefix="opn-row"
-          defaultSort={{ key: "opname_date", dir: "desc" }}
+          defaultSort={{ key: "counted_on", dir: "desc" }}
           renderExpanded={(s) => <OpnameVarianceDrilldown s={s} />}
           empty={
             <EmptyState
@@ -164,7 +169,11 @@ function OpnameVarianceDrilldown({ s }) {
     return () => { active = false; };
   }, [s.id]);
   if (loadingD) return <div className="text-xs text-muted-foreground py-2">Memuat selisih…</div>;
-  const variant = (lines || []).filter(l => l.counted_qty != null && (Number(l.counted_qty) - Number(l.system_qty || 0)) !== 0);
+  // sesudah diajukan: selisih yang tercatat di server, terhadap stok saat dihitung
+  const counting = s.status === "in_progress";
+  const systemOf = (l) => Number((counting ? l.system_qty : l.system_qty_at_submit ?? l.system_qty) || 0);
+  const varianceOf = (l) => (counting ? Number(l.counted_qty) - systemOf(l) : Number(l.variance || 0));
+  const variant = (lines || []).filter(l => l.counted_qty != null && varianceOf(l) !== 0);
   if (!variant.length) return <p className="text-sm text-muted-foreground">Tidak ada selisih (sesuai sistem) atau belum dihitung.</p>;
   return (
     <div className="space-y-2" data-testid={`opn-variance-${s.id}`}>
@@ -182,14 +191,14 @@ function OpnameVarianceDrilldown({ s }) {
           </thead>
           <tbody>
             {variant.map((l, i) => {
-              const v = Number(l.counted_qty) - Number(l.system_qty || 0);
+              const v = varianceOf(l);
               return (
                 <tr key={i} className="border-t border-border/30">
                   <td className="py-1.5 pr-3 font-medium">{l.item_name || l.item_id}</td>
-                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(l.system_qty || 0)}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(systemOf(l))}</td>
                   <td className="py-1.5 pr-3 text-right tabular-nums">{l.counted_qty == null ? "—" : fmtQty(l.counted_qty)}</td>
                   <td className={cn("py-1.5 pr-3 text-right tabular-nums font-medium", v < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400")}>{v > 0 ? `+${fmtQty(v)}` : fmtQty(v)}</td>
-                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(v * Number(l.unit_cost || 0))}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(counting ? v * Number(l.unit_cost || 0) : l.variance_value || 0)}</td>
                 </tr>
               );
             })}
@@ -203,17 +212,33 @@ function OpnameVarianceDrilldown({ s }) {
 function StartOpnameDialog({ open, outlets, defaultOutletId, onClose, onStarted }) {
   const [outletId, setOutletId] = useState("");
   const [period, setPeriod] = useState("");
+  const [choices, setChoices] = useState(null);     // null = sedang dimuat, [] = gagal dimuat
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (open) {
       // Toko dari pilihan di atas, atau satu-satunya toko pengguna. Selain itu dipilih sendiri: dulu terisi toko pertama.
       setOutletId(defaultOutletId || (outlets.length === 1 ? outlets[0].id : ""));
-      setPeriod(todayJakartaISO().slice(0, 7));
       setNotes("");
     }
   }, [open, outlets, defaultOutletId]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    setChoices(null);
+    setPeriod("");
+    api.get("/inventory/opname/periods")
+      .then(r => {
+        if (!active) return;
+        const list = unwrap(r) || [];
+        setChoices(list);
+        setPeriod(list.find(c => !c.closed)?.period || "");
+      })
+      .catch(() => { if (active) setChoices([]); });
+    return () => { active = false; };
+  }, [open]);
   if (!open) return null;
+  const chosen = (choices || []).find(c => c.period === period);
 
   const submit = async () => {
     if (!outletId) { toast.error("Pilih toko yang dihitung dulu"); return; }
@@ -252,7 +277,20 @@ function StartOpnameDialog({ open, outlets, defaultOutletId, onClose, onStarted 
           </div>
           <div>
             <Label htmlFor="opn-start-period" className="text-xs md:text-sm font-medium">Periode</Label>
-            <Input id="opn-start-period" type="month" value={period} onChange={e => setPeriod(e.target.value)} className="glass-input mt-1" data-testid="opn-start-period" />
+            <SimpleSelect
+              id="opn-start-period"
+              value={period}
+              onValueChange={setPeriod}
+              options={periodOptions(choices)}
+              placeholder={choices === null ? "Memuat…" : "Tidak ada periode yang bisa dipilih"}
+              disabled={!period}
+              className="glass-input rounded-lg w-full px-3 h-9 text-sm mt-1"
+              testId="opn-start-period"
+              ariaLabel="Periode"
+            />
+            {chosen && <p className="text-xs text-muted-foreground mt-1.5" data-testid="opn-start-booking">{bookingNote(chosen)}</p>}
+            {closedNote(choices) && <p className="text-xs text-muted-foreground mt-1.5" data-testid="opn-start-closed">{closedNote(choices)}</p>}
+            {choices?.length === 0 && <p className="text-xs text-red-700 dark:text-red-400 mt-1.5" role="alert">Daftar periode gagal dimuat. Tutup lalu buka lagi.</p>}
           </div>
           <div>
             <Label htmlFor="opn-start-notes" className="text-xs md:text-sm font-medium">Catatan</Label>
@@ -261,7 +299,7 @@ function StartOpnameDialog({ open, outlets, defaultOutletId, onClose, onStarted 
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Batal</Button>
-          <Button onClick={submit} disabled={saving} data-testid="opn-start-confirm">{saving ? "Memulai…" : "Mulai opname"}</Button>
+          <Button onClick={submit} disabled={saving || !period} data-testid="opn-start-confirm">{saving ? "Memulai…" : "Mulai opname"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

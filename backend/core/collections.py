@@ -153,8 +153,8 @@ _ALL: tuple[Coll, ...] = (
          note="Batch & kedaluwarsa per (toko, item, batch): qty_remaining FEFO, tanpa biaya (ADR-0013); tulis HANYA "
               "lewat services/_inventory/batches.py (dipanggil record_movements/reverse_movements)."),
     Coll("transfers", "inventory", "inventory", owners=("services/_inventory/", "services/inventory_service.py")),
-    Coll("adjustments", "inventory", "inventory", owners=("services/_inventory/opname_approval.py", "services/_inventory/store_waste.py",
-                                                          "services/inventory_service.py")),
+    Coll("adjustments", "inventory", "inventory", owners=("services/_inventory/opname_approval.py", "services/_inventory/reads.py",
+                                                          "services/_inventory/store_waste.py", "services/inventory_service.py")),
     Coll("opname_sessions", "inventory", "inventory", owners=("services/_inventory/opname_approval.py", "services/_inventory/reads.py",
                                                               "services/inventory_service.py", "services/smart_import/")),
     Coll("stock_locks", "inventory", "inventory", owners=("services/inventory_service.py",)),

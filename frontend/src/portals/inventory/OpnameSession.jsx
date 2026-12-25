@@ -10,6 +10,8 @@
  * M-189: hitungan yang jauh dari stok sistem ditandai saat diketik dan dikonfirmasi per barang sebelum dibukukan
  * (OpnameSubmitDialog); server menolak bila belum dikonfirmasi.
  *
+ * M-030: opname bulan lalu dicatat per hari terakhir bulan itu; "Dihitung" dan "Dicatat per" tampil terpisah (opnamePeriod.js).
+ *
  * M-187, M-188: tim toko atau gudang menghitung & mengajukan; selisih di atas batas menunggu disahkan orang lain (OpnameOutcome).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -26,7 +28,8 @@ import { FormActionBar, confirmDiscard } from "@/components/shared/UnsavedChange
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import useOutletScope from "@/hooks/useOutletScope";
-import { fmtRp, fmtDate, fmtQty, parseQty } from "@/lib/format";
+import SimpleSelect from "@/components/shared/SimpleSelect";
+import { fmtRp, fmtDate, fmtQty, parseQty, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
@@ -35,7 +38,8 @@ import QtyInput from "@/components/shared/QtyInput";
 import OpnameSubmitDialog from "./OpnameSubmitDialog";
 import OpnameOutcome, { canCount } from "./OpnameOutcome";
 import { ApprovalButtons, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
-import { batchKey, collectUpdates, countsOf, filled, isFar, lineVariance, mergeSaved, unreadableItems } from "./opnameLines";
+import { batchKey, collectUpdates, countsOf, filled, isFar, keepUnsaved, lineVariance, mergeSaved, recountOf, unreadableItems } from "./opnameLines";
+import { bookingNote, periodOptions } from "./opnamePeriod";
 
 /* ----------------------------------- Page ----------------------------------- */
 export default function OpnameSession() {
@@ -109,7 +113,37 @@ export default function OpnameSession() {
     } finally { setSaving(false); }
   }
 
-  /** Simpan → ringkasan dari server (terhadap stok saat ini) → konfirmasi di OpnameSubmitDialog. */
+  function refreshed(saved) {
+    setCounts((cur) => keepUnsaved(cur, sess.lines, saved.lines));
+    setSess(saved);
+  }
+
+  /** Barang yang tercatat keluar-masuk sesudah dihitung ternyata sudah ikut terhitung → pakai stok sekarang sebagai pembanding. */
+  async function includeMoved(itemId) {
+    setSubmitting(true);
+    try {
+      const saved = unwrap(await api.patch(`/inventory/opname/${id}/lines`, { lines: recountOf(sess.lines.find((ln) => ln.item_id === itemId)) }));
+      refreshed(saved);
+      setPreview(unwrap(await api.get(`/inventory/opname/${id}/submit-preview`)));
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memperbarui hitungan");
+    } finally { setSubmitting(false); }
+  }
+
+  /** Ganti bulan opname; hitungan yang sudah diisi (termasuk yang belum disimpan) tetap. */
+  async function changePeriod(period) {
+    if (!period || period === sess.period) return;
+    setSubmitting(true);
+    try {
+      const saved = unwrap(await api.patch(`/inventory/opname/${id}/period`, { period }));
+      refreshed(saved);
+      toast.success(`Periode opname sekarang ${periodLabel(period)}`);
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Periode belum terganti");
+    } finally { setSubmitting(false); }
+  }
+
+  /** Simpan → ringkasan dari server (terhadap stok saat dihitung) → konfirmasi di OpnameSubmitDialog. */
   async function reviewSubmit() {
     setSubmitting(true);
     try {
@@ -151,7 +185,7 @@ export default function OpnameSession() {
     if (!(await confirmApprove({
       label: "selisih opname", title: sess.doc_no, outlet: allOutlets.find((o) => o.id === sess.outlet_id)?.name,
       requester: sess.people?.submitted_by, amountLabel: "Besar selisih", amount: Number(sess.variance_abs_value || 0),
-      effect: "Stok dan jurnal langsung disesuaikan.", warning: viewerDecision(sess.viewer).warning,
+      effect: `Stok dan jurnal disesuaikan per ${fmtDate(sess.booking?.date || sess.opname_date)}.`, warning: viewerDecision(sess.viewer).warning,
     }))) return;
     await decide("approve", {}, "Opname disahkan. Stok sudah disesuaikan.");
   }
@@ -212,8 +246,12 @@ export default function OpnameSession() {
   const outletName = allOutlets.find(o => o.id === sess.outlet_id)?.name || sess.outlet_id;
   const counting = sess.status === "in_progress";
   const editable = counting && canCount(can);
+  const booking = sess.booking || {};
+  const choice = (booking.choices || []).find((c) => c.period === sess.period);
+  // bukunya sudah ditutup: tidak bisa disahkan sampai dibuka lagi, tetapi masih bisa ditolak supaya dipindah ke bulan ini
+  const viewer = booking.problem && sess.viewer ? { ...sess.viewer, can_approve: false, reason: booking.problem } : sess.viewer;
   const anyCounted = (sess.lines || []).some((ln) => lineVariance(ln, counts[ln.item_id]) !== null);
-  // sesudah diajukan: selisih yang tercatat di server (terhadap stok saat diajukan), bukan hitungan ulang di layar
+  // sesudah diajukan: selisih yang tercatat di server (terhadap stok saat dihitung), bukan hitungan ulang di layar
   const varianceOf = (ln) => (counting ? lineVariance(ln, counts[ln.item_id]) : ln.counted_qty == null ? null : Number(ln.variance || 0));
 
   return (
@@ -223,7 +261,7 @@ export default function OpnameSession() {
         <PageHeader
           icon={ClipboardCheck}
           title={`Opname ${sess.doc_no || sess.id.slice(0, 8)}`}
-          subtitle={`${outletName} · periode ${sess.period || "—"}`}
+          subtitle={`${outletName} · periode ${periodLabel(sess.period)}`}
           className="mb-0 md:mb-0"
           actions={<>
             <StatusPill status={sess.status} />
@@ -232,24 +270,38 @@ export default function OpnameSession() {
                 <XCircle /> Batalkan sesi
               </Button>
             )}
-            <ApprovalButtons viewer={sess.viewer} busy={submitting} onApprove={approveOpname} onReject={rejectOpname} prefix="opn" />
+            <ApprovalButtons viewer={viewer} busy={submitting} onApprove={approveOpname} onReject={rejectOpname} prefix="opn" />
           </>}
         />
       </div>
 
-      <div data-testid="opn-sess-info" className="glass-card p-4 grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-        <Field label="Outlet" value={outletName} />
-        <Field label="Tanggal" value={fmtDate(sess.opname_date)} />
-        <Field label="Periode" value={sess.period} />
-        <Field label="Sudah dihitung" value={`${sess.counted_items || 0}/${sess.total_items || 0}`} />
-        <Field label="Nilai variance" value={
-          <span className={sess.total_variance_value < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
-            {fmtRp(sess.total_variance_value || 0)}
-          </span>
-        } />
+      <div data-testid="opn-sess-info" className="glass-card p-4 space-y-3 text-sm">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <Field label="Outlet" value={outletName} />
+          <Field label="Periode" value={editable && booking.choices ? (
+            <SimpleSelect value={sess.period} onValueChange={changePeriod} options={periodOptions(booking.choices, sess.period)}
+              disabled={submitting || saving} className="glass-input rounded-lg w-full px-3 h-8 text-sm" testId="opn-period" ariaLabel="Periode" />
+          ) : periodLabel(sess.period)} />
+          <Field label="Dihitung" value={fmtDate(sess.counted_on)} />
+          <Field label={counting || sess.status === "awaiting_approval" ? "Akan dicatat per" : "Dicatat per"} value={
+            <span data-testid="opn-book-date">{sess.status === "cancelled" ? "Tidak dicatat" : booking.problem ? "Belum bisa dicatat" : fmtDate(booking.date || sess.opname_date)}</span>} />
+          <Field label="Sudah dihitung" value={`${sess.counted_items || 0}/${sess.total_items || 0}`} />
+          <Field label="Nilai variance" value={
+            <span className={sess.total_variance_value < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
+              {fmtRp(sess.total_variance_value || 0)}
+            </span>
+          } />
+        </div>
+        {counting && booking.problem ? (
+          <p className="flex items-start gap-2 text-amber-800 dark:text-amber-400" role="alert" data-testid="opn-booking-problem">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden /> {booking.problem}
+          </p>
+        ) : counting && choice && !choice.current && (
+          <p className="text-xs text-muted-foreground" data-testid="opn-booking-note">{bookingNote(choice)}</p>
+        )}
       </div>
 
-      <OpnameOutcome sess={sess} />
+      <OpnameOutcome sess={{ ...sess, viewer }} />
 
       {/* AI Variance Explainer — Phase 9C+ */}
       <AIVariancePanel
@@ -371,7 +423,7 @@ export default function OpnameSession() {
         </FormActionBar>
       )}
 
-      <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} />
+      <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} onIncludeMoved={includeMoved} />
     </div>
   );
 }

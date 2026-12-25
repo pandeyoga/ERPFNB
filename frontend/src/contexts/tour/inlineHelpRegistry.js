@@ -139,7 +139,7 @@ export const inlineHelpRegistry = {
   },
   "opname-variance": {
     title: "Variance Stok Opname",
-    content: "**Variance** = Qty Fisik − Qty System\n\n• **Positif** — stok fisik lebih banyak (unexplained gain)\n• **Negatif** — stok fisik lebih sedikit (loss/shrinkage/error)\n\n**Besar selisih** = nilai yang lebih ditambah nilai yang kurang. Angka inilah yang dibandingkan dengan batas pengesahan.",
+    content: "**Variance** = Qty Fisik − Qty System saat barangnya dihitung. Barang yang datang atau keluar sesudah dihitung bukan variance.\n\n• **Positif** — stok fisik lebih banyak (unexplained gain)\n• **Negatif** — stok fisik lebih sedikit (loss/shrinkage/error)\n\n**Besar selisih** = nilai yang lebih ditambah nilai yang kurang. Angka inilah yang dibandingkan dengan batas pengesahan.",
   },
   "transfer-status": {
     title: "Status Transfer Stok",

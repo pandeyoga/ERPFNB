@@ -127,7 +127,7 @@ const inventoryOpnameTour = {
     {
       target: "[data-testid='opn-header-card']",
       title: "Buat Sesi Opname Baru",
-      content: "Klik **Mulai Opname**, lalu pilih toko. Tim toko dan tim gudang sama-sama bisa menghitung. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
+      content: "Klik **Mulai Opname**, lalu pilih toko dan periodenya: bulan ini, atau bulan lalu selama bukunya belum ditutup. Selisih bulan lalu dicatat per hari terakhir bulan itu. Tim toko dan tim gudang sama-sama bisa menghitung.",
       placement: "bottom",
     },
     {

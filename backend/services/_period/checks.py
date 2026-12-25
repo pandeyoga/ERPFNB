@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from core.clock import date_label, month_bounds, today_local
+from core.clock import date_label, month_bounds, period_label, today_local
 from core.db import get_db
 from core.enums import OpnameStatus
 from core.money import HALF_UP, cents_to_float, to_cents
@@ -83,6 +83,22 @@ async def _trial_balance_check(period: str) -> dict:
                   detail="Total Dr = total Cr" if ok else "Total Dr tidak sama dengan total Cr")
 
 
+async def _open_opname_check(period: str) -> dict:
+    """Opname untuk bulan ini (atau sebelumnya) yang belum dibukukan: sesudah buku ditutup tidak bisa masuk bulan itu lagi."""
+    docs = await inventory_reads.find_opname(
+        status=["draft", OpnameStatus.IN_PROGRESS, OpnameStatus.SUBMITTING, *OpnameStatus.WAITING], period_to=period,
+        projection={"_id": 0, "doc_no": 1, "status": 1, "outlet_id": 1}, sort=[("status", 1), ("doc_no", 1)])
+    counting = sum(d["status"] in ("draft", OpnameStatus.IN_PROGRESS) for d in docs)
+    names = {o["id"]: o.get("name") async for o in get_db().outlets.find(
+        {"id": {"$in": [d["outlet_id"] for d in docs]}}, {"_id": 0, "id": 1, "name": 1})}
+    shown = ", ".join(f"{d.get('doc_no')} {names.get(d['outlet_id']) or ''}".strip() for d in docs[:5])
+    more = f", dan {len(docs) - 5} lagi" if len(docs) > 5 else ""
+    return _check("open_opname", "Opname bulan ini sudah dibukukan", "warn" if docs else "ok", count=len(docs),
+                  detail=f"{counting} sesi opname belum diajukan, {len(docs) - counting} menunggu disahkan: {shown}{more}. "
+                         f"Sesudah {period_label(period)} ditutup, HPP-nya tidak bisa masuk bulan itu lagi" if docs
+                  else "Tidak ada opname bulan ini yang tertunda", fix_link="/inventory/opname")
+
+
 async def closing_checks(period: str) -> dict:
     """Jalankan semua cek kesiapan untuk satu periode."""
     assert_period(period)
@@ -110,11 +126,7 @@ async def closing_checks(period: str) -> dict:
     negative = await inventory_reads.negative_stock_pair_count()
     checks.append(_check("negative_stock", "Stok tidak ada yang minus", "warn" if negative else "ok", count=negative,
                          detail=f"{negative} pasangan item dan toko bersaldo minus", fix_link="/inventory/balance"))
-    opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
-    waiting = await inventory_reads.count_opname(status=["submitting", *OpnameStatus.WAITING])
-    checks.append(_check("open_opname", "Opname selesai", "warn" if opname + waiting else "ok", count=opname + waiting,
-                         detail=f"{opname} sesi opname belum diajukan, {waiting} menunggu disahkan (stok & HPP-nya belum "
-                                "disesuaikan)", fix_link="/inventory/opname"))
+    checks.append(await _open_opname_check(period))
     hpp = await opname_note(*month_bounds(period))        # M-030: HPP Rp 0 dengan penjualan = laba belum final
     checks.append(_check("opname_booked", "HPP semua toko sudah dibukukan (stok opname)", "ok" if hpp["final"] else "warn",
                          count=len(hpp["outlets"]), detail=hpp["note"] or "Semua toko yang berjualan sudah opname semua barangnya bulan ini",

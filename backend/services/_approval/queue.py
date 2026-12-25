@@ -290,7 +290,7 @@ ENTITY_QUERY_PROFILES = {
         "status_field": "status",
         "amount_label": "Selisih",
         "summary": _opname_summary,
-        "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('opname_date') or '')}",
+        "describe": lambda d: f"{d.get('doc_no')} · dicatat per {date_label(d.get('opname_date') or '')}",
         "link": lambda d: f"/inventory/opname/{d.get('id')}",
         "secondary": "outlet_id",
     },
