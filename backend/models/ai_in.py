@@ -239,6 +239,7 @@ class ReceiptsAnalyzeIn(BodyIn):
     payment: Optional[S100] = "cash"
     outlet_id: Optional[IdStr] = None
     creditable_vat: Optional[bool] = None
+    with_accounts: Optional[bool] = False      # sertakan pilihan akun belanja (layar)
 
 
 class ReconAnalyzeIn(BodyIn):

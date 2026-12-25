@@ -15,6 +15,7 @@ from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.clock import today_local, today_str
 from core.exceptions import ConflictError, ValidationError
+from core.status_labels import moved_on, status_label
 from services._inventory.units import checked_lines
 from services._procurement import pr_progress, rfq_lines
 
@@ -170,7 +171,7 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
         if target not in _STATUS_FROM:
             raise ValidationError(f"Status RFQ '{target}' tidak bisa diatur langsung", field="status")
         res = await claim_transition("rfqs", rfq_id, _STATUS_FROM[target], target, set_fields=updates,
-                                     message=f"RFQ berstatus {cur.get('status')} — tidak bisa diubah ke {target}",
+                                     message=moved_on("RFQ ini", cur.get("status"), f"tidak bisa diubah ke {status_label(target)}"),
                                      code="INVALID_STATE")
         return rfq_lines.read_rfq(serialize(res))
     res = await db.rfqs.find_one_and_update(
@@ -179,7 +180,7 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
         return_document=True,
     )
     if not res:
-        raise ConflictError(f"RFQ berstatus {cur.get('status')} — tidak bisa diubah", code="INVALID_STATE")
+        raise ConflictError(moved_on("RFQ ini", cur.get("status"), "tidak bisa diubah"), code="INVALID_STATE")
     return rfq_lines.read_rfq(serialize(res))
 
 
@@ -224,7 +225,7 @@ async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optiona
     # dua supplier yang menawar bersamaan saling menimpa (satu penawaran hilang), dan penawaran yang masuk setelah
     # RFQ diterima/dibatalkan mengembalikan status ke "quotes_received".
     if rfq.get("status") not in _OPEN:
-        raise ConflictError(f"RFQ berstatus {rfq.get('status')} — penawaran tidak bisa diubah", code="INVALID_STATE")
+        raise ConflictError(moved_on("RFQ ini", rfq.get("status"), "penawarannya tidak bisa diubah"), code="INVALID_STATE")
     await claim_transition("rfqs", rfq_id, rfq.get("status"), "quotes_received",
                            set_fields={"quotes": existing_quotes, **keyed},
                            extra_filter={"quotes": rfq.get("quotes")},

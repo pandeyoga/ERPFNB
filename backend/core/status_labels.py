@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Optional
 
 STATUS_LABELS: dict[str, str] = {
+    "active": "Aktif",
+    "ended": "Berakhir",
     "draft": "Draft",
     "open": "Terbuka",
     "pending": "Menunggu",

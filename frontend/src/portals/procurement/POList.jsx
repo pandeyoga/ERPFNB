@@ -16,7 +16,7 @@ import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import OutletScopePicker from "@/components/shared/OutletScopePicker";
 import useOutletScope from "@/hooks/useOutletScope";
 import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import useExcelExport from "@/hooks/useExcelExport";
 
 const STATUS_TABS = [
@@ -193,7 +193,7 @@ function PoLinesDrilldown({ po }) {
             {lines.map((ln, i) => (
               <tr key={i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3 font-medium">{ln.item_name}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{ln.qty}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(ln.qty)}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{ln.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(ln.unit_cost || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(ln.total || 0)}</td>

@@ -121,9 +121,18 @@ export default function VendorScorecard() {
     { key: "_rank", label: "#", numeric: true, render: (r) => <span className="text-muted-foreground">{r._rank}</span> },
     { key: "vendor_name", label: "Vendor", primary: true, sortable: true,
       render: (r) => (
-        <div>
+        <div className="lg:min-w-[140px]">
           <div className="font-medium">{r.vendor_name}</div>
           <div className="text-xs text-muted-foreground">{r.vendor_code}</div>
+        </div>
+      ) },
+    { key: "composite_score", label: "Score", numeric: true, sortable: true,
+      render: (r) => (
+        <div className="flex items-center justify-end gap-2">
+          <div className="hidden 2xl:block w-12 h-1.5 rounded-full bg-muted overflow-hidden">
+            <div className={cn("h-full", scoreBg(r.composite_score))} style={{ width: `${r.composite_score ?? 0}%` }} />
+          </div>
+          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{fmtNumber(r.composite_score, 1)}</span>
         </div>
       ) },
     { key: "total_spend", label: "Spend", numeric: true, sortable: true,
@@ -136,15 +145,6 @@ export default function VendorScorecard() {
       render: (r) => r.defect_rate_pct != null ? fmtPct(r.defect_rate_pct, 2) : "-" },
     { key: "reject_rate_pct", label: "Ditolak", numeric: true, sortable: true,
       render: (r) => r.reject_rate_pct != null ? fmtPct(r.reject_rate_pct, 2) : "-" },
-    { key: "composite_score", label: "Score", numeric: true, sortable: true,
-      render: (r) => (
-        <div className="flex items-center justify-end gap-2">
-          <div className="w-12 h-1.5 rounded-full bg-muted overflow-hidden">
-            <div className={cn("h-full", scoreBg(r.composite_score))} style={{ width: `${r.composite_score ?? 0}%` }} />
-          </div>
-          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{r.composite_score ?? "-"}</span>
-        </div>
-      ) },
     { key: "_chevron", label: "", render: () => <ChevronRight className="h-4 w-4 text-muted-foreground" /> },
   ];
 
@@ -187,9 +187,9 @@ export default function VendorScorecard() {
             <CompactStatCard icon={Award} color="aurora-4" tone="success" label="Vendor grade A" value={fmtNumber(data.vendors.filter(v => (v.composite_score ?? 0) >= 85).length)} sub="score ≥ 85" />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
             {/* Vendor list */}
-            <div className="lg:col-span-2 glass-card p-0 overflow-hidden">
+            <div className="lg:col-span-2 xl:col-span-3 glass-card p-0 overflow-hidden">
               <div className="px-4 py-3 border-b border-border/30 flex items-center justify-between">
                 <h3 className="text-sm md:text-base font-semibold">Vendor ranking</h3>
                 <span className="text-xs text-muted-foreground">{data.vendors.length} vendor</span>
@@ -224,14 +224,14 @@ export default function VendorScorecard() {
                     <div className="font-semibold">{detail.vendor_name}</div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <Metric label="Composite" value={detail.composite_score} suffix="/100" highlight={scoreColor(detail.composite_score)} />
+                    <Metric label="Composite" value={fmtNumber(detail.composite_score, 1)} suffix="/100" highlight={scoreColor(detail.composite_score)} />
                     <Metric label="Spend" value={fmtRp(detail.total_spend)} />
-                    <Metric label="On-Time %" value={detail.on_time_pct ?? "-"} suffix={detail.on_time_pct != null ? "%" : ""} />
-                    <Metric label="Lead Time" value={detail.avg_lead_time_days ?? "-"} suffix={detail.avg_lead_time_days != null ? " hari" : ""} />
-                    <Metric label="Price Stab." value={detail.price_stability_pct ?? "-"} suffix={detail.price_stability_pct != null ? "%" : ""} />
-                    <Metric label="Kurang kirim" value={detail.defect_rate_pct ?? "-"} suffix={detail.defect_rate_pct != null ? "%" : ""} />
-                    <Metric label="Ditolak saat GR" value={detail.reject_rate_pct ?? "-"} suffix={detail.reject_rate_pct != null ? "%" : ""} />
-                    <Metric label="Lengkap dikirim" value={detail.fill_rate_pct ?? "-"} suffix={detail.fill_rate_pct != null ? "%" : ""} />
+                    <Metric label="On-Time %" value={detail.on_time_pct != null ? fmtPct(detail.on_time_pct) : "-"} />
+                    <Metric label="Lead Time" value={fmtNumber(detail.avg_lead_time_days, 1)} suffix={detail.avg_lead_time_days != null ? " hari" : ""} />
+                    <Metric label="Price Stab." value={detail.price_stability_pct != null ? fmtPct(detail.price_stability_pct) : "-"} />
+                    <Metric label="Kurang kirim" value={detail.defect_rate_pct != null ? fmtPct(detail.defect_rate_pct, 2) : "-"} />
+                    <Metric label="Ditolak saat GR" value={detail.reject_rate_pct != null ? fmtPct(detail.reject_rate_pct, 2) : "-"} />
+                    <Metric label="Lengkap dikirim" value={detail.fill_rate_pct != null ? fmtPct(detail.fill_rate_pct) : "-"} />
                   </div>
                   {detail.po_breakdown?.length > 0 && (
                     <div data-testid="po-breakdown">

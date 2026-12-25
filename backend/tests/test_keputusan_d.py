@@ -793,7 +793,7 @@ def test_s6_akun_barang_tidak_boleh_akun_kas_bank_atau_piutang(app, db):
         url = f"{UP}/{up['id']}"
         pilihan = {a["code"]: a["id"] for a in (await ok(app, "GET", url, user=u["fm"]))["account_options"]}
         assert {"1301", "1513", "5101", "5304"} <= set(pilihan)
-        terlarang = ("1101", "1102", "1110", "1111", "1120", "1201", "1210", "2101", "4001", "1300")
+        terlarang = ("1101", "1102", "1110", "1111", "1120", "1201", "1210", "2101", "4001", "1300", "1401", "1601")
         assert not set(terlarang) & set(pilihan)
         for kode, akun in zip(terlarang, await _akun(db, *terlarang)):
             r = await call(app, "POST", f"{url}/approve", {"item_accounts": [{"index": 0, "gl_account_id": akun}]}, user=u["fm"])

@@ -140,6 +140,8 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
         "tier": tier,
         "amount": cents_to_float(amount_c),         # M-126: bila `unknown_prices` terisi, ini hanya bagian yang sudah diketahui
         "unknown_prices": unknown,
+        "highest_reason": f"{'Harganya belum lengkap' if unknown else 'Totalnya Rp 0'}, jadi memakai jenjang persetujuan tertinggi."
+                          if unknown or free_po else None,
         "steps": steps,
         "current_step_idx": current_step_idx,
         "is_complete": is_complete,

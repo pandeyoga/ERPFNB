@@ -31,7 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
-import { fmtPct } from "@/lib/format";
+import { fmtPct, fmtQty } from "@/lib/format";
 
 const MAX_BYTES = 4 * 1024 * 1024; // 4 MB
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
@@ -329,7 +329,7 @@ function ExtractedSummary({ data, cacheHit }) {
           <ul className="text-xs space-y-0.5 max-h-24 overflow-y-auto">
             {data.items.map((it, idx) => (
               <li key={idx} className="flex justify-between gap-2">
-                <span className="truncate">{it.qty}× {it.name}</span>
+                <span className="truncate">{fmtQty(it.qty)}× {it.name}</span>
                 <span className="tabular-nums">Rp {Number(it.total || 0).toLocaleString("id-ID")}</span>
               </li>
             ))}

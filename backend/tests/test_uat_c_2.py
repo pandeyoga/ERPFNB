@@ -427,6 +427,25 @@ def test_m100_queue_rows_name_the_party_requester_and_amount(app, db):
     run(go())
 
 
+def test_s7_po_diskon_penuh_menyebut_rp_0_dan_diskonnya(app, db):
+    """Dulu penyetuju membaca "Nominal: tidak tercatat di dokumen" untuk PO yang gratis karena diskon 100%."""
+    from services import approval_service, procurement_service as ps
+
+    async def go():
+        u = await _setup(db)
+        biasa = await _po(900_000, by=u["staff"])
+        gratis = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
+            {"item_id": "it-1", "item_name": "Beras", "unit": "kg", "qty": 10, "unit_cost": 60_000, "discount": 600_000}]}, user=u["staff"])
+        await ps.submit_po_for_approval(gratis["id"], user=u["staff"])
+        rows = {q["entity_id"]: q for q in await approval_service.build_queue(None)}
+        assert (rows[gratis["id"]]["amount"], rows[gratis["id"]]["summary"]) == (0, "Sudah dipotong diskon Rp 600.000")
+        assert (rows[biasa["id"]]["amount"], rows[biasa["id"]]["summary"]) == (900_000, None)
+        sebab = [(await approval_service.evaluate("purchase_order", await db.purchase_orders.find_one({"id": p["id"]})))["highest_reason"]
+                 for p in (gratis, biasa)]
+        assert sebab == ["Totalnya Rp 0, jadi memakai jenjang persetujuan tertinggi.", None]
+    run(go())
+
+
 def test_list_rows_carry_the_same_decision(app, db):
     """Daftar budget: baris yang menunggu membawa keputusan yang sama; tahap 2 (awaiting_approval) tetap terlihat."""
     from services import approval_service, budget_service

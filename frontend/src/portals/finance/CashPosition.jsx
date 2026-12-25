@@ -49,13 +49,13 @@ const HEALTH_TONE = {
 
 const HEALTH_ICON = { green: CheckCircle2, amber: AlertCircle, red: AlertTriangle };
 
-/** Saldo menurut bank di bawah saldo pembukuan: tanggal, sumber, dan selisihnya. */
-function BankLine({ bank, code }) {
+/** Saldo pembanding di bawah saldo pembukuan: tanggal, sumber, dan selisihnya. Kas toko & kas kecil tidak punya bank. */
+function BankLine({ bank, code, inBank }) {
   if (!bank) return <div className="text-xs text-muted-foreground" data-testid={`cash-bank-${code}`}>Belum ada saldo dari bank</div>;
   const source = bank.source === "statement" ? "mutasi bank" : "diketik";
   return (
     <div className="text-xs text-muted-foreground" data-testid={`cash-bank-${code}`}>
-      <div>Menurut bank {fmtRp(bank.balance)}{bank.date ? ` per ${fmtDate(bank.date)}` : ""} ({source})</div>
+      <div>{inBank ? "Menurut bank" : "Menurut catatan rekening"} {fmtRp(bank.balance)}{bank.date ? ` per ${fmtDate(bank.date)}` : ""} ({source})</div>
       {bank.difference
         ? <div className="font-medium text-amber-800 dark:text-amber-400">Selisih {fmtRp(bank.difference)}</div>
         : <div className="text-emerald-700 dark:text-emerald-400">Cocok dengan pembukuan</div>}
@@ -273,7 +273,7 @@ export default function CashPosition({ embedded = false }) {
                     <div className="flex items-start gap-1">
                       <div className="text-right tabular-nums">
                         <div className="font-semibold whitespace-nowrap" data-testid={`cash-balance-${a.key}`}>{fmtRp(a.balance)}</div>
-                        {(a.bank_compare || type === "bank" || type === "ewallet") && <BankLine bank={a.bank_compare} code={a.key} />}
+                        {(a.bank_compare || type === "bank" || type === "ewallet") && <BankLine bank={a.bank_compare} code={a.key} inBank={type === "bank" || type === "ewallet"} />}
                         {canUpdate && a.bank_compare?.source !== "statement" && (a.manual_account_id || type === "bank" || type === "ewallet") && (
                           <Button variant="link" size="sm" onClick={() => setSelected(a)} className="px-0"
                             data-testid={`cash-update-${a.key}`}>

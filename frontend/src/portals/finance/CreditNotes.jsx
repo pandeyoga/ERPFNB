@@ -12,7 +12,7 @@ import { Undo2, Plus, Check, X, Ban, BookOpen, FileMinus, RotateCcw } from "luci
 import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, todayJakartaISO, fmtQty } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -151,8 +151,8 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
             <Label htmlFor={`${tid}-source`}>{cfg.sourceLabel}{kind === "sales_refund" ? " (opsional)" : ""}</Label>
             <SimpleSelect id={`${tid}-source`} value={form.source_id} onValueChange={pickSource} testId={`${tid}-source`}
               options={[{ value: "", label: kind === "sales_refund" ? "— tanpa referensi —" : "— pilih —" },
-                ...sources.map((s) => ({ value: s.id,
-                  label: `${s.doc_no || "—"} · ${s.party || ""} · ${ROOM[kind]} ${fmtRp(s.creditable)}` }))]} />
+                ...sources.map((s) => ({ value: s.id, disabled: !!s.blocked,
+                  label: `${s.doc_no || "—"} · ${s.party || ""} · ${s.blocked || `${ROOM[kind]} ${fmtRp(s.creditable)}`}` }))]} />
             {src && kind !== "sales_refund" && (
               <p className="text-xs text-muted-foreground" data-testid={`${tid}-source-info`}>
                 Total {fmtRp(src.total)} · sisa tagihan {fmtRp(src.outstanding)} · {ROOM[kind]} {fmtRp(src.creditable)}
@@ -172,7 +172,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
               {apLines.map((l) => (
                 <div key={l.line_index} className="grid grid-cols-[1fr_110px] gap-2 items-center text-sm">
                   <span className="truncate">
-                    {l.item_name} <span className="text-xs text-muted-foreground">· maks {l.returnable} {l.unit} @ {fmtRp(l.unit_cost)}</span>
+                    {l.item_name} <span className="text-xs text-muted-foreground">· maks {fmtQty(l.returnable)} {l.unit} @ {fmtRp(l.unit_cost)}</span>
                   </span>
                   <QtyInput
                     value={form.qty[l.line_index] ?? ""} disabled={!(l.returnable > 0)}
@@ -375,7 +375,7 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
             <div className="px-4 py-3 text-sm space-y-1" data-testid={`${tid}-detail-${r.doc_no}`}>
               {(r.lines || []).map((l) => (
                 <div key={l.line_index} className="flex justify-between gap-3">
-                  <span>{l.item_name} · {l.qty} {l.unit} @ {fmtRp(l.unit_cost)}</span>
+                  <span>{l.item_name} · {fmtQty(l.qty)} {l.unit} @ {fmtRp(l.unit_cost)}</span>
                   <span className="tabular-nums">{fmtRp(l.net + l.tax)}</span>
                 </div>
               ))}

@@ -20,6 +20,7 @@ from typing import Any, Optional
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import MoneyError, cents_to_float, legacy_to_cents, sum_cents, to_cents
+from services.urgent_purchase_accounts import account_options
 
 PAYMENTS = {"cash": ("cash_on_hand", "Kas"), "petty": ("petty_cash", "Kas kecil toko"), "bank": ("bank_default", "Bank"),
             "ap": ("accounts_payable", "Hutang usaha")}
@@ -128,6 +129,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
     vat_coa = await gl_mapping.resolve("input_vat")
     coa_names = {c["id"]: f"{c.get('code')} {c.get('name')}" async for c in db.chart_of_accounts.find(
         {"deleted_at": None}, {"_id": 0, "id": 1, "code": 1, "name": 1})}
+    spendable = {a["id"] for a in await account_options()}
     today = datetime.now(WIB).date()
     items, seen = [], {}
     for n, att in enumerate(attachment_ids[:30], 1):
@@ -163,7 +165,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
         vendor = (ocr.get("vendor_name") or "").strip()
         desc = " ".join([vendor] + [str(i.get("name") or "") for i in (ocr.get("items") or [])[:6]]).strip()
         sug = await ai_service.categorize_expense(desc or "pembelian", total, outlet_id, user_id=user["id"]) or {}
-        exp_coa = sug.get("gl_id")
+        exp_coa = sug.get("gl_id") if sug.get("gl_id") in spendable else None    # pola lama bisa menunjuk akun kas/bank
         if not exp_coa:
             warn.append("akun beban belum bisa ditebak — pilih akun sebelum posting")
         total_sen, vat_sen = legacy_to_cents(total), legacy_to_cents(vat)     # sen: Dr beban + Dr PPN = Cr bayar persis
