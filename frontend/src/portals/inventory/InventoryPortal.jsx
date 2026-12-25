@@ -32,8 +32,9 @@ export default function InventoryPortal() {
       <Route path="transfers" element={<LegacyRedirect to="/inventory/movements-hub?type=transfers" />} />
       <Route path="transfers/:id" element={g("inventory.transfer", <TransferDetail />)} />
       <Route path="adjustments" element={<LegacyRedirect to="/inventory/movements-hub?type=adjustments" />} />
-      <Route path="opname" element={g("inventory.opname", <OpnameList />)} />
-      <Route path="opname/:id" element={g("inventory.opname", <OpnameSession />)} />
+      {/* M-188: tim toko (outlet.opname.execute) menghitung, tim gudang menghitung & mengesahkan — sama dengan server */}
+      <Route path="opname" element={g(["inventory.opname", "outlet.opname.execute"], <OpnameList />)} />
+      <Route path="opname/:id" element={g(["inventory.opname", "outlet.opname.execute"], <OpnameSession />)} />
       <Route path="valuation" element={g("inventory.valuation.read", <Valuation />)} />
       <Route path="usage" element={g(["inventory.view", "inventory.balance.read"], <UsageAnalysisPage />)} />
       {/* Market Price List pindah ke Procurement › Sourcing › Harga acuan (review item baru ada di sana) */}

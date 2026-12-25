@@ -10,6 +10,8 @@ jest.mock("@/lib/api", () => ({
 }));
 jest.mock("react-router-dom", () => ({ Link: ({ children, to, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
+let mockUser;
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: mockUser }) }));
 const mockScope = { scopedOutlets: [{ id: "o1", name: "Toko A" }], outletId: "o1", currentOutlet: { id: "o1", name: "Toko A" } };
 jest.mock("../../OutletScopeContext", () => ({ useOutletScopeCtx: () => mockScope }));
 
@@ -19,6 +21,7 @@ const row = (id, qty, par, status, unit = "kg") => ({
 const ROWS = [row("Susu", 0, 20, "critical", "liter"), row("Tepung", 12.5, 50, "low"), row("Vanili", 0.25, 0.1, "ok")];
 
 beforeEach(() => {
+  mockUser = { permissions: ["inventory.balance.read", "outlet.opname.execute"] };
   mockGet.mockReset().mockImplementation(() => Promise.resolve({ data: {
     data: ROWS, meta: { total: 230, page: 1, per_page: 100, summary: { items: 230, critical: 9, low: 31, total_value: 5000 } } } }));
 });
@@ -62,4 +65,14 @@ test("gagal memuat → pesan dan tombol coba lagi, bukan 'belum ada data stok'",
   render(<StockCheck />);
   expect(await screen.findByText(/Jaringan putus/)).toBeTruthy();
   expect(screen.queryByText("Belum ada data stok")).toBeNull();
+});
+
+test("tombol Mulai Opname hanya untuk yang boleh menghitung: tim toko ya, dapur tidak (M-188)", async () => {
+  const { unmount } = render(<StockCheck />);
+  expect(await screen.findByTestId("stock-check-opname")).toBeInTheDocument();
+  unmount();
+  mockUser = { permissions: ["inventory.view"] };
+  render(<StockCheck />);
+  await screen.findByTestId("stock-check-refresh");
+  expect(screen.queryByTestId("stock-check-opname")).toBeNull();
 });
