@@ -1,0 +1,218 @@
+"""Keputusan pemilik M-194: bahan terbuang dicatat semua staf toko, stok berkurang setelah orang lain mengesahkan. Tanpa
+jaringan; peran bawaan & pembantu sama dengan `test_keputusan_s.py`."""
+import asyncio
+
+import pytest
+
+from core.exceptions import AuroraException
+from tests.race import race, yield_db_ops
+from tests.test_keputusan_s import (SOD, app, buy, call, count, make_db, no, ok, person, queue, run, stock, submit,  # noqa: F401
+                                    told, transit, who)
+
+W = "/api/inventory/waste"
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    return make_db(monkeypatch, "keputusan_s2")
+
+
+async def report(app, *, by="staff", qty=5, cause="tumpah", outlet="o1", item="beras", **kw) -> dict:
+    return await ok(app, "POST", W, {"outlet_id": outlet, "cause": cause, "lines": [{"item_id": item, "qty": qty}], **kw}, by=by)
+
+
+async def movements(db, wid: str) -> int:
+    return await db.inventory_movements.count_documents({"ref_id": wid, "deleted_at": None})
+
+
+def test_m194_staf_mencatat_stok_berkurang_setelah_disahkan(app, db):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, notes="Karung sobek")
+        assert (w["status"], w["cause_label"], w["created_by_name"], w["lines"][0]["qty"]) == ("submitted", "Tumpah", "Orang staff", 5)
+        assert await stock("o1") == 100 and await movements(db, w["id"]) == 0
+        note, = await told(db, "manager", "Bahan terbuang menunggu")
+        assert "Beras" in note["title"] and "Toko Satu" in note["body"] and w["id"] in note["link"]
+        assert not await told(db, "gudang", "Bahan terbuang menunggu")            # toko sudah punya manajernya
+        r = await ok(app, "POST", f"{W}/{w['id']}/approve", {"note": "sudah dilihat"}, by="manager")
+        assert (r["status"], r["approved_by_name"], r["value"]) == ("approved", "Orang manager", 50_000)
+        assert await stock("o1") == 95 and await movements(db, w["id"]) == 1
+        doc = await db.adjustments.find_one({"id": w["id"]})
+        from services import gl_mapping
+        je = await db.journal_entries.find_one({"id": doc["journal_entry_id"]})
+        loss = await gl_mapping.resolve("loss_breakage")
+        assert sum(x["dr"] for x in je["lines"] if x["coa_id"] == loss) == 50_000 and await transit(db) == (0, 0)
+        assert len(await told(db, "staff", "disahkan")) == 1
+        await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=409)
+    run(go())
+
+
+@pytest.mark.parametrize("by", ["dapur", "bar", "floor", "staff", "manager"])
+def test_m194_semua_staf_toko_boleh_mencatat_untuk_tokonya(app, db, by):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, by=by, cause="rusak")
+        assert [x["id"] for x in await ok(app, "GET", W, by=by)] == [w["id"]]
+        await no(app, "POST", W, {"outlet_id": "o2", "cause": "rusak", "lines": [{"item_id": "beras", "qty": 1}]}, by=by, status=403)
+        await no(app, "GET", f"{W}/{w['id']}", by="staff2", status=404)
+        assert await ok(app, "GET", W, by="staff2") == []
+        if by != "manager":
+            await no(app, "POST", f"{W}/{w['id']}/approve", by=by, status=403)
+    run(go())
+
+
+def test_m194_nilai_rupiah_tidak_tampil_ke_staf(app, db):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, by="dapur")
+        for path in (W, f"{W}/{w['id']}"):
+            r = await call(app, "GET", path, user=who("dapur"))
+            assert "50000" not in r.text and '"value"' not in r.text and "cost" not in r.text
+        assert "value" not in w
+        assert (await ok(app, "GET", f"{W}/{w['id']}", by="manager"))["value"] == 50_000
+    run(go())
+
+
+def test_m194_pencatat_tidak_mengesahkan_catatannya(app, db):
+    """Pencatatnya manajer toko → manajer gudang (atau manajer lain) yang mengesahkan, dan diberi tahu."""
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, by="manager")
+        await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=403, code=SOD)
+        assert not (await ok(app, "GET", f"{W}/{w['id']}", by="manager"))["viewer"]["can_approve"]
+        await no(app, "POST", f"{W}/{w['id']}/approve", by="manager2", status=404)                 # manajer toko lain
+        assert len(await told(db, "gudang", "Bahan terbuang menunggu")) == 1
+        assert await stock("o1") == 100
+        await ok(app, "POST", f"{W}/{w['id']}/approve", by="gudang")
+        assert await stock("o1") == 95
+        b = await report(app, by="bos")
+        await no(app, "POST", f"{W}/{b['id']}/approve", by="bos", status=403, code=SOD)            # izin pengecualian tidak berlaku
+    run(go())
+
+
+def test_m194_ditolak_stok_tetap_dan_pencatat_tahu_alasannya(app, db):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, by="bar", qty=50)
+        await no(app, "POST", f"{W}/{w['id']}/reject", {"reason": " "}, by="manager", status=400)
+        r = await ok(app, "POST", f"{W}/{w['id']}/reject", {"reason": "Harusnya 5 kg"}, by="manager")
+        assert (r["status"], r["rejected_reason"], r["rejected_by_name"]) == ("rejected", "Harusnya 5 kg", "Orang manager")
+        note, = await told(db, "bar", "ditolak")
+        assert "Harusnya 5 kg" in note["body"] and await stock("o1") == 100 and await movements(db, w["id"]) == 0
+        await no(app, "POST", f"{W}/{w['id']}/approve", by="gudang", status=409)
+    run(go())
+
+
+@pytest.mark.parametrize("body, field", [
+    ({"cause": "lainnya"}, "notes"), ({"cause": "lainnya", "notes": "  "}, "notes"), ({"cause": "hilang"}, None),
+    ({"cause": "rusak", "lines": []}, None), ({"cause": "rusak", "lines": [{"item_id": "beras", "qty": 0}]}, None),
+    ({"cause": "rusak", "lines": [{"item_id": "beras", "qty": -2}]}, None),
+    ({"cause": "rusak", "lines": [{"item_id": "tidak-ada", "qty": 1}]}, "item_id"),
+    ({"cause": "rusak", "lines": [{"item_id": "beras", "qty": 1}, {"item_id": "beras", "qty": 2}]}, "lines"),
+    ({"cause": "rusak", "photo_id": "foto-orang-lain"}, "photo_id")])
+def test_m194_isian_yang_tidak_lengkap_ditolak(app, db, body, field):
+    async def go():
+        await buy("o1", "beras", 100)
+        r = await call(app, "POST", W, {"outlet_id": "o1", "lines": [{"item_id": "beras", "qty": 1}], **body}, user=who("staff"))
+        assert r.status_code in (400, 422) and (field is None or r.json()["errors"][0]["field"] == field), r.text
+        assert await db.adjustments.count_documents({}) == 0
+    run(go())
+
+
+def test_m194_satuan_lain_dan_foto(app, db, monkeypatch):
+    from core import object_storage
+    from services import upload_service
+
+    async def disimpan(path, data, content_type):                                  # tes tidak menulis berkas ke disk
+        return {"path": path}
+    monkeypatch.setattr(object_storage, "put_object", disimpan)
+
+    async def go():
+        await buy("o1", "beras", 100)
+        fid = (await upload_service.save_upload(file_bytes=b"\xff\xd8\xff\xe0" + b"0" * 32, filename="a.jpg", content_type="image/jpeg",
+                                                user=await person("dapur")))["id"]
+        body = {"outlet_id": "o1", "cause": "kedaluwarsa", "photo_id": fid, "lines": [{"item_id": "beras", "qty": 500, "unit": "g"}]}
+        await no(app, "POST", W, body, by="staff", status=400)                    # foto milik orang lain
+        w = await ok(app, "POST", W, body, by="dapur")
+        assert (w["lines"][0]["qty"], w["lines"][0]["unit"]) == (500, "g") and fid in w["photo_url"]
+        att = await db.attachments.find_one({"id": fid})
+        assert (att["source_type"], att["source_id"]) == ("stock_waste", w["id"])
+        from core.exceptions import ForbiddenError
+        await upload_service._assert_can_access_attachment(await person("manager"), att)      # manajer toko itu bisa melihat fotonya
+        with pytest.raises(ForbiddenError):
+            await upload_service._assert_can_access_attachment(await person("manager2"), att)  # toko lain tidak
+        await ok(app, "POST", f"{W}/{w['id']}/approve", by="manager")
+        assert await stock("o1") == 99.5
+        mv = await db.inventory_movements.find_one({"ref_id": w["id"]})
+        assert mv["reason"] == "expired"                                          # ikut laporan waste yang sudah ada
+    run(go())
+
+
+def test_m194_stok_tidak_cukup_catatannya_tetap_menunggu(app, db):
+    async def go():
+        await buy("o1", "beras", 3)
+        w = await report(app, qty=5)
+        await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=400)
+        assert (await ok(app, "GET", f"{W}/{w['id']}", by="manager"))["status"] == "submitted" and await stock("o1") == 3
+        await buy("o1", "beras", 10)
+        await ok(app, "POST", f"{W}/{w['id']}/approve", by="manager")
+        assert await stock("o1") == 8
+    run(go())
+
+
+def test_m194_barang_yang_sudah_dihitung_opname_tidak_dikurangi_dua_kali(app, db):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app)
+        sid = await count(app, {"beras": 95})                                    # 5 kg yang terbuang sudah tidak terhitung
+        pv = await ok(app, "GET", f"/api/inventory/opname/{sid}/submit-preview", by="staff")
+        assert pv["pending_waste"] == ["Beras"]
+        assert (await submit(app, sid))["status"] == "posted"
+        msg = await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=409, code="WASTE_ALREADY_COUNTED")
+        assert "Beras" in msg and "Tolak catatan ini" in msg and await stock("o1") == 95
+        await ok(app, "POST", f"{W}/{w['id']}/reject", {"reason": "sudah masuk opname"}, by="manager")
+        later = await report(app, qty=2)                                         # terbuang sesudah dihitung → tetap dikurangi
+        await ok(app, "POST", f"{W}/{later['id']}/approve", by="manager")
+        assert await stock("o1") == 93
+    run(go())
+
+
+def test_m194_disahkan_bersamaan_dikurangi_sekali(app, db, monkeypatch):
+    from services._inventory.store_waste import approve_waste, reject_waste
+
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app)
+        m, g = await person("manager"), await person("gudang")
+        yield_db_ops(monkeypatch)
+        good, bad = await race(approve_waste(w["id"], user=m), approve_waste(w["id"], user=g), approve_waste(w["id"], user=m),
+                               reject_waste(w["id"], user=g, reason="bersamaan"))
+        assert len(good) == 1 and all(isinstance(e, AuroraException) and e.status_code == 409 for e in bad), bad
+        won = good[0]["status"] == "approved"
+        assert await stock("o1") == (95 if won else 100) and await movements(db, w["id"]) == (1 if won else 0)
+    run(go())
+
+
+def test_m194_klik_ganda_menyimpan_satu_catatan(app, db, monkeypatch):
+    async def go():
+        await buy("o1", "beras", 100)
+        body = {"outlet_id": "o1", "cause": "rusak", "lines": [{"item_id": "beras", "qty": 1}]}
+        yield_db_ops(monkeypatch)
+        await asyncio.gather(*(call(app, "POST", W, body, user=who("staff"), key="klik-ganda-1") for _ in range(4)))
+        assert await db.adjustments.count_documents({"waste_report": True}) == 1
+    run(go())
+
+
+def test_m194_antrean_pusat_persetujuan_dan_terpisah_dari_penyesuaian(app, db):
+    async def go():
+        await buy("o1", "beras", 100)
+        w = await report(app, by="floor")
+        row, = await queue("manager", "stock_waste")
+        assert (row["entity_id"], row["amount"]) == (w["id"], 50_000) and w["id"] in row["link"]
+        assert not await queue("manager2", "stock_waste") and not await queue("floor", "stock_waste")
+        assert not await queue("gudang", "stock_adjustment")                      # tidak ikut antrean penyesuaian biasa
+        await no(app, "POST", f"/api/inventory/adjustments/{w['id']}/approve", by="bos", status=404)
+        await ok(app, "POST", "/api/approvals/quick-action", {"entity_type": "stock_waste", "entity_id": w["id"],
+                                                              "action": "approve"}, by="manager")
+        assert await stock("o1") == 95 and not await queue("manager", "stock_waste")
+    run(go())

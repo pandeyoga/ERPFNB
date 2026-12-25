@@ -1068,7 +1068,9 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
     from services._reservation.reports import pending_count
     scope = scope_filter.get("outlet_id")                       # {} = semua toko | id | {"$in": [...]}
-    pending_res = await pending_count(None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope])
+    outlets = None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope]
+    pending_res = await pending_count(outlets)
+    from services._inventory.transfer_shortage import incoming_count
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
@@ -1076,6 +1078,7 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
         "pending_reservation_count": pending_res,
+        "incoming_transfer_count": await incoming_count(outlets),      # M-196: barang dalam perjalanan ke toko ini
     }
 
 

@@ -23,6 +23,7 @@ from core import db as core_db
 
 A = {"id": "u-f4", "email": "f4@contoh.com", "full_name": "F4", "outlet_ids": ["*"], "role_ids": [],
      "permissions": ["*", "finance.sod.override"], "status": "active"}
+B = {**A, "id": "u-f4b", "email": "f4b@contoh.com", "full_name": "F4B"}      # penerima kiriman (M-196: bukan pengirimnya)
 
 
 def run(c):
@@ -96,7 +97,7 @@ async def _build(db) -> dict:
     t1 = await inv.create_transfer({"from_outlet_id": "o1", "to_outlet_id": "o2", "lines": [
         {"item_id": "beras", "qty": 4.7}, {"item_id": "minyak", "qty": 2.2}]}, user=A)
     await inv.send_transfer(t1["id"], user=A)
-    await inv.receive_transfer(t1["id"], user=A, lines=[{"line_index": 0, "qty_received": 4.5}])
+    await inv.receive_transfer(t1["id"], user=B, lines=[{"line_index": 0, "qty_received": 4.5}], reason="tercecer")
     t2 = await inv.create_transfer({"from_outlet_id": "o1", "to_outlet_id": "o2", "lines": [
         {"item_id": "susu", "qty": 3}]}, user=A)
     await inv.send_transfer(t2["id"], user=A)

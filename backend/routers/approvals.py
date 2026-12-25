@@ -197,6 +197,18 @@ async def quick_action(body: QuickActionIn,
                                   "Finance › Piutang (AR)", field="action")
         from services import _ar as ar_service
         res = await ar_service.send_invoice(eid, user_id=user["id"], user=user)
+    elif et == "stock_opname":
+        from services._inventory import opname_approval
+        res = await (opname_approval.approve_opname(eid, user=user, note=note) if action == "approve"
+                     else opname_approval.reject_opname(eid, user=user, reason=reason))
+    elif et == "stock_waste":
+        from services._inventory import store_waste
+        res = await (store_waste.approve_waste(eid, user=user, note=note) if action == "approve"
+                     else store_waste.reject_waste(eid, user=user, reason=reason))
+    elif et == "transfer_shortage":
+        from services._inventory import transfer_shortage
+        res = await (transfer_shortage.approve_shortage(eid, user=user, note=note) if action == "approve"
+                     else transfer_shortage.reject_shortage(eid, user=user, reason=reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

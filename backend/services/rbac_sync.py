@@ -98,6 +98,16 @@ GRANTS.setdefault("OUTLET_MANAGER", []).extend(["procurement.gr.receive"])
 # M-473 (keputusan pemilik 2026-12-25): staf keuangan membuat & mengubah draf invoice pelanggan; yang mengirim tetap
 # manajer keuangan (`finance.ar.send`), dan selalu orang lain dari pembuatnya.
 GRANTS.setdefault("FINANCE_STAFF", []).extend(["finance.ar.create", "finance.ar.update"])
+# M-196, M-197 (keputusan pemilik 2026-12-25): manajer toko mengirim & menerima barang antar toko (dulu hanya tim gudang);
+# barang kurang di atas batas disetujui manajer gudang.
+GRANTS.setdefault("OUTLET_MANAGER", []).extend(
+    ["inventory.transfer.create", "inventory.transfer.send", "inventory.transfer.receive"])
+GRANTS.setdefault("INVENTORY_MANAGER", []).extend(["inventory.transfer.approve_loss"])
+# M-194 (keputusan pemilik 2026-12-25): semua staf toko mencatat bahan terbuang; manajer toko (atau gudang) mengesahkan.
+for _role in ("OUTLET_MANAGER", "OUTLET_STAFF", "KITCHEN_STAFF", "BAR_STAFF", "FLOOR_STAFF"):
+    GRANTS.setdefault(_role, []).extend(["outlet.waste.create"])
+for _role in ("OUTLET_MANAGER", "INVENTORY_MANAGER"):
+    GRANTS.setdefault(_role, []).extend(["outlet.waste.approve"])
 
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.

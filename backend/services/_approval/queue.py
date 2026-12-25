@@ -22,6 +22,7 @@ from services._approval.constants import ENTITY_FILTERS, entity_view
 from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
+from services._inventory.notices import rp
 from services._inventory.units import fmt_qty
 from services._outlet_budget._common import pr_estimate_sen, pr_line_price
 
@@ -36,6 +37,9 @@ _LEGACY_AMOUNT_FIELD = {
     "petty_cash": "amount",
     "urgent_purchase": "total",
     "ar_invoice_send": "total_amount",
+    "stock_opname": "variance_abs_value",
+    "stock_waste": "total_value",
+    "transfer_shortage": "shortage_value",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -44,7 +48,7 @@ SELF_SERVICE_TYPES = ("reimbursement", "overtime")
 
 def scope_fields(entity_type: str) -> tuple[str, ...]:
     """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
-    return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
+    return ("from_outlet_id", "to_outlet_id") if entity_type in ("stock_transfer", "transfer_shortage") else ("outlet_id",)
 
 
 def _leave_name(d: dict) -> str:
@@ -59,6 +63,21 @@ def _adjustment_summary(d: dict) -> str:
     if len(lines) > 2:
         parts.append(f"dan {len(lines) - 2} barang lain")
     return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
+
+
+def _opname_summary(d: dict) -> str:
+    """"Selisih 4 barang: lebih Rp 100.000, kurang Rp 700.000" — nominal antrean adalah jumlah keduanya (M-187)."""
+    off = sum(1 for ln in d.get("lines") or [] if ln.get("counted_qty") is not None and abs(float(ln.get("variance") or 0)) >= 0.001)
+    return (f"Selisih {off} barang: lebih {rp(read_cents(d, 'variance_gain_value'))}, "
+            f"kurang {rp(read_cents(d, 'variance_loss_value'))}")
+
+
+def _shortage_summary(d: dict) -> str:
+    """"Kurang: Kopi 2 kg. Alasan: pecah di jalan" (M-197)."""
+    short = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln['qty_short'])} {ln.get('unit') or ''}".strip()
+             for ln in d.get("lines") or [] if float(ln.get("qty_short") or 0) > 0]
+    more = f" dan {len(short) - 3} barang lain" if len(short) > 3 else ""
+    return f"Kurang: {', '.join(short[:3])}{more}. Alasan: {d.get('shortage_reason') or '-'}"
 
 
 def _pr_summary(d: dict) -> str:
@@ -226,6 +245,37 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: f"/inventory/transfers/{d.get('id')}",
         "secondary": "outlet_id",
     },
+    # Persediaan toko (M-187, M-194, M-197): diputus modul persediaan sendiri, tanpa matriks
+    "stock_opname": {
+        "collection": "opname_sessions",
+        "statuses": ["awaiting_approval"],
+        "status_field": "status",
+        "amount_label": "Selisih",
+        "summary": _opname_summary,
+        "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('opname_date') or '')}",
+        "link": lambda d: f"/inventory/opname/{d.get('id')}",
+        "secondary": "outlet_id",
+    },
+    "stock_waste": {
+        "collection": "adjustments",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nilai",
+        "summary": _adjustment_summary,
+        "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('adjustment_date') or '')}",
+        "link": lambda d: f"/outlet/inventory/waste?id={d.get('id')}",
+        "secondary": "outlet_id",
+    },
+    "transfer_shortage": {
+        "collection": "transfers",
+        "statuses": ["awaiting_approval"],
+        "status_field": "shortage_status",
+        "amount_label": "Nilai kurang",
+        "summary": _shortage_summary,
+        "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
+        "link": lambda d: f"/inventory/transfers/{d.get('id')}",
+        "secondary": "to_outlet_id",
+    },
     "ar_invoice": {
         "collection": "ar_invoices",
         "statuses": ["submitted", "awaiting_approval"],
@@ -266,6 +316,9 @@ QUEUE_ENTITY_LABELS = {
     "petty_cash":        "Kas Kecil",
     "urgent_purchase":   "Urgent Purchase",
     "stock_transfer":    "Stock Transfer",
+    "stock_opname":      "Selisih Opname",
+    "stock_waste":       "Bahan Terbuang",
+    "transfer_shortage": "Kiriman Kurang",
     "ar_invoice":        "AR Invoice",
     "ar_invoice_send":   "Kirim AR Invoice",
 }
@@ -289,6 +342,9 @@ def default_required_perms(entity_type: str) -> list[str]:
         "petty_cash":       ["finance.payment.approve", "outlet.daily_sales.validate"],
         "urgent_purchase":  ["finance.payment.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
+        "stock_opname":     ["inventory.opname.approve"],
+        "stock_waste":      ["outlet.waste.approve"],
+        "transfer_shortage": ["inventory.transfer.approve_loss"],
         "ar_invoice":       ["finance.payment.approve"],
         "ar_invoice_send":  ["finance.ar.send"],
     }.get(entity_type, [])

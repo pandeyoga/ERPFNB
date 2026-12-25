@@ -14,13 +14,15 @@ from typing import Iterable, Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from core.enums import OpnameStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
 from core.money import cents_to_float, dual, prorate, read_cents
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
-from services._inventory import opname_check
+from services._inventory import opname_approval, opname_check
+from services._inventory import transfer_shortage
 from services._inventory import valuation as inv_val
 from services._inventory.units import fmt_qty, load_items, to_base
 from services._money.spec import mark
@@ -262,13 +264,13 @@ async def valuation(*, outlet_id: Optional[str] = None, outlet_ids: Optional[lis
 # L-35 / R2-15: draft → (kirim) in_transit → (terima, selisih dicatat) received; batal: draft → cancelled, atau
 # in_transit → cancelled (barang kembali ke toko asal). Nilai = biaya rata-rata toko asal saat kirim.
 
-async def get_transfer(id_: str) -> dict:
-    """Fetch a single transfer document by id (with all lines & status timestamps)."""
+async def get_transfer(id_: str, *, user: Optional[dict] = None) -> dict:
+    """Satu transfer + nama toko/orang dan apa yang boleh dilakukan `user` (`_inventory/transfer_shortage.view`)."""
     db = get_db()
     t = await db.transfers.find_one({"id": id_, "deleted_at": None})
     if not t:
         raise NotFoundError("Transfer")
-    return serialize(t)
+    return await transfer_shortage.view(t, user)
 
 
 async def list_transfers(
@@ -329,7 +331,9 @@ async def send_transfer(id_: str, *, user: dict) -> dict:
     if not t:
         raise NotFoundError("Transfer")
     async with stock_lock(db, t.get("from_outlet_id", ""), [ln["item_id"] for ln in t.get("lines", [])]):
-        return await _send_transfer_locked(id_, user=user)
+        sent = await _send_transfer_locked(id_, user=user)
+    await transfer_shortage.notify_sent(sent, user)
+    return sent
 
 
 async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
@@ -404,15 +408,17 @@ def _received_qty(t: dict, payload_lines: Optional[list[dict]]) -> list[float]:
 
 
 async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] = None,
-                           notes: Optional[str] = None) -> dict:
-    """Terima transfer dalam perjalanan. `lines` opsional [{line_index|item_id, qty_received}] — kurang dari qty kirim =
-    selisih (susut di jalan) dicatat di dokumen & dijurnal Dr loss_breakage / Cr dalam perjalanan."""
+                           notes: Optional[str] = None, reason: Optional[str] = None) -> dict:
+    """Terima transfer dalam perjalanan, bukan oleh pembuat/pengirimnya (M-196). `lines` opsional [{line_index|item_id,
+    qty_received}] — kurang dari qty kirim = alasan wajib (`reason`, atau `notes`). Sampai batas: Dr loss_breakage / Cr dalam
+    perjalanan; di atasnya menunggu manajer gudang (M-197, `_inventory/transfer_shortage.py`)."""
     db = get_db()
     t = await db.transfers.find_one({"id": id_, "deleted_at": None})
     if not t:
         raise NotFoundError("Transfer")
     if t["status"] not in ("in_transit", "sent"):
         raise ConflictError(f"Status saat ini: {t['status']}")
+    transfer_shortage.assert_receiver(t, user)
     got = _received_qty(t, lines)
     done: dict = {}
     async with claimed("transfers", id_, ("in_transit", "sent"), "receiving", "received", done_fields=done,
@@ -424,7 +430,8 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
             recv_val = sent_val if abs(q - sent_qty) <= EPS else prorate(sent_val, q, sent_qty) if sent_qty else 0
             new_lines.append({**ln, "qty_received": q, "qty_short": round(sent_qty - q, 6),
                               **dual("received_value", recv_val), **dual("short_value", sent_val - recv_val)})
-        recv = {**cur, "lines": new_lines}
+        shortage = await transfer_shortage.assess(cur, new_lines, user, reason or notes)
+        recv = {**cur, "lines": new_lines, **shortage}
 
         async def _write():
             movs = await inv_val.record_movements([{
@@ -446,9 +453,12 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
         done.update({"received_at": _now(), "received_by": user["id"], "lines": new_lines,
                      **dual("shortage_value", sum(ln["short_value_sen"] for ln in new_lines)),
                      "journal_entry_receive_id": (je or {}).get("id"), "movement_in_ids": [m["id"] for m in movs],
-                     **({"receive_notes": notes} if notes else {})})
+                     **shortage, **({"receive_notes": notes} if notes else {})})
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="receive")
-    return serialize(await db.transfers.find_one({"id": id_}))
+    after = await db.transfers.find_one({"id": id_})
+    if shortage.get("shortage_status") == "awaiting_approval":
+        await transfer_shortage.ask_approvers(after)
+    return await transfer_shortage.view(after, user)
 
 
 async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
@@ -535,10 +545,11 @@ def _check_direction(reason: str, direction: Optional[str], lines: list[dict]) -
                                   f"{ln.get('item_name') or 'barang'} minus ({qty:g}).", field="qty_delta")
 
 
-async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = False) -> dict:
+async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = False, waste: Optional[dict] = None) -> dict:
     """L-15 / E-22 (A2-04): harga dari klien DIABAIKAN — tiap baris dinilai rata-rata tertimbang toko; `total_value`
     = Σ |nilai baris| (dasar tier persetujuan; dulu nilai bersih sehingga baris −/+ saling menghapus → Tier 1).
-    Arah jumlah diperiksa terhadap alasan (`_check_direction`, M-193)."""
+    Arah jumlah diperiksa terhadap alasan (`_check_direction`, M-193). `waste` = field catatan bahan terbuang dari toko
+    (M-194): diputus `_inventory/store_waste.py`, bukan matriks persetujuan."""
     db = get_db()
     require_fields(payload, "outlet_id")
     if not payload.get("lines"):
@@ -571,14 +582,14 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
         "approved_at": _now() if auto_approve else None,
         "journal_entry_id": None, "movement_ids": [], "posted_at": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"], **mark("adjustments"),
+        "created_by": user["id"], **mark("adjustments"), **(waste or {}),
     }
     await db.adjustments.insert_one(doc)
     if auto_approve:
         doc = await _post_adjustment_movements(doc, user=user)
     await audit_log(user_id=user["id"], entity_type="adjustment",
                     entity_id=doc["id"], action="create")
-    if doc.get("status") in ("submitted", "awaiting_approval"):
+    if doc.get("status") in ("submitted", "awaiting_approval") and not waste:
         try:
             state = await approval_service.evaluate("stock_adjustment", serialize(doc))
             await approval_service.notify_pending_approvers(
@@ -630,9 +641,11 @@ async def _post_adjustment_movements(adj: dict, *, user: dict) -> dict:
         return await _post_adjustment_movements_locked(adj, user=user)
 
 
-async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
+async def _post_adjustment_movements_locked(adj: dict, *, user: dict, waiting: str = "approved",
+                                            extra: Optional[dict] = None) -> dict:
     """A2-02/L-15: klaim approved(belum terposting) → posting → approved; mutasi dinilai rata-rata berjalan & JE per arah
-    (untung: Dr persediaan / Cr variance; rugi: Dr loss_breakage / Cr persediaan) dalam satu transaksi."""
+    (untung: Dr persediaan / Cr variance; rugi: Dr loss_breakage / Cr persediaan) dalam satu transaksi. `waiting` = status
+    asal (bahan terbuang M-194: langsung dari `submitted`, jadi bila gagal catatannya tetap menunggu)."""
     db = get_db()
     # Phase 3 hardening — block if target period locked
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -648,7 +661,7 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
         await _assert_can_decrement(db, adj["outlet_id"], neg_needs)
     done: dict = {}
     try:
-        async with claimed("adjustments", adj["id"], "approved", "posting", "approved", done_fields=done,
+        async with claimed("adjustments", adj["id"], waiting, "posting", "approved", done_fields=done,
                            extra_filter={"journal_entry_id": None, "posted_at": None},
                            message="Penyesuaian sedang/sudah diposting — muat ulang halaman") as cur:
             async def _write():
@@ -683,10 +696,10 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
                          **dual("gain_value", posted["gain_value_sen"]), **dual("loss_value", posted["loss_value_sen"]),
                          **dual("net_value", posted["net_value_sen"]),
                          **dual("posted_value", posted["gain_value_sen"] + posted["loss_value_sen"]),
-                         "journal_entry_id": (je or {}).get("id"), "posted_at": _now()})
+                         "journal_entry_id": (je or {}).get("id"), "posted_at": _now(), **(extra or {})})
     except ConflictError:
         cur = await db.adjustments.find_one({"id": adj["id"]})
-        if cur and cur.get("posted_at"):
+        if cur and cur.get("posted_at") and waiting == "approved":
             return cur  # klik ganda/persetujuan paralel: sudah diposting oleh permintaan lain
         raise
     return await db.adjustments.find_one({"id": adj["id"]})
@@ -705,24 +718,25 @@ async def list_opname(*, outlet_ids: Optional[list[str]] = None,
     if outlet_ids is not None:
         q["outlet_id"] = {"$in": outlet_ids}
     if status:
-        q["status"] = status
+        q["status"] = {"$in": list(OpnameStatus.BOOKED)} if status in OpnameStatus.BOOKED else status
     skip = (page - 1) * per_page
     items = await db.opname_sessions.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.opname_sessions.count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    return [opname_approval.plain(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
-async def get_opname(id_: str) -> dict:
+async def get_opname(id_: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
     if not sess:
         raise NotFoundError("Opname session")
-    return _opname_view(sess)
+    return await _opname_view(sess, user)
 
 
-def _opname_view(sess: dict) -> dict:
-    """Sesi opname untuk layar hitung + batas "selisih besar" yang juga dipakai server (`_inventory/opname_check.py`)."""
-    return {**serialize(sess), "large_variance_rule": dict(opname_check.RULE)}
+async def _opname_view(sess: dict, user: Optional[dict] = None) -> dict:
+    """Sesi opname untuk layar hitung + batas "selisih besar" yang juga dipakai server (`_inventory/opname_check.py`),
+    siapa mengerjakan apa, batas pengesahan, dan keputusan yang boleh diambil `user` (`_inventory/opname_approval.py`)."""
+    return {**await opname_approval.view(sess, user), "large_variance_rule": dict(opname_check.RULE)}
 
 
 async def start_opname(payload: dict, *, user: dict) -> dict:
@@ -861,6 +875,7 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
             row = _batch_row(cur, upd, items.get(upd["item_id"]))
             if "counted_qty" in upd:
                 row["counted_qty"] = counted
+                opname_approval.unfreeze(cur, row)
                 _roll_up_batches(cur)
                 cur["counted_at"] = _now()
         elif counted is not None:
@@ -870,8 +885,10 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
             cur["counted_qty"] = counted
             cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
             cur["counted_at"] = _now()
+            opname_approval.unfreeze(cur)
         elif "counted_qty" in upd and not cur.get("batches"):   # dikosongkan lagi = belum dihitung (salah isi baris)
             cur.update({"counted_qty": None, "variance": 0, "counted_at": None})
+            opname_approval.unfreeze(cur)
         if "notes" in upd:
             cur["notes"] = upd["notes"]
     new_lines = [{**ln, **dual("variance_value", inv_val.amount_sen(ln.get("variance") or 0, ln.get("unit_cost")))}
@@ -881,11 +898,13 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
     res = await db.opname_sessions.update_one(
         {"id": id_, "status": "in_progress", "deleted_at": None},   # A2-12: tidak menimpa sesi yang sudah disubmit
         {"$set": {"lines": new_lines, "counted_items": counted,
-                  **dual("total_variance_value", total_var_value), "updated_at": _now()}},
+                  **dual("total_variance_value", total_var_value), "updated_at": _now()},
+         # M-188: semua yang mengisi hitungan tercatat — tidak satu pun boleh mengesahkan opname ini
+         **({"$addToSet": {"counted_by_user_ids": user["id"]}} if any(q is not None for q in counted_in) else {})},
     )
     if not res.matched_count:
         raise ConflictError("Sesi opname sudah disubmit/berubah — muat ulang halaman")
-    return _opname_view(await db.opname_sessions.find_one({"id": id_}))
+    return await _opname_view(await db.opname_sessions.find_one({"id": id_}))
 
 
 async def _batch_at_submit(outlet_id: str, item_id: str, row: dict) -> dict:
@@ -893,6 +912,8 @@ async def _batch_at_submit(outlet_id: str, item_id: str, row: dict) -> dict:
     if row.get("counted_qty") is None:
         return row
     bid, now = await inv_batches.opname_current(outlet_id, item_id, row)
+    if row.get("frozen_system_qty") is not None:      # hitungan lama sesudah ditolak: pembandingnya tetap stok saat itu
+        now = float(row["frozen_system_qty"])
     return {**row, "batch_id": bid, "system_qty_at_submit": now, "variance": round(float(row["counted_qty"]) - now, 4)}
 
 
@@ -919,7 +940,8 @@ def _opname_specs(sess: dict, lines: list[dict], user: dict) -> list[tuple[str, 
 async def _lines_at_submit(sess: dict) -> tuple[list[dict], dict[str, float]]:
     """(baris sesi dengan selisih terhadap stok SAAT INI, harga rata-rata terkini per barang) — satu perhitungan untuk
     pratinjau dan pengajuan. P0-10: mutasi selama hitung sudah ada di stok; barang terlacak (ADR-0013, F4-B): per batch vs
-    sisa batch itu."""
+    sisa batch itu. Hitungan yang tidak diubah sesudah pengajuannya ditolak tetap dibandingkan dengan stok saat pengajuan itu
+    (`frozen_system_qty`), supaya barang keluar-masuk sejak itu tidak dianggap selisih (M-187)."""
     db = get_db()
     outlet_id = sess["outlet_id"]
     counted = [ln["item_id"] for ln in sess["lines"] if ln.get("counted_qty") is not None]
@@ -929,7 +951,8 @@ async def _lines_at_submit(sess: dict) -> tuple[list[dict], dict[str, float]]:
     for ln in sess["lines"]:
         ln = dict(ln)
         if ln.get("counted_qty") is not None:
-            ln["system_qty_at_submit"] = await _on_hand_qty(db, outlet_id, ln["item_id"])
+            ln["system_qty_at_submit"] = await _on_hand_qty(db, outlet_id, ln["item_id"]) \
+                if ln.get("frozen_system_qty") is None else float(ln["frozen_system_qty"])
             if any(b.get("counted_qty") is not None for b in ln.get("batches") or []):
                 ln["batches"] = [await _batch_at_submit(outlet_id, ln["item_id"], b) for b in ln["batches"]]
                 ln["variance"] = round(sum(float(b.get("variance") or 0) for b in ln["batches"]), 4)
@@ -947,12 +970,23 @@ async def opname_submit_preview(id_: str) -> dict:
         raise ConflictError(_OPNAME_CLOSED)
     lines, costs = await _lines_at_submit(sess)
     counted = [ln for ln in lines if ln.get("counted_qty") is not None]
-    gain, loss = _gain_loss(inv_val.amount_sen(ln["variance"], costs.get(ln["item_id"], ln.get("unit_cost")))
-                            for ln in counted)
+    gain, loss = _gain_loss(_estimate(_opname_specs(sess, lines, {"id": None}), lines, costs))
+    limit = await opname_approval.limit_idr(sess["outlet_id"])
     return {"counted_items": len(counted), "total_items": len(lines),
             "variance_items": sum(1 for ln in counted if abs(ln["variance"]) >= 0.001),
             "gain_value": cents_to_float(gain), "loss_value": cents_to_float(loss),
-            "net_value": cents_to_float(gain - loss), "large": opname_check.large_lines(lines, costs)}
+            "net_value": cents_to_float(gain - loss), "large": opname_check.large_lines(lines, costs),
+            "abs_value": cents_to_float(gain + loss), "approval_limit_idr": limit,
+            "needs_approval": opname_approval.needs_approval(gain + loss, limit),
+            "unpriced": [ln.get("item_name") or ln["item_id"] for ln in counted
+                         if abs(ln["variance"]) >= 0.001 and not (costs.get(ln["item_id"]) or ln.get("unit_cost"))],
+            "pending_waste": await opname_approval.pending_waste(sess["outlet_id"], [ln["item_id"] for ln in counted])}
+
+
+def _estimate(specs: list[tuple[str, dict]], lines: list[dict], costs: dict[str, float]) -> list[int]:
+    """Nilai (sen, bertanda) tiap mutasi selisih pada harga rata-rata terkini — dasar batas pengesahan M-187."""
+    fallback = {ln["item_id"]: ln.get("unit_cost") for ln in lines}
+    return [inv_val.amount_sen(sp["qty"], costs.get(iid) or fallback.get(iid)) for iid, sp in specs]
 
 
 def _require_confirmed(large: list[dict], confirmed: set[str]) -> None:
@@ -978,11 +1012,54 @@ async def cancel_opname(id_: str, *, user: dict, reason: Optional[str] = None) -
         message="Sesi opname ini sudah diajukan atau dibatalkan orang lain. Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="opname_session", entity_id=id_, action="cancel",
                     before={"status": "in_progress"}, after={"status": "cancelled"}, reason=reason)
-    return _opname_view(after)
+    return await _opname_view(after)
+
+
+async def book_opname(cur: dict, lines: list[dict], specs: list[tuple[str, dict]], *, user: dict, extra=None) -> dict:
+    """Bukukan selisih opname (mutasi + jurnal, satu transaksi) → field dokumen. Dipakai pengajuan di bawah batas dan
+    pengesahan. `extra()` = tulisan lain dalam transaksi yang sama (mis. pemberitahuan lewat outbox)."""
+    async def _write():
+        movs = await inv_val.record_movements([sp for _, sp in specs])
+        val: dict = {}
+        for (iid, _), m in zip(specs, movs):
+            val[iid] = (val.get(iid, (0, 0))[0] + m["total_cost_sen"], m["unit_cost"])
+        out_lines = []
+        for ln in lines:
+            if ln["item_id"] in val:
+                v, uc = val[ln["item_id"]]
+                ln = {**ln, "unit_cost": uc, **dual("variance_value", v)}
+            elif ln.get("counted_qty") is not None:
+                ln = {**ln, **dual("variance_value", 0)}
+            out_lines.append(ln)
+        # per mutasi: batch +/− pada item yang sama tetap muncul di dua arah jurnal
+        gain, loss = _gain_loss(m["total_cost_sen"] for m in movs)
+        posted = {**cur, "lines": out_lines, **dual("total_variance_value", gain - loss),
+                  **dual("variance_gain_value", gain), **dual("variance_loss_value", loss)}
+        try:
+            je = await journal_service.post_for_opname(posted, user_id=user["id"])
+        except BaseException:
+            if not tx_active():
+                await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+            raise
+        await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+        if extra:
+            await extra()
+        return movs, posted, je
+    movs, posted, je = await run_in_transaction(_write)
+    return {"lines": posted["lines"], **_variance_fields(posted["variance_gain_value_sen"], posted["variance_loss_value_sen"]),
+            "journal_entry_id": (je or {}).get("id"), "movement_ids": [m["id"] for m in movs],
+            "posted_at": _now(), "posted_by": user["id"]}
+
+
+def _variance_fields(gain: int, loss: int) -> dict:
+    return {**dual("total_variance_value", gain - loss), **dual("variance_gain_value", gain),
+            **dual("variance_loss_value", loss), **dual("variance_abs_value", gain + loss)}
 
 
 async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[str] = ()) -> dict:
-    """Bukukan selisih opname. `confirmed_item_ids` = barang berselisih besar yang sudah dipastikan benar (M-189)."""
+    """Ajukan hitungan. Nilai mutlak selisih sampai batas (`opname_approval_idr`) langsung dibukukan; di atasnya menunggu
+    disahkan manajer gudang dan stok belum berubah (M-187). `confirmed_item_ids` = barang berselisih besar yang sudah
+    dipastikan benar (M-189)."""
     db = get_db()
     confirmed = set(confirmed_item_ids)
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
@@ -990,53 +1067,36 @@ async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[st
         raise NotFoundError("Opname")
     if sess["status"] != "in_progress":
         raise ConflictError(_OPNAME_CLOSED)
-    from services._period import derive_period_from_date, assert_period_unlocked
-    p = derive_period_from_date(sess["opname_date"])
-    if p:
-        await assert_period_unlocked(p, action="submit stock opname")
+    await opname_approval.assert_period_open(sess, "submit stock opname")
+    limit = await opname_approval.limit_idr(sess["outlet_id"])
     counted_ids = [ln["item_id"] for ln in sess["lines"] if ln.get("counted_qty") is not None]
     async with stock_lock(db, sess["outlet_id"], counted_ids):
         done: dict = {}
-        async with claimed("opname_sessions", id_, "in_progress", "submitting", "submitted", done_fields=done,
+        async with claimed("opname_sessions", id_, "in_progress", "submitting", OpnameStatus.POSTED, done_fields=done,
                            message="Opname sudah disubmit oleh proses lain") as cur:
+            await opname_approval.assert_not_counted_elsewhere(cur)
             lines, costs = await _lines_at_submit(cur)
             large = opname_check.large_lines(lines, costs)
             _require_confirmed(large, confirmed)
             sure = {r["item_id"] for r in large}
             lines = [{**ln, "variance_confirmed_by": user["id"]} if ln["item_id"] in sure else ln for ln in lines]
             specs = _opname_specs(cur, lines, user)
-
-            async def _write():
-                movs = await inv_val.record_movements([sp for _, sp in specs])
-                val: dict = {}
-                for (iid, _), m in zip(specs, movs):
-                    val[iid] = (val.get(iid, (0, 0))[0] + m["total_cost_sen"], m["unit_cost"])
-                out_lines = []
-                for ln in lines:
-                    if ln["item_id"] in val:
-                        v, uc = val[ln["item_id"]]
-                        ln = {**ln, "unit_cost": uc, **dual("variance_value", v)}
-                    elif ln.get("counted_qty") is not None:
-                        ln = {**ln, **dual("variance_value", 0)}
-                    out_lines.append(ln)
-                # per mutasi: batch +/− pada item yang sama tetap muncul di dua arah jurnal
-                gain, loss = _gain_loss(m["total_cost_sen"] for m in movs)
-                posted = {**cur, "lines": out_lines, **dual("total_variance_value", gain - loss),
-                          **dual("variance_gain_value", gain), **dual("variance_loss_value", loss)}
-                try:
-                    je = await journal_service.post_for_opname(posted, user_id=user["id"])
-                except BaseException:
-                    if not tx_active():
-                        await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
-                    raise
-                await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
-                return movs, posted, je
-            movs, posted, je = await run_in_transaction(_write)
-            done.update({"submitted_at": _now(), "submitted_by": user["id"], "lines": posted["lines"],
-                         **dual("total_variance_value", posted["total_variance_value_sen"]),
-                         **dual("variance_gain_value", posted["variance_gain_value_sen"]),
-                         **dual("variance_loss_value", posted["variance_loss_value_sen"]),
-                         "journal_entry_id": (je or {}).get("id"), "movement_ids": [m["id"] for m in movs]})
+            gain, loss = _gain_loss(_estimate(specs, lines, costs))
+            waits = opname_approval.needs_approval(gain + loss, limit)
+            done.update({"submitted_at": _now(), "submitted_by": user["id"], "approval_limit_idr": limit,
+                         "rejected_reason": None, "approval_chain": [], "sod_user_ids": opname_approval.counters(cur, user)})
+            if waits:
+                # status akhir lain dari bawaan `claimed`: selisih dibekukan di baris, stok & jurnal belum disentuh
+                done.update({"status": OpnameStatus.AWAITING_APPROVAL, **_variance_fields(gain, loss), "lines": [
+                    {**ln, **dual("variance_value", inv_val.amount_sen(
+                        ln["variance"], costs.get(ln["item_id"]) or ln.get("unit_cost")))}
+                    if ln.get("counted_qty") is not None else ln for ln in lines]})
+            else:
+                await opname_approval.assert_fits_stock(cur, specs)
+                done.update(await book_opname(cur, lines, specs, user=user))
     await audit_log(user_id=user["id"], entity_type="opname", entity_id=id_, action="submit",
                     after={"large_variance_confirmed": large} if large else None)
-    return serialize(await db.opname_sessions.find_one({"id": id_}))
+    after = await db.opname_sessions.find_one({"id": id_})
+    if waits:
+        await opname_approval.ask_approvers(after, user)
+    return await _opname_view(after, user)

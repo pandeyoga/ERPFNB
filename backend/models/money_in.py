@@ -944,9 +944,22 @@ class StockTransferReceiveLineIn(BodyIn):
 
 
 class StockTransferReceiveIn(BodyIn):
-    """POST /api/inventory/transfers/{id}/receive — kosong = diterima penuh."""
+    """POST /api/inventory/transfers/{id}/receive — kosong = diterima penuh; kurang → `shortage_reason` wajib (M-197)."""
     lines: Optional[list[StockTransferReceiveLineIn]] = Field(None, max_length=500)
     notes: Optional[Text] = None
+    shortage_reason: Optional[Text] = None
+
+
+class ShortageFixLineIn(BodyIn):
+    line_index: Index
+    qty: NonNegQty
+
+
+class ShortageFixIn(BodyIn):
+    """POST /api/inventory/transfers/{id}/shortage/fix — barang kurang yang ketemu di toko tujuan / masih di toko asal."""
+    side: Literal["destination", "origin"]
+    lines: list[ShortageFixLineIn] = Field(default_factory=list, max_length=500)
+    reason: Optional[Text] = None
 
 
 # ───────────────────────────── Reservasi: DP ─────────────────────────────
