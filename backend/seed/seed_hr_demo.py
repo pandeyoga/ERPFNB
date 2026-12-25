@@ -92,8 +92,11 @@ async def seed_advances(db) -> int:
             await adv.submit_advance_for_approval(a["id"], user=users["maker"])
         if status in ("repaying", "settled"):
             await adv.approve_advance(a["id"], user=users["checker"])
+            # kasbon demo dari bulan lampau: disetujui pada hari dibayarnya (tanggal bayar tidak boleh mendahului persetujuan)
+            paid_on = _months_ago_date(months_back)
+            await db.employee_advances.update_one({"id": a["id"]}, {"$set": {"approved_at": f"{paid_on}T05:00:00+00:00"}})
             await advance_payout.disburse_advance(
-                a["id"], {"bank_account_id": bank["id"], "payment_date": _months_ago_date(months_back),
+                a["id"], {"bank_account_id": bank["id"], "payment_date": paid_on,
                           "low_funds_reason": "Data demo"}, user=users["payer"])
             # repaying: 1..(terms-1) cicilan lunas → sisa outstanding realistis; settled: semua lunas
             paid_n = terms if status == "settled" else random.randint(1, max(1, terms - 1))
