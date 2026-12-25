@@ -290,7 +290,8 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
         if emp["id"] == mine:       # baris sendiri yang tidak berubah dilewati, supaya berkas semua karyawan tetap bisa diimpor
             same = ("basic_salary_sen", "bpjs_enrolled", "ptkp_status", *(("npwp",) if row.get("npwp") else ()))
             if any(doc[k] != prev.get(k) for k in same) or any(c["amount_sen"] != prev_amt.get(c["code"], 0) for c in components):
-                errors.append(f"Baris {rn}: Ini gaji Anda sendiri, jadi harus diubah orang HR lain.")
+                no = await own_pay.own_denied("Ini gaji Anda sendiri, jadi harus diubah orang lain.", emp, user)
+                errors.append(f"Baris {rn}: {no}")
             continue
         await _store(emp, prev, doc, user)
         if prev:

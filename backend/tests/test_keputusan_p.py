@@ -889,6 +889,36 @@ def test_own_salary_cannot_be_changed_through_any_door(app, db):  # noqa: F811
     run(go())
 
 
+def test_own_pay_messages_name_people_who_can_really_change_it(app, db):  # noqa: F811
+    """hr.officer boleh mengisi Salary Master tetapi tidak data karyawan: pesannya menyebut orang yang izinnya cukup dan
+    tokonya mencakup karyawan itu."""
+    async def go():
+        u = await base(db)
+        await add_employee(db, "e-2", bank_account_no="111")
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"user_id": None}})
+        await link(app, u, "hrm", "e-2")
+        far = await add_user(db, "jauh", u["hrm"]["role_ids"], outlets=["o-2"])            # manajer HR toko lain
+        body = {"bank_account_no": "999"}
+        said = await _denied(app, u["hrm"], "PATCH", "/api/master/employees/e-2", body)
+        assert "Minta Administrator atau Orang hrm2" in said and "HR lain" not in said, said
+        for key in ("hr", "hr2"):
+            assert (await call(app, "PATCH", "/api/master/employees/e-2", body, user=u[key])).status_code == 403
+        assert (await call(app, "PATCH", "/api/master/employees/e-2", body, user=far)).status_code in (403, 404)
+        await ok(app, "PATCH", "/api/master/employees/e-2", body, user=u["hrm2"])
+        await db.employees.update_one({"id": "e-2"}, {"$set": {"user_id": None, "email": "hrm@contoh.com"}})      # tertaut lewat email
+        said = await _denied(app, u["hrm"], "PATCH", "/api/master/employees/e-1", {"user_id": u["hrm"]["id"]})
+        assert "sudah tertaut" in said and "Minta Administrator atau Orang hrm2" in said, said
+        # Salary Master: staf HR juga bisa; lebih dari tiga orang diringkas
+        said = await _denied(app, u["hrm"], "PUT", "/api/hr/salary-master/e-2", {"basic_salary": 9_000_000})
+        assert "Orang hr" in said and "atau 1 orang lain" in said and "Orang jauh" not in said, said
+        await ok(app, "PUT", "/api/hr/salary-master/e-2", {"basic_salary": 6_000_000}, user=u["hr"])
+        # tidak ada orang lain yang berizin: arahkan ke pemberian izinnya, bukan menyebut nama kosong
+        await db.users.update_many({"id": {"$ne": u["hrm"]["id"]}}, {"$set": {"status": "inactive"}})
+        said = await _denied(app, u["hrm"], "PATCH", "/api/master/employees/e-2", {"npwp": "0123456789012000"})
+        assert "Belum ada orang lain" in said and "Admin › Pengguna" in said, said
+    run(go())
+
+
 def test_salary_changes_are_audited_with_old_new_and_who(app, db):  # noqa: F811
     async def go():
         from services import hr_service

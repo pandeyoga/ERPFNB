@@ -93,8 +93,8 @@ class ServiceChargeCalcIn(BodyIn):
     notes: Optional[Text] = None
 
 
-class ServiceChargePostIn(BodyIn):
-    """Posting service charge: `confirm_incomplete` = pengguna sadar bulannya belum lengkap (M-363)."""
+class StaffPayPostIn(BodyIn):
+    """Posting service charge & insentif: `confirm_incomplete` = pengguna sadar bulannya belum lengkap (M-363)."""
     confirm_incomplete: bool = False
 
 

@@ -4,11 +4,12 @@ pengecualian `finance.sod.override`). Yang ditolak kembali ke HR beserta alasann
 """
 from __future__ import annotations
 
+import calendar
 from typing import Awaitable, Callable, Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, release_claim, short_lock
-from core.clock import date_label, period_label
+from core.clock import date_label, period_label, today_str
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float
@@ -56,6 +57,36 @@ async def sales_changed(period: str, *, outlet_id: Optional[str], label: str, th
     return None
 
 
+async def incomplete_month(period: str, outlet_id: Optional[str]) -> list[str]:
+    """M-363: alasan hitungan toko ini (None = semua toko) kemungkinan belum lengkap bila diposting sekarang (kosong = aman).
+    Satu aturan untuk service charge dan insentif: memperingatkan, bukan menahan (`confirm_incomplete`)."""
+    crit, recount = {"outlet": outlet_id or None, "month": period}, "lalu minta HR menghitung ulang."
+    last_day = calendar.monthrange(int(period[:4]), int(period[5:7]))[1]
+    out: list[str] = []
+    if today_str() <= f"{period}-{last_day:02d}":
+        rows = await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, projection={"_id": 0, "sales_date": 1}, **crit)
+        dates = sorted({x["sales_date"] for x in rows if x.get("sales_date")})
+        last = f", terakhir {date_label(dates[-1])}" if dates else ""
+        out.append(f"{period_label(period)} belum selesai: penjualan tervalidasi baru {len(dates)} dari {last_day} hari{last}. "
+                   f"Penjualan sesudahnya tidak ikut dihitung. Tunggu sampai bulannya selesai, {recount}")
+    waiting = await outlet_reads.count_awaiting_validation(**crit)
+    if waiting:
+        out.append(f"{waiting} laporan penjualan bulan ini masih menunggu validasi Finance dan belum ikut dihitung. Tunggu sampai "
+                   f"divalidasi, {recount}")
+    return out
+
+
+def confirm_incomplete(kind: str, warnings: list[str], confirmed: bool, *, user: dict) -> Optional[dict]:
+    """Memposting walau belum lengkap = keputusan sadar: tanpa `confirmed` ditolak, dengan `confirmed` → siapa, kapan, dan apa
+    yang sudah diperingatkan (disimpan sebagai `incomplete_confirm`). None = lengkap."""
+    if not warnings:
+        return None
+    if not confirmed:
+        raise ConflictError(" ".join(warnings), code={"service_charge": "SERVICE_CHARGE_INCOMPLETE",
+                                                      "incentive_run": "INCENTIVE_INCOMPLETE"}[kind])
+    return {"by": user["id"], "at": _now(), "reasons": warnings}
+
+
 async def load(kind: str, doc_id: str) -> dict:
     coll, label, _ = KINDS[kind]
     d = await get_db()[coll].find_one({"id": doc_id, "deleted_at": None})
@@ -65,7 +96,9 @@ async def load(kind: str, doc_id: str) -> dict:
 
 
 async def tell_finance(kind: str, doc: dict, *, actor: dict, body: str) -> None:
+    """`doc` = hasil baca get_run/get_service_charge: yang payroll-nya sudah lewat langsung disebut di kabarnya."""
     _, label, tab = KINDS[kind]
+    body = " ".join(filter(None, (body, doc.get("post_blocked"))))
     await tell_holders(APPROVE_PERM, title=f"Perlu persetujuan: {label} {doc.get('doc_no') or ''}".rstrip(), body=body,
                        link=f"/finance/staff-pay?tab={tab}", source_type=kind, source_id=doc["id"],
                        outlet_id=doc.get("outlet_id"), skip={actor["id"]})

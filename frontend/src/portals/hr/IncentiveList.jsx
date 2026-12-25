@@ -32,7 +32,7 @@ import { fmtQty, fmtRp, periodJakarta, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-import { StaffPayActions, StaffPayCancel, StaffPayStatus, WorkflowButton } from "./ServiceChargeList";
+import { StaffPayActions, StaffPayCancel, StaffPayNotes, StaffPayStatus, WorkflowButton, tellCalculated } from "./ServiceChargeList";
 
 import { fetchAll } from "@/lib/api";
 
@@ -219,6 +219,8 @@ function SchemeFormDialog({ scheme, onClose, employees, outlets, onSaved }) {
     if (!form.code || !form.name) return toast.error("Isi kode dan nama skema");
     if (form.scope_type === "outlet" && !form.scope_id) return toast.error("Pilih outlet");
     if (!form.employee_ids.length) return toast.error("Pilih paling sedikit satu karyawan penerima");
+    if (form.rule_type === "pct_of_sales" && toRate(form.pct) <= 0) return toast.error("Persen dari penjualan harus lebih dari 0, mis. 2,5");
+    if (form.rule_type === "flat_per_target" && !(Number(form.flat_amount) > 0)) return toast.error("Nominal flat harus lebih dari Rp 0");
     let rule_data = {};
     if (form.rule_type === "pct_of_sales") rule_data = { pct: toRate(form.pct) };
     if (form.rule_type === "flat_per_target") rule_data = {
@@ -371,11 +373,11 @@ function RunCalcDialog({ open, onOpenChange, schemes, onCalculated }) {
     if (!form.scheme_id) return toast.error("Pilih scheme");
     setSubmitting(true);
     try {
-      await api.post("/hr/incentive-runs/calculate", {
+      const res = await api.post("/hr/incentive-runs/calculate", {
         scheme_id: form.scheme_id, period: form.period,
       });
-      toast.success("Incentive dihitung");
       await onCalculated();
+      await tellCalculated(unwrap(res), "insentif");
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -442,21 +444,7 @@ function RunDetailDialog({ runId, open, onOpenChange, onChanged }) {
         <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {!data ? (<LoadingState rows={5} />) : (
           <div className="space-y-3">
-            {data.approve_blocked && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-held">
-                {data.approve_blocked}
-              </p>
-            )}
-            {data.cancel_reason && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-cancelled">
-                Dibatalkan sesudah diposting: {data.cancel_reason}
-              </p>
-            )}
-            {data.reject_reason && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-rejected">
-                Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.
-              </p>
-            )}
+            <StaffPayNotes data={data} testPrefix="hr-inc-detail" />
             <div className="grid grid-cols-2 gap-3">
               <CompactStatCard size="sm" label="Dasar penjualan" value={fmtRp(data.base_sales)} testId="hr-inc-detail-base" />
               <CompactStatCard size="sm" label="Total insentif" value={fmtRp(data.total_amount)} tone="success" testId="hr-inc-detail-total" />

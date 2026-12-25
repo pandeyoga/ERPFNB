@@ -97,7 +97,7 @@ test("Karyawan: gaji, rekening, dan akun login milik sendiri terkunci dan tidak 
   fireEvent.click((await screen.findAllByTestId("master-edit-a"))[0]);
   ["bank_account_no", "npwp", "join_date", "end_date"].forEach((k) => expect(screen.getByTestId(`master-field-${k}`)).toBeDisabled());
   expect(screen.getByTestId("master-field-phone")).toBeEnabled();
-  expect(screen.getByTestId("master-dialog")).toHaveTextContent("diubah orang HR lain");
+  expect(screen.getByTestId("master-dialog")).toHaveTextContent("diubah manajer HR lain atau admin");
   expect(screen.queryByTestId("master-delete-a")).toBeNull();
   fireEvent.click(screen.getByTestId("master-form-cancel"));
   fireEvent.click(screen.getAllByTestId("master-edit-b")[0]);

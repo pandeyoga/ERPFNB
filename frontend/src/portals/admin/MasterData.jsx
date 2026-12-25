@@ -499,7 +499,7 @@ async function deleteRow(entity, row, refresh) {
 
 const isRequired = (f, form) => Boolean(f.required || (f.requiredWhenActive && form.active !== false));
 
-// Data karyawan milik sendiri: gaji, pajak, rekening, dan tautan akunnya diubah orang HR lain (server menolak juga, OWN_PAY_CHANGE)
+// Data karyawan milik sendiri: gaji, pajak, rekening, dan tautan akunnya diubah orang lain (server menolak juga, OWN_PAY_CHANGE)
 const OWN_LOCKED = ["user_id", "nik", "npwp", "bpjs_number", "bank_name", "bank_account_no", "bank_account_name", "join_date",
   "end_date", "status"];
 const isMine = (entity, row, user) => entity === "employees" && Boolean(user?.id) && row?.account_summary?.user_id === user.id;
@@ -572,7 +572,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
           <DialogTitle>{isNew ? `Tambah ${schema.singular}` : `Edit ${schema.singular}`}</DialogTitle>
           <DialogDescription>
             Kolom bertanda <span className="text-destructive">*</span> wajib diisi.
-            {mine && " Ini data Anda sendiri: isian pajak, rekening, tanggal kerja, dan akun login diubah orang HR lain."}
+            {mine && " Ini data Anda sendiri: isian pajak, rekening, tanggal kerja, dan akun login diubah manajer HR lain atau admin."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

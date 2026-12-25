@@ -50,9 +50,21 @@ async def _assert_scheme_rate(payload: dict) -> None:
     rates = [data.get("pct")] if payload.get("rule_type", "pct_of_sales") == "pct_of_sales" else \
         [t.get("pct") for t in data.get("tiers") or []]
     top = max((float(r or 0) for r in rates), default=0)
+    _assert_worth_something(payload.get("rule_type", "pct_of_sales"), data, top)
     if top > cap:
         raise ValidationError(f"Insentif {_pct(top)} melebihi {shown}. Turunkan persennya, atau minta pemilik mengganti batasnya "
                               "di Admin › Business Rules › Control limits.", field="rule_data.pct")
+
+
+def _assert_worth_something(rule_type: str, data: dict, top: float) -> None:
+    """Skema yang nilainya selalu Rp 0 hampir pasti salah isi, jadi tidak disimpan. `top` = persen tertingginya."""
+    worth = lambda v: (legacy_to_cents(v or 0) or 0) > 0  # noqa: E731
+    if rule_type == "pct_of_sales" and top <= 0:
+        raise ValidationError("Persen dari penjualan harus lebih dari 0, mis. 2,5.", field="rule_data.pct")
+    if rule_type == "flat_per_target" and not worth(data.get("flat_amount")):
+        raise ValidationError("Nominal flat harus lebih dari Rp 0.", field="rule_data.flat_amount")
+    if rule_type == "tiered_sales" and top <= 0 and not any(worth(t.get("flat")) for t in data.get("tiers") or []):
+        raise ValidationError("Isi persen atau nominal di paling sedikit satu jenjang.", field="rule_data.tiers")
 
 
 async def _assert_within_limit(run: dict) -> None:
@@ -225,7 +237,10 @@ async def get_run(run_id: str) -> dict:
         raise NotFoundError("Incentive run tidak ditemukan")
     outlet = await db.outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1})
     held = await _sales_block(d) if d.get("status") in ("calculated", "approved") else None
-    return {**serialize(d), "outlet_name": (outlet or {}).get("name"), "approve_blocked": held}
+    ahead = d.get("status") in PENDING_STATUSES and d.get("allocations")       # masih akan diposting: apa yang menunggu di depan
+    return {**serialize(d), "outlet_name": (outlet or {}).get("name"), "approve_blocked": held,
+            "post_warnings": await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id")) if ahead else [],
+            "post_blocked": await _payroll_block(d) if ahead else None}
 
 
 async def calculate_incentive(payload: dict, *, user: dict) -> dict:
@@ -383,6 +398,14 @@ async def _sales_block(d: dict) -> Optional[str]:
         now_sen=await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=d["period"], outlet=outlet_id))
 
 
+async def _payroll_block(d: dict) -> Optional[str]:
+    """Mengapa insentif ini tidak bisa lagi ikut payroll: payroll toko penerimanya sudah disetujui atau diposting."""
+    from services._hr.service_charge import payroll_block_reason
+    ids = [a["employee_id"] for a in d.get("allocations") or [] if a.get("employee_id")]
+    outlets = [e.get("outlet_id") async for e in get_db().employees.find({"id": {"$in": ids}}, {"outlet_id": 1})]
+    return await payroll_block_reason(get_db(), d["period"], outlets, "Insentif") if outlets else None
+
+
 async def _assert_payable(d: dict) -> None:
     """Diperiksa lagi saat disetujui & dibukukan: penjualan yang berubah (M-462), hitungan lama (sebelum ada batas), dan batas
     yang sudah diturunkan."""
@@ -410,7 +433,7 @@ async def reject_incentive(run_id: str, *, user: dict, reason: Optional[str]) ->
     return await get_run(run_id)
 
 
-async def post_incentive(run_id: str, *, user: dict) -> dict:
+async def post_incentive(run_id: str, *, user: dict, confirm_incomplete: bool = False) -> dict:
     db = get_db()
     d = await db.incentive_runs.find_one({"id": run_id, "deleted_at": None})
     if not d:
@@ -418,13 +441,13 @@ async def post_incentive(run_id: str, *, user: dict) -> dict:
     if d["status"] != "approved":
         raise ValidationError(moved_on("Insentif ini", staff_pay_approval.on_screen(d["status"]), "tidak bisa diposting"))
     await enforce_sod("incentive_run", d, user, action="post")
-    from services._hr.service_charge import assert_payroll_open
-    alloc_ids = [a["employee_id"] for a in d.get("allocations", []) if a.get("employee_id")]
-    outlets = [e.get("outlet_id") async for e in db.employees.find({"id": {"$in": alloc_ids}}, {"outlet_id": 1})]
     async with staff_pay_approval.sales_basis_lock(d["period"]):
-        if outlets:
-            await assert_payroll_open(db, d["period"], outlets, "Insentif")
-        await _assert_payable(d)
+        blocked = await _payroll_block(d)
+        if blocked:
+            raise ValidationError(blocked)
+        await _assert_payable(d)            # sebelum pertanyaan "belum lengkap": yang ini tidak punya pilihan lanjut
+        warnings = await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id"))
+        sure = staff_pay_approval.confirm_incomplete("incentive_run", warnings, confirm_incomplete, user=user)
         if not await db.incentive_runs.find_one_and_update(
                 {"id": run_id, "status": "approved", "calculated_at": d.get("calculated_at")},
                 {"$set": {"status": "posting", "updated_at": _now()}}):
@@ -445,9 +468,11 @@ async def post_incentive(run_id: str, *, user: dict) -> dict:
         ),
         "updated_at": _now(),
     }
+    if sure:
+        update["incomplete_confirm"] = sure
     await db.incentive_runs.update_one({"id": run_id}, {"$set": update})
-    await audit_log(user_id=user["id"], entity_type="incentive_run",
-                    entity_id=run_id, action="post")
+    await audit_log(user_id=user["id"], entity_type="incentive_run", entity_id=run_id, action="post",
+                    reason=f"Tetap diposting: {' '.join(warnings)}" if warnings else None)
     return await get_run(run_id)
 
 

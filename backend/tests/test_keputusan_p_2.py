@@ -763,3 +763,88 @@ def test_wrong_status_messages_use_the_words_on_screen(app, db):  # noqa: F811
         for r in (await call(app, "POST", f"{SC}/{s['id']}/post", user=u["fm"]), await call(app, "POST", f"{INC}/{i['id']}/post", user=u["fm"])):
             assert r.status_code == 400 and "berstatus Menunggu persetujuan" in msg(r), msg(r)
     run(go())
+
+
+# ───────────────────────────── uji ulang paket P: insentif sebelum bulan selesai, skema 0, payroll yang sudah lewat ─────
+
+def test_m365_posting_before_month_end_needs_the_same_confirmation_as_service_charge(app, db):  # noqa: F811
+    async def go():
+        import calendar
+
+        from core.clock import date_label, today_str
+        u = await team(db)
+        now, day = today_str()[:7], f"{today_str()[:7]}-01"
+        await sales(db, u, 1_000_000, 10_000_000, day=day)
+        s = (await scheme(app, u, 0.05)).json()["data"]
+        r = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": now}, user=u["hr"])
+        said = " ".join(r["post_warnings"])
+        assert r["post_blocked"] is None
+        n = calendar.monthrange(int(now[:4]), int(now[5:]))[1]
+        assert f"baru 1 dari {n} hari" in said and date_label(day) in said and "minta HR menghitung ulang" in said, said
+        await ok(app, "POST", f"{INC}/{r['id']}/approve", user=u["fm"])
+        no = await call(app, "POST", f"{INC}/{r['id']}/post", user=u["fm"])
+        assert no.status_code == 409 and _code(no) == "INCENTIVE_INCOMPLETE" and msg(no) == said, no.text
+        assert await db.journal_entries.count_documents({"source_type": "incentive"}) == 0
+        # satu aturan: service charge toko & bulan yang sama memakai kalimat yang sama
+        await ok(app, "PUT", WD, days_body(period=now, e_1=1, e_2=1, e_3=1, e_4=1), user=u["om"])
+        c = await ok(app, "POST", f"{SC}/calculate", {**SC_CALC, "period": now}, user=u["hr"])
+        assert c["post_warnings"] == r["post_warnings"]
+        # "Tetap posting" tidak melewati penjualan yang berubah
+        await db.incentive_runs.update_one({"id": r["id"]}, {"$set": {"base_sales": 9_000_000, "base_sales_sen": 900_000_000}})
+        held = await call(app, "POST", f"{INC}/{r['id']}/post", {"confirm_incomplete": True}, user=u["fm"])
+        assert held.status_code == 409 and _code(held) == "SALES_BASIS_CHANGED", held.text
+        await db.incentive_runs.update_one({"id": r["id"]}, {"$set": {"base_sales": 10_000_000, "base_sales_sen": 1_000_000_000}})
+        await ok(app, "POST", f"{INC}/{r['id']}/post", {"confirm_incomplete": True}, user=u["fm"])
+        doc = await db.incentive_runs.find_one({"id": r["id"]})
+        assert doc["incomplete_confirm"]["by"] == u["fm"]["id"] and doc["incomplete_confirm"]["reasons"] == r["post_warnings"]
+        log = await db.audit_log.find_one({"entity_type": "incentive_run", "entity_id": r["id"], "action": "post"})
+        assert said in log["reason"] and await expense(db) == 50_000_000
+    run(go())
+
+
+def test_m365_scheme_worth_nothing_is_refused(app, db):  # noqa: F811
+    async def go():
+        u = await team(db)
+        flat = {"rule_type": "flat_per_target", "target_sales": 1_000_000}
+        for code, kw, said in (("NOL", {"pct": 0}, "Persen dari penjualan harus lebih dari 0"),
+                               ("RATA", {**flat, "flat_amount": 0}, "Nominal flat harus lebih dari Rp 0"),
+                               ("JENJANG", {"rule_type": "tiered_sales", "tiers": [{"min_sales": 0, "pct": 0}]}, "jenjang")):
+            r = await scheme(app, u, code=code, **kw)
+            assert r.status_code == 400 and said in msg(r), r.text
+        assert await db.incentive_schemes.count_documents({}) == 0
+        ada = await scheme(app, u, code="ADA", rule_type="tiered_sales",       # jenjang bawah 0% = belum mencapai target
+                           tiers=[{"min_sales": 0, "pct": 0}, {"min_sales": 5_000_000, "pct": 0.02}])
+        assert ada.status_code == 200, ada.text
+        # skema 0% yang telanjur ada tetap bisa dimatikan, tetapi tidak dihidupkan lagi sebelum persennya diisi
+        s = (await scheme(app, u, 0.01, code="LAMA")).json()["data"]
+        url = f"/api/hr/incentive-schemes/{s['id']}"
+        r = await call(app, "PATCH", url, {"rule_data": {"pct": 0}}, user=u["hr"])
+        assert r.status_code == 400 and "lebih dari 0" in msg(r)
+        await db.incentive_schemes.update_one({"id": s["id"]}, {"$set": {"rule_data": {"pct": 0}}})
+        await ok(app, "PATCH", url, {"active": False}, user=u["hr"])
+        assert (await call(app, "PATCH", url, {"active": True}, user=u["hr"])).status_code == 400
+        await ok(app, "PATCH", url, {"active": True, "rule_data": {"pct": 0.01}}, user=u["hr"])
+    run(go())
+
+
+def test_m365_says_payroll_has_passed_when_calculating_not_only_when_posting(app, db):  # noqa: F811
+    """INC-2026-12-X32422: payroll bulan itu sudah diputuskan, jadi HR dan keuangan tahu sebelum menyetujui."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        s = (await scheme(app, u, 0.05)).json()["data"]
+        calc = lambda: ok(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": P}, user=u["hr"])  # noqa: E731
+        pay = await draft_payroll(app, db, u)
+        await ok(app, "POST", f"/api/hr/payroll/{pay['id']}/approve", {}, user=u["hrm2"])
+        r = await calc()
+        assert pay["doc_no"] in r["post_blocked"] and "Batalkan payroll itu" in r["post_blocked"], r["post_blocked"]
+        await ok(app, "POST", f"/api/hr/payroll/{pay['id']}/post", {"confirm_unposted_variable": True}, user=u["hrm2"])
+        r = await calc()
+        assert "sudah diposting" in r["post_blocked"] and "Minta Finance membayar" in r["post_blocked"]
+        kabar = [n["body"] async for n in db.notifications.find({"user_id": u["fm"]["id"], "source_id": r["id"]})]
+        assert any(r["post_blocked"] in b for b in kabar), kabar
+        assert (await ok(app, "GET", f"{INC}/{r['id']}", user=u["fm"]))["post_blocked"] == r["post_blocked"]
+        await ok(app, "POST", f"{INC}/{r['id']}/approve", user=u["fm"])          # tetap bisa disetujui: dasar Payment-nya
+        no = await call(app, "POST", f"{INC}/{r['id']}/post", {"confirm_incomplete": True}, user=u["fm"])
+        assert no.status_code == 400 and msg(no) == r["post_blocked"], no.text
+    run(go())
