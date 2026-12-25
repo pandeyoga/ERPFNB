@@ -27,7 +27,7 @@ import { useAuth } from "@/lib/auth";
 import { canOpenPath, hasPerm } from "@/lib/unifiedNav";
 import { SiteMessagesNotice } from "../SiteMessages";
 import { cancelDescription } from "../ReservationListPkg/constants";
-import { guestMessageToast } from "../ReservationListPkg/GuestMessage";
+import { toastStatusChanged } from "../ReservationListPkg/GuestMessage";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -250,7 +250,7 @@ export default function CRMHub() {
     setActionLoading(true);
     try {
       const { data } = await api.post(`/reservations/${id}/status`, { status, reason });
-      toast.success(`Reservasi → ${STATUS_CONFIG[status]?.label}`, guestMessageToast(data?.data));
+      toastStatusChanged(`Reservasi → ${STATUS_CONFIG[status]?.label}`, status, data?.data);
       await loadReservations();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengubah status");

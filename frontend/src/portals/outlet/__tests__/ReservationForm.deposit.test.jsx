@@ -1,21 +1,25 @@
 /** DP reservasi berstatus Lunas (UAT M-264): cara bayar wajib dan tujuan uangnya terlihat — dulu tersimpan tanpa metode dan
  * dibukukan ke Kas di Tangan. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import ReservationForm from "../ReservationForm";
 import DepositPanel from "../ReservationListPkg/DepositPanel";
 
 const mockPost = jest.fn();
 const mockPatch = jest.fn();
+const mockGet = jest.fn();
+const mockPut = jest.fn();
+let mockParams = {};
 jest.mock("@/lib/api", () => ({
-  __esModule: true, default: { get: jest.fn(), post: (...a) => mockPost(...a), patch: (...a) => mockPatch(...a) },
+  __esModule: true, default: { get: (...a) => mockGet(...a), put: (...a) => mockPut(...a), post: (...a) => mockPost(...a), patch: (...a) => mockPatch(...a) },
 }));
-jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useParams: () => ({}) }), { virtual: true });
+jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useParams: () => mockParams }), { virtual: true });
 jest.mock("../OutletScopeContext", () => {
   const ctx = { outletId: "o-1", scopedOutlets: [{ id: "o-1", name: "Toko A" }] };
   return { useOutletScopeCtx: () => ctx };
 });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: () => null }));
-jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), warning: jest.fn() } }));
 jest.mock("@/components/ui/select", () => {
   const React = require("react");
   const walk = (nodes, out) => {
@@ -39,7 +43,7 @@ jest.mock("@/components/ui/select", () => {
 
 const set = (id, value) => fireEvent.change(screen.getByTestId(id), { target: { value } });
 
-beforeEach(() => { jest.clearAllMocks(); mockPost.mockResolvedValue({ data: {} }); mockPatch.mockResolvedValue({ data: { data: {} } }); });
+beforeEach(() => { jest.clearAllMocks(); mockParams = {}; mockPost.mockResolvedValue({ data: {} }); mockPatch.mockResolvedValue({ data: { data: {} } }); });
 
 test("Buat Reservasi: DP lunas tanpa metode tidak terkirim; sesudah dipilih tujuan uang terlihat dan terkirim", async () => {
   const { container } = render(<ReservationForm />);
@@ -70,4 +74,21 @@ test("panel DP: Tandai DP Lunas menunggu metode dipilih", async () => {
   expect(screen.getByTestId("dp-method-target")).toHaveTextContent("Kas di Tangan");
   fireEvent.click(screen.getByTestId("btn-save-dp"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+});
+
+test("Edit: kabar ke tamu yang gagal menjadi peringatan; perubahan yang bukan urusan tamu tetap biasa (S2)", async () => {
+  mockParams = { id: "r-1" };
+  const saved = { id: "r-1", outlet_id: "o-1", reservation_date: "2099-01-10", reservation_time: "19:00", pax: 2, customer_name: "Sari",
+    customer_phone: "0812", deposit_status: "none", guest_message: { id: "m-1", event: "received", status: "failed", error: "Kuota habis." } };
+  mockGet.mockResolvedValue({ data: { success: true, data: saved } });
+  mockPut.mockResolvedValue({ data: { data: saved } });
+  render(<ReservationForm />);
+  await waitFor(() => expect(screen.getByTestId("reservation-form-time")).toHaveValue("19:00"));
+  fireEvent.submit(screen.getByTestId("reservation-form"));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Reservasi diperbarui", { description: undefined }));
+  expect(toast.warning).not.toHaveBeenCalled();
+  mockPut.mockResolvedValue({ data: { data: { ...saved, guest_message: { ...saved.guest_message, id: "m-2", event: "changed" } } } });
+  fireEvent.submit(screen.getByTestId("reservation-form"));
+  await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Reservasi diperbarui", expect.objectContaining({
+    description: "Kabar perubahan gagal terkirim. Kuota habis. Hubungi tamunya langsung. Nomornya 0812." })));
 });

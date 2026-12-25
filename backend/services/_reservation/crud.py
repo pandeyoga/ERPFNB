@@ -314,9 +314,7 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
     dep_from = updates.pop("_dep_from", None)
     if dep_from is not None:
         flt["deposit_status"] = dep_from  # DP tidak berubah (diterima) di antara baca & tulis
-    # M-258: tamu dikabari bila tanggal, jam, atau jumlah tamunya benar-benar berubah
-    moved = any(k in updates and updates[k] != cur.get(k) for k in ("reservation_date", "reservation_time", "pax"))
-    msg = await guest.new_message("changed") if moved and cur.get("status") not in ("cancelled", "completed", "no_show") else None
+    msg = await guest.message_for_update(cur, updates)      # M-258
     if msg:
         updates["guest_message"] = msg
 
@@ -332,16 +330,31 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
     return await get_reservation(reservation_id)
 
 
-async def delete_reservation(reservation_id: str, *, user_id: str) -> bool:
+_DP_HELD = ("paid", "refund_pending", "receiving", "applying", "refunding", "forfeiting")
+
+
+async def delete_reservation(reservation_id: str, *, user_id: str) -> dict:
     """L-18: reservasi dengan DP yang masih menjadi kewajiban (lunas / menunggu pengembalian) tidak bisa dihapus —
-    kembalikan atau nyatakan hangus dulu (dulu terhapus begitu saja, uang muka pelanggan hilang dari catatan)."""
+    kembalikan atau nyatakan hangus dulu (dulu terhapus begitu saja, uang muka pelanggan hilang dari catatan).
+
+    → {"guest_message"}: kabar pembatalan ke tamu dan hasil kirimnya; None bila tamu tidak perlu dikabari (R3)."""
     db = get_db()
-    res = await db.reservations.update_one(
-        {"id": reservation_id, "deleted_at": None, "deposit_status": {"$nin": ["paid", "refund_pending", "receiving", "applying",
-                                                           "refunding", "forfeiting"]}},
-        {"$set": {"deleted_at": _now(), "updated_by": user_id}},
-    )
-    if not res.matched_count and await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 1}):
+    cur = await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 0}) or {}
+    msg = await guest.message_for_delete(cur)
+
+    async def _write():
+        res = await db.reservations.update_one(
+            {"id": reservation_id, "deleted_at": None, "status": cur.get("status"),
+             "deposit_status": {"$nin": list(_DP_HELD)}},
+            {"$set": {"deleted_at": _now(), "updated_by": user_id, **({"guest_message": msg} if msg else {})}})
+        return res, await guest.enqueue_message(reservation_id, msg) if msg and res.matched_count else []
+    res, keys = await (run_in_transaction(_write) if msg else _write())
+    left = None if res.matched_count else await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 0, "deposit_status": 1})
+    if left:
         from core.exceptions import ConflictError
-        raise ConflictError("Reservasi ber-DP lunas tidak bisa dihapus — kembalikan DP atau nyatakan hangus dulu")
-    return True
+        raise ConflictError("Reservasi ber-DP lunas tidak bisa dihapus — kembalikan DP atau nyatakan hangus dulu"
+                            if left.get("deposit_status") in _DP_HELD else
+                            "Reservasi ini baru saja berubah. Muat ulang halaman, lalu coba lagi.")
+    await outbox.flush(keys)
+    now = await db.reservations.find_one({"id": reservation_id}, {"_id": 0, "guest_message": 1}) or {}
+    return {"guest_message": now.get("guest_message") if msg else None}
