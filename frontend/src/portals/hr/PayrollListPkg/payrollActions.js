@@ -21,9 +21,17 @@ export const payrollOutletName = (cycle, outlets) => (cycle?.outlet_id
   ? outlets.find((o) => o.id === cycle.outlet_id)?.name || "Toko lain" : "Semua toko");
 
 /** @returns data payroll terbaru, atau null bila pengguna tidak jadi. */
-export async function runPayrollAction(cycle, action, outletName) {
+export async function runPayrollAction({ id }, action, outletName) {
   const t = TEXT[action];
-  const url = `/hr/payroll/${cycle.id}/${action}`;
+  const url = `/hr/payroll/${id}/${action}`;
+  const cycle = unwrap(await api.get(`/hr/payroll/${id}`));     // baris daftar tidak memuat peringatannya
+  if (cycle.negative_pay?.length) {       // server menolak juga (PAYROLL_NEGATIVE_PAY); di sini sebabnya disebut sebelum bertanya
+    await confirmDialog({
+      title: "Ada gaji bersih yang minus", description: cycle.negative_pay.map((r) => r.message).join("\n\n"), destructive: false,
+      confirmText: "Mengerti", cancelText: null, testId: "hr-payroll-negative-dialog",
+    });
+    return null;
+  }
   if (!(await confirmDialog({
     title: t.title,
     description: [

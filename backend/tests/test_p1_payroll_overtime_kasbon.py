@@ -184,7 +184,8 @@ async def _advance(principal: float, terms: int, advance_date: str) -> dict:
 
 def test_overdue_installments_caught_up_oldest_first(standalone):
     """A3-14 / E-54: kasbon dengan jadwal mulai Sep, payroll pertama baru Nov → Sep+Okt+Nov dipotong (dulu hanya Nov,
-    Sep/Okt menggantung selamanya). Sisa gaji tidak cukup → tertua dulu, sisanya peringatan & dipotong bulan depan."""
+    Sep/Okt menggantung selamanya). Sisa gaji tidak cukup → tertua dulu; cicilan terakhir dipotong sebesar sisa gaji, sisanya
+    peringatan & dipotong bulan depan."""
     from services._hr_payroll.cycle import approve_payroll, create_payroll, post_payroll
 
     async def go():
@@ -205,12 +206,14 @@ def test_overdue_installments_caught_up_oldest_first(standalone):
 
     p, a1, a2, e54 = run(go())
     lines = _line(p)["advance_lines"]
-    assert [(x["period"], x["amount"]) for x in lines] == [("2026-09", 300_000), ("2026-09", 3_000_000)]
-    assert a1["status"] == "repaying" and [s["paid"] for s in a1["schedule"]] == [True, False, False]
-    assert any("melebihi gaji bersih" in w for w in p["warnings"])
+    assert [(x["period"], x["amount"]) for x in lines] == [("2026-09", 300_000), ("2026-09", 3_000_000), ("2026-10", 160_000)]
+    assert _line(p)["take_home"] == 0
+    assert a1["status"] == "repaying" and [(s["period"], s["amount"], s["paid"]) for s in a1["schedule"]] == [
+        ("2026-09", 300_000, True), ("2026-10", 160_000, True), ("2026-11", 300_000, False), ("2026-12", 140_000, False)]
+    assert any("tetap terutang" in w for w in p["warnings"])
     assert any("jatuh tempo bulan sebelumnya" in w for w in p["warnings"])
     assert [s.get("paid", False) for s in a2["schedule"]] == [True, False, False]
-    assert e54 == 4          # sisa jatuh tempo yang tidak muat gaji (Okt/Nov × 2) — dilaporkan, bukan hilang
+    assert e54 == 3          # sisa jatuh tempo yang tidak muat gaji (Nov; Okt/Nov) — dilaporkan, bukan hilang
 
 
 def test_overdue_installments_all_deducted_when_salary_allows(standalone):

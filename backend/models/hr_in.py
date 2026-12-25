@@ -35,6 +35,8 @@ def _blank_none(v):
 Period = Annotated[Optional[Annotated[str, StringConstraints(strict=True, strip_whitespace=True,
                                                              pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]],
                    BeforeValidator(_blank_none), Field(description="Periode YYYY-MM")]
+# Bulan YYYY-MM; teks kosong = dikosongkan (null berarti tidak dikirim)
+MonthOrBlank = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, pattern=r"^(\d{4}-(0[1-9]|1[0-2]))?$")]
 LongText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=5000)]
 WorkDays = Annotated[float, Field(ge=0, le=31, strict=True, allow_inf_nan=False)]
 
@@ -179,6 +181,8 @@ class SalaryMasterIn(BodyIn):
     basic_salary: Optional[Money] = None
     components: Optional[list[SalaryComponentIn]] = Field(None, max_length=50)
     bpjs_enrolled: Optional[bool] = Field(None, strict=True)
+    bpjs_start_period: Optional[MonthOrBlank] = None      # bulan pertama & terakhir iuran; "" = hapus
+    bpjs_end_period: Optional[MonthOrBlank] = None
     ptkp_status: Optional[Short] = None       # dicek terhadap PTKP_BY_STATUS di service
     npwp: Optional[Short] = None
     notes: Optional[Text] = None
