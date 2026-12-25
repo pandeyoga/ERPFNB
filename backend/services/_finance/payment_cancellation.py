@@ -196,13 +196,18 @@ async def _reverse_money(doc: dict, je: dict, user: dict) -> dict:
         return await reverse_journal(je["id"], user=user, reason=reason, allow_sources=("payment_request", "payment_run"))
     bank = next(ln for ln in je["lines"] if read_cents(ln, "cr"))
     sen = read_cents(doc, "amount")
+    # baris biaya milik Payment ini (memo "‹nomor PAY›: …", `payment_runs._post_run_jes`): akun & toko baliknya sama persis
+    cost = next((ln for ln in je["lines"] if str(ln.get("memo") or "").startswith(f"{doc['doc_no']}:")), None)
+    if not cost or read_cents(cost, "dr") != sen:
+        raise ConflictError(f"Baris {doc['doc_no']} tidak ditemukan di jurnal {je.get('doc_no')}, jadi tidak bisa dibatalkan "
+                            "otomatis. Hubungi admin sistem")
+    dims = ("coa_id", "dim_outlet", "dim_vendor", "dim_employee")
+    memo = f"{doc['doc_no']} dibatalkan"
     return await journal_service._post_journal(  # type: ignore[attr-defined]
         entry_date=today_str(), description=f"{reason} (bagian dari {je.get('doc_no')})", source_type=ENTITY,
-        source_id=doc["id"], user_id=user["id"], dim_outlet=doc.get("outlet_id"), lines=[
-            {"coa_id": bank["coa_id"], "dr_sen": sen, "cr_sen": 0, "memo": f"{doc['doc_no']} dibatalkan"},
-            {"coa_id": doc["gl_debit_id"], "dr_sen": 0, "cr_sen": sen, "memo": f"{doc['doc_no']} dibatalkan",
-             "dim_vendor": doc.get("payee_id") if doc.get("payee_type") == "vendor" else None,
-             "dim_employee": doc.get("payee_id") if doc.get("payee_type") == "employee" else None}])
+        source_id=doc["id"], user_id=user["id"], dim_outlet=je.get("outlet_id"), lines=[
+            {**{k: bank.get(k) for k in dims}, "dr_sen": sen, "cr_sen": 0, "memo": memo},
+            {**{k: cost.get(k) for k in dims}, "dr_sen": 0, "cr_sen": sen, "memo": memo}])
 
 
 async def _write_cancellation(doc: dict, je: dict, user: dict, note: Optional[str]) -> list[str]:

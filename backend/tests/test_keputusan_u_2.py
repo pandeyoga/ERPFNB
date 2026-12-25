@@ -211,6 +211,11 @@ def test_m467_payment_run_member_only_its_own_share(app, db):
         batch = await db.journal_entries.find_one({"source_type": "payment_run", "source_id": r["id"]})
         assert not batch.get("reversed")
         part = await db.journal_entries.find_one({"source_type": ET, "source_id": a["id"]})
+        def dims(je, side, sen):
+            return next((ln["coa_id"], ln.get("dim_outlet"), ln.get("dim_vendor")) for ln in je["lines"] if ln.get(side) == sen)
+        assert dims(part, "cr", 2_000_000) == dims(batch, "dr", 2_000_000)      # akun, toko & supplier sama dengan aslinya
+        assert dims(part, "cr", 2_000_000)[1:] == ("o-1", "v-1")
+        assert dims(part, "dr", 2_000_000) == dims(batch, "cr", batch["total_cr"])
         assert part["total_dr"] == 2_000_000 and (await pay_doc(db, a["id"]))["cancellation_je_id"] == part["id"]
 
         s = await create_session_from_rows(bank_account_id=acc["id"], filename="m.csv", user=u["staff"], rows=[
