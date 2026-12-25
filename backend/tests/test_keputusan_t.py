@@ -9,7 +9,6 @@ import pytest
 from core.clock import date_label, today_str
 from tests.inprocess_api import client, fresh_db, make_user, run
 from tests.race import race, yield_db_ops
-from tests.staff_days import validated_sales
 from tests.test_uat_a import PNG, TOKO, _draf, _hitung, _pesan
 
 FM = ["finance.sales.validate", "finance.sales.reopen", "finance.journal_entry.read"]
@@ -188,12 +187,11 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
 
             # penjualan yang dibayar transfer, dengan service charge
             trf = await kirim("/api/master/payment-methods", satu, {"code": "TRF", "name": "Transfer", "type": "transfer"})
-            ds = await kirim("/api/outlet/daily-sales/draft", o["toko"], {
-                "outlet_id": "o-1", "sales_date": today_str(), "service_charge": 5_000, "tax_amount": 0, "transaction_count": 1,
-                "channels": [{"channel": "dine_in", "gross": 100_000, "discount": 0, "net": 100_000}],
-                "revenue_buckets": [{"bucket": "food", "amount": 100_000}],
-                "payment_breakdown": [{"payment_method_id": trf["id"], "amount": 105_000}]})
-            sid = ds["id"]
+            jual = {"sales_date": today_str(), "service_charge": 5_000, "tax_amount": 0, "transaction_count": 1,
+                    "channels": [{"channel": "dine_in", "gross": 100_000, "discount": 0, "net": 100_000}],
+                    "revenue_buckets": [{"bucket": "food", "amount": 100_000}],
+                    "payment_breakdown": [{"payment_method_id": trf["id"], "amount": 105_000}]}
+            sid = (await kirim("/api/outlet/daily-sales/draft", o["toko"], {"outlet_id": "o-1", **jual}))["id"]
             await _ajukan(c, o["toko"], sid)
             je_id = (await _sah(c, o["fin"], sid))["journal_entry_id"]
 
@@ -216,17 +214,17 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
             await coba("refund")
             await credit_note_service.void_note(nota["id"], user=fm, reason="Uji")
 
-            hari = await c.put("/api/hr/workdays", headers=satu, json={            # M-362: hari kerja dikirim toko lebih dulu
-                "outlet_id": "o-1", "period": bulan, "submit": True, "rows": [{"employee_id": "e-o-1", "days": 1}]})
-            assert hari.status_code == 200, hari.text
+            from tests.staff_days import fill_days
+            await fill_days(bulan)                                            # hari kerja toko wajib diisi dulu (M-362)
             sc = await kirim("/api/hr/service-charges/calculate", satu, {"outlet_id": "o-1", "period": bulan})
             await kirim(f"/api/hr/service-charges/{sc['id']}/approve", dua)
             await kirim(f"/api/hr/service-charges/{sc['id']}/post", tiga, {"confirm_incomplete": True})
             await coba("service charge")
             await kirim(f"/api/hr/service-charges/{sc['id']}/cancel", tiga, {"reason": "Uji batal"})
 
-            await validated_sales(db, today_str(), 1_000_000, outlet_id="o-2",
-                                  **{k: {"id": f"u-{k}", "permissions": ["*"], "outlet_ids": ["*"]} for k in ("maker", "validator")})
+            lain = (await kirim("/api/outlet/daily-sales/draft", satu, {"outlet_id": "o-2", **jual}))["id"]
+            await _ajukan(c, satu, lain)
+            await _sah(c, dua, lain)
             await insentif("o-2")                       # insentif toko lain tidak menahan
             tetap = await db.daily_sales.find_one({"id": sid})
             balik = await db.journal_entries.count_documents({"source_type": "reversal", "source_id": je_id})
