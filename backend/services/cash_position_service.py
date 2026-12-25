@@ -1,13 +1,13 @@
-"""Phase 11B — Cash Position service.
+"""Cash Position: saldo kas & bank menurut PEMBUKUAN (M-005), hutang, runway, ramalan kas (M-002), uang tertahan (M-006).
 
-Manages liquid asset master (cash_accounts) + balance snapshots + aggregated
-position with projection (AP-out, AR-in) for the Owner Cockpit.
+Saldo resmi = `_finance/cash_balances.cash_rows` (buku besar), sama di semua layar. `cash_accounts` = saldo menurut bank yang
+diketik/diunggah tangan, hanya pembanding untuk rekening yang mutasinya tidak diunggah — bukan saldo yang dijumlahkan.
 """
 import csv
 import io
 import logging
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from fractions import Fraction
 from typing import Optional
 
@@ -19,12 +19,17 @@ from services._money.spec import mark as money_mark
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import days_ago_str, today_local
 from core.exceptions import NotFoundError, ValidationError
+from services import sales_days
+from services._finance import cash_balances
 from services.cache_service import cache_or_compute, cache_invalidate
+from services.held_money_service import held_money
 from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.cash_position")
 
 VALID_TYPES = ("bank", "petty_cash", "ewallet", "other")
+ESTIMATE_DAYS = 30        # ramalan kas: rata-rata penjualan N hari terakhir (M-002)
+ESTIMATE_MIN_DAYS = 7     # data penjualan kurang dari ini → tidak diperkirakan
 
 
 def _doc(extra: dict | None = None) -> dict:
@@ -95,15 +100,6 @@ async def list_accounts(
     return out
 
 
-async def active_cash_balance_sen() -> int:
-    """Σ saldo tercatat akun kas/bank aktif (sen) — snapshot posisi kas untuk briefing & digest."""
-    total = 0
-    async for a in get_db().cash_accounts.find({"deleted_at": None, "is_active": True},
-                                               {"_id": 0, "current_balance": 1, "current_balance_sen": 1}):
-        total += read_cents(a, "current_balance")
-    return total
-
-
 async def get_account(account_id: str) -> dict:
     db = get_db()
     row = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})
@@ -119,6 +115,7 @@ async def create_account(payload: dict, *, user: dict) -> dict:
     if payload.get("type") not in VALID_TYPES:
         raise ValidationError(
             f"Tipe akun harus salah satu: {', '.join(VALID_TYPES)}", field="type")
+    await _require_cash_coa(payload.get("linked_coa_id"))
     code = payload.get("code") or f"CA-{uuid.uuid4().hex[:6].upper()}"
     # Uniqueness on code
     if await db.cash_accounts.find_one({"code": code, "deleted_at": None}):
@@ -148,6 +145,13 @@ async def create_account(payload: dict, *, user: dict) -> dict:
     return serialize(rec)
 
 
+async def _require_cash_coa(coa_id: Optional[str]) -> None:
+    """Saldo menurut bank hanya bisa dibandingkan dengan akun kas/bank di pembukuan."""
+    from services.cashflow_service import _cash_coa_ids
+    if coa_id and coa_id not in await _cash_coa_ids():
+        raise ValidationError("Akun ini bukan akun kas atau bank. Pilih akun yang tampil di Cash Position", field="linked_coa_id")
+
+
 async def update_account(account_id: str, payload: dict, *, user: dict) -> dict:
     db = get_db()
     existing = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})
@@ -155,6 +159,7 @@ async def update_account(account_id: str, payload: dict, *, user: dict) -> dict:
         raise NotFoundError("Cash account tidak ditemukan")
     if "type" in payload and payload["type"] not in VALID_TYPES:
         raise ValidationError("Tipe akun invalid", field="type")
+    await _require_cash_coa(payload.get("linked_coa_id"))
     # Saldo tidak pernah lewat PATCH (→ update_balance); daftar kunci literal agar penulis uang terlacak (G17).
     update_fields = {k: payload[k] for k in ("name", "bank_name", "bank_account_no", "currency", "notes",
                                              "linked_coa_id", "is_active", "outlet_id", "brand_id", "type")
@@ -288,53 +293,47 @@ async def compute_position(
     brand_ids: Optional[list[str]] = None,
     scope_outlet_ids: Optional[list[str]] = None,
 ) -> dict:
-    """Net liquid cash + breakdown by type, with optional scope filters (`scope_outlet_ids` = lingkup pembaca)."""
+    """Saldo kas & bank menurut pembukuan + pembanding bank, hutang, runway. `scope_outlet_ids` = lingkup pembaca (None =
+    Group). Konteks brand/toko memuat barisnya + baris Pusat (tanpa toko)."""
+    from core.scope import brand_outlet_ids
     db = get_db()
-    q: dict = {"deleted_at": None, "is_active": True}
-    ors = await _scope_or(outlet_ids, brand_ids)
-    if ors:
-        q["$or"] = ors
+    wanted: Optional[set] = None
+    if outlet_ids or brand_ids:
+        wanted = {None, *(outlet_ids or [])}
+        for b in brand_ids or []:
+            wanted |= set(await brand_outlet_ids(b))
     if scope_outlet_ids is not None:
-        q["outlet_id"] = {"$in": list(scope_outlet_ids)}
-    accounts = await db.cash_accounts.find(q).to_list(None)
-
-    # B2 fix: pre-load all unique outlet IDs to avoid N+1 in loop below
-    _all_oids = list({a["outlet_id"] for a in accounts if a.get("outlet_id")})
-    _outlets_raw = await db.outlets.find({"id": {"$in": _all_oids}}, {"id": 1, "name": 1, "_id": 0}).to_list(len(_all_oids) + 1) if _all_oids else []
-    _outlet_map_cache: dict = {o["id"]: o for o in _outlets_raw}
+        wanted = set(scope_outlet_ids) if wanted is None else wanted & set(scope_outlet_ids)
+    rows = [r for r in await cash_balances.cash_rows() if wanted is None or r["outlet_id"] in wanted]
+    typed = [t for t in await list_accounts() if wanted is None or t.get("outlet_id") in wanted]
+    banks = await cash_balances.bank_comparison(rows, typed)
+    outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
 
     # P3/F7a (ADR-0012): saldo & total dijumlah dalam integer sen; respons rupiah (cents_to_float)
     rp = cents_to_float
-    by_type: dict = {t: {"total": 0, "count": 0, "accounts": []} for t in VALID_TYPES}
+    by_type: dict = {t: {"total": 0, "count": 0, "accounts": []} for t in ("bank", "cash", "petty_cash", "ewallet")}
     by_outlet: dict = {}
-    total = 0
-
-    for a in accounts:
-        bal = read_cents(a, "current_balance")
-        total += bal
-        t = a.get("type", "other")
-        if t not in by_type:
-            by_type[t] = {"total": 0, "count": 0, "accounts": []}
-        by_type[t]["total"] += bal
-        by_type[t]["count"] += 1
-        by_type[t]["accounts"].append({
-            "id": a["id"], "name": a.get("name"), "balance": rp(bal),
-            "last_updated_at": a.get("last_updated_at"),
+    total = sum(r["balance_sen"] for r in rows)
+    for r in rows:
+        grp = by_type.setdefault(r["type"], {"total": 0, "count": 0, "accounts": []})
+        grp["total"] += r["balance_sen"]
+        grp["count"] += 1
+        manual = next((t for t in typed if t.get("linked_coa_id") == r["coa_id"]
+                       and (not r["split"] or t.get("outlet_id") == r["outlet_id"])), None)
+        grp["accounts"].append({
+            **{k: r[k] for k in ("key", "coa_id", "gl_code", "name", "type", "bank_account_id", "outlet_id")},
+            "outlet_name": outlets.get(r["outlet_id"]), "balance": rp(r["balance_sen"]), "bank": banks.get(r["key"]),
+            "manual_account_id": (manual or {}).get("id"),
         })
-        oid = a.get("outlet_id")
-        if oid:
-            if oid not in by_outlet:
-                # B2 fix: outlets fetched lazily here (max 5 unique outlets in practice)
-                outlet = _outlet_map_cache.get(oid)
-                if outlet is None:
-                    outlet = await db.outlets.find_one({"id": oid}, {"name": 1})
-                    _outlet_map_cache[oid] = outlet
-                by_outlet[oid] = {"name": (outlet or {}).get("name", oid),
-                                  "total": 0, "count": 0}
-            by_outlet[oid]["total"] += bal
-            by_outlet[oid]["count"] += 1
+        if r["outlet_id"]:
+            o = by_outlet.setdefault(r["outlet_id"], {"name": outlets.get(r["outlet_id"]) or r["outlet_id"], "total": 0,
+                                                      "count": 0})
+            o["total"] += r["balance_sen"]
+            o["count"] += 1
     for grp in (*by_type.values(), *by_outlet.values()):
         grp["total"] = rp(grp["total"])
+    unlinked = [{k: t.get(k) for k in ("id", "code", "name", "type", "outlet_id", "outlet_name", "current_balance",
+                                       "last_updated_at")} for t in cash_balances.unlinked_accounts(rows, typed)]
 
     # AP exposure (unpaid ledger entries) — canonical store is `ap_ledgers` (field: balance)
     ap_q: dict = {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
@@ -364,17 +363,8 @@ async def compute_position(
         elif days_runway < 45:
             health = "amber"
 
-    # SSOT-10: reconcile manual cash balances against the GL (cash/bank COA from bank_accounts + gl_mapping)
-    from services.cashflow_service import _cash_coa_ids
-    gl_ids = await _cash_coa_ids()
-    gl_rows = await db.journal_entries.aggregate([
-        {"$match": {"status": "posted", "deleted_at": None}}, {"$unwind": "$lines"},
-        {"$match": {"lines.coa_id": {"$in": gl_ids}}},
-        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}}}]).to_list(1)
-    gl_cash = gl_rows[0]["dr"] - gl_rows[0]["cr"] if gl_rows else 0
     return {
-        "gl_cash_balance": rp(gl_cash),
-        "variance_manual_vs_gl": rp(total - gl_cash),
+        "gl_cash_balance": rp(total),       # = net_liquid_cash (M-005: saldo resmi hanya pembukuan)
         "net_liquid_cash": rp(total),
         "ap_exposure": rp(ap_total),
         "net_after_ap": rp(total - ap_total),
@@ -384,7 +374,9 @@ async def compute_position(
         "health": health,
         "by_type": by_type,
         "by_outlet": list(by_outlet.values()),
-        "account_count": len(accounts),
+        "account_count": len(rows),
+        "held_money": await held_money(outlet_ids=None if wanted is None else [o for o in wanted if o]),      # M-006
+        "unlinked": unlinked,               # saldo ketikan tanpa akun di pembukuan: ditampilkan, tidak dijumlahkan
         "computed_at": _now(),
     }
 
@@ -392,14 +384,15 @@ async def compute_position(
 @cache_or_compute("cash_projection", ttl_sec=60)
 async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = None,
                            brand_ids: Optional[list[str]] = None) -> dict:
-    """Proyeksi kas N hari: saldo sekarang − hutang per jatuh tempo − beban harian rata-rata (penjualan & piutang yang
-    akan masuk TIDAK dihitung).
+    """Ramalan kas N hari: saldo pembukuan sekarang − hutang per jatuh tempo − beban harian rata-rata + perkiraan penjualan
+    harian (rata-rata 30 hari terakhir). Piutang yang akan masuk TIDAK dihitung.
 
-    UAT M-001: hutang yang sudah lewat jatuh tempo (atau tanpa tanggal jatuh tempo) dianggap keluar hari ini — dulu ikut
-    `ap_total` tetapi tidak pernah memotong garis, sehingga kas tampak lebih aman. Beban harian dipotong N kali (mulai
-    besok), dulu N + 1.
-    M-063: saldo awal memakai saringan Brand/Toko yang sama dengan `compute_position` (hutang & beban harian tetap
-    tingkat Group, sama dengan kartunya)."""
+    UAT M-001: hutang yang sudah lewat jatuh tempo (atau tanpa tanggal jatuh tempo) dianggap keluar hari ini. Beban harian
+    & perkiraan penjualan dihitung mulai besok.
+    M-063: saldo awal memakai saringan Brand/Toko yang sama dengan `compute_position`; hutang, beban harian, dan perkiraan
+    penjualan tetap tingkat Group (kartunya juga), supaya uang masuk dan keluar sebanding.
+    M-002: `balance` = dengan perkiraan penjualan, `balance_no_sales` = tanpa. Perkiraan tanpa service charge & pajak, karena
+    keduanya hanya titipan yang nanti keluar lagi dan tidak ada di sisi uang keluar."""
     pos = await compute_position(outlet_ids=outlet_ids, brand_ids=brand_ids)
     db = get_db()
     # AP outflow projection by due_date
@@ -425,16 +418,21 @@ async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = 
     series = []
     start_c = to_cents(pos["net_liquid_cash"], rounding=HALF_UP)
     burn30_c = to_cents(pos.get("burn_30d", 0) or 0, rounding=HALF_UP)
-    running = start_c
+    inflow = await _sales_estimate(today)
+    sales_c, sales_days_n = inflow["total_sen"], inflow["days"] or 1
+    running = no_sales = start_c
     ap_cum = 0
     for i in range(days + 1):
         d = today + timedelta(days=i)
         ap_today = ap_buckets.get(d.isoformat(), 0)
         ap_cum += ap_today                                  # apply AP outflow
-        running = round_sen(Fraction(30 * (start_c - ap_cum) - burn30_c * i, 30))   # apply daily burn (mulai besok)
+        out_c = Fraction(30 * (start_c - ap_cum) - burn30_c * i, 30)   # apply daily burn (mulai besok)
+        no_sales, running = round_sen(out_c), round_sen(out_c + Fraction(sales_c * i, sales_days_n))
         series.append({
             "date": d.isoformat(),
             "balance": cents_to_float(running),
+            "balance_no_sales": cents_to_float(no_sales),
+            "sales_in": cents_to_float(prorate(sales_c, 1, sales_days_n)) if i else 0.0,
             "ap_outflow": cents_to_float(ap_today),
             "burn": cents_to_float(prorate(burn30_c, 1, 30)) if i else 0.0,
         })
@@ -446,6 +444,8 @@ async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = 
         "start_balance": pos["net_liquid_cash"],
         "end_balance": end_balance,
         "end_change": cents_to_float(end_c - start_c),
+        "end_balance_no_sales": cents_to_float(no_sales),
+        "sales_estimate": {k: v for k, v in inflow.items() if k != "total_sen"},
         "daily_burn": daily_burn,
         "ap_total": cents_to_float(sum(ap_buckets.values())),
         "ap_overdue": cents_to_float(overdue_c),
@@ -454,6 +454,22 @@ async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = 
         "health": pos["health"],
         "days_runway": pos["days_runway"],
     }
+
+
+async def _sales_estimate(today: date) -> dict:
+    """Rata-rata penjualan harian Group (tanpa service charge & pajak) dari 30 hari terakhir yang sudah lengkap dilaporkan.
+    `available` False = data kurang dari 7 hari, tidak diperkirakan. Hari tanpa penjualan ikut membagi rata-rata."""
+    days = await sales_days.load(None, today - timedelta(days=sales_days.MAX_LAG + ESTIMATE_DAYS), today)
+    end = days.last_complete(today) or today - timedelta(days=1)
+    window = [end - timedelta(days=i) for i in range(ESTIMATE_DAYS)]
+    first = min((d for d in window if days.total_sen(d) is not None), default=None)
+    total, reported = days.window(window[-1], end)
+    base = {"available": False, "daily": 0.0, "total_sen": 0, "days": 0, "reported_days": reported,
+            "min_days": ESTIMATE_MIN_DAYS, "date_from": first and first.isoformat(), "date_to": end.isoformat()}
+    if first is None or reported < ESTIMATE_MIN_DAYS or total <= 0:
+        return base
+    span = (end - first).days + 1
+    return {**base, "available": True, "total_sen": total, "days": span, "daily": cents_to_float(prorate(total, 1, span))}
 
 
 async def daily_snapshot_all(*, user_id: str = "system") -> dict:

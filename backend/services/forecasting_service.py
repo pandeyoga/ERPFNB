@@ -149,13 +149,13 @@ async def _load_daily_sales(
     outlet_id: Optional[str], brand_id: Optional[str],
     date_from: str, date_to: str,
 ) -> dict[str, float]:
-    """Return {date_iso: total_sales} for the given filters, only validated."""
+    """Return {date_iso: penjualan tanpa service charge & pajak (M-042)} for the given filters, only validated."""
     from services import outlet_reads
     out: dict[str, int] = {}   # ADR-0012: Σ per hari dalam integer sen, rupiah di akhir
     for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=date_from, date_to=date_to,
                                            outlet=outlet_id or None, brand=brand_id or None):
         day = d.get("sales_date")
-        out[day] = out.get(day, 0) + read_cents(d, "grand_total")
+        out[day] = out.get(day, 0) + outlet_reads.net_sales_sen(d)
     return {k: cents_to_float(v) for k, v in out.items()}
 
 

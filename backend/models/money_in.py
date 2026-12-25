@@ -724,6 +724,7 @@ class FundTransferIn(BodyIn):
     date: OptDate = None
     description: Optional[Text] = None
     reference: Optional[Code] = None
+    outlet_id: Optional[Id] = None      # toko yang menyetor (M-006); kosong = tidak ditentukan
     post_now: Optional[bool] = Field(None, strict=True)
     low_funds_reason: Optional[Text] = None          # M-019, bila langsung diposting dan saldo rekening kurang
 

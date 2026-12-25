@@ -71,7 +71,7 @@ async def outlet_home_summary(
     - If `outlet_id` provided but user has no access → 403
     """
     from core.clock import today_local
-    from core.security import scoped_outlet_ids
+    from core.security import get_user_permissions, scoped_outlet_ids
     # POS-14/DB-14: business date (Asia/Jakarta), not the server's UTC date
     today_str = today_local().isoformat()
     yesterday_str = (today_local() - timedelta(days=1)).isoformat()
@@ -104,8 +104,9 @@ async def outlet_home_summary(
             scope_outlet_ids = brand_scope
 
     from services import outlet_service
-    figures = await outlet_service.home_summary(scope_filter, single=bool(requested), today=today_str,
-                                                yesterday=yesterday_str)
+    perms = await get_user_permissions(user)
+    figures = await outlet_service.home_summary(scope_filter, single=bool(requested), today=today_str, yesterday=yesterday_str,
+                                                with_held=bool({"*", "outlet.manager", "finance.cash.read"} & perms))
 
     return ok_envelope({
         "today": today_str,

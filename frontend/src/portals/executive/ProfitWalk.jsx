@@ -16,6 +16,7 @@ import WaterfallChart from "@/components/shared/charts/WaterfallChart";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import OpnameNote from "@/components/shared/OpnameNote";
 import CompareNote, { signedPct } from "./CompareNote";
 import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -185,6 +186,7 @@ export default function ProfitWalk({ embedded = false }) {
       </div>
       <ScopeNote show={belowGroup} />
       <CompareNote info={compareInfo} />
+      <OpnameNote opname={data?.opname} />
     </>
   );
 
@@ -205,11 +207,11 @@ export default function ProfitWalk({ embedded = false }) {
                  delta={stageByLabel["Revenue"]?.delta_pct} deltaLabel="vs compare" />
         <KpiCard label="Gross Profit" value={fmtRp(summary.gross_profit || 0)} icon={BarChart3} color="aurora-2"
                  delta={stageByLabel["Gross Profit"]?.delta_pct}
-                 deltaLabel={summary.gp_margin_pct != null ? `${summary.gp_margin_pct}% margin` : "vs compare"} />
+                 deltaLabel={summary.gp_margin_pct != null ? `${summary.gp_margin_pct}% margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
         <KpiCard label="Net Profit" value={fmtRp(summary.net_profit || 0)} icon={TrendingUp}
                  color={(summary.net_profit || 0) >= 0 ? "aurora-4" : "destructive"}
                  delta={summary.net_delta_pct}
-                 deltaLabel={summary.net_margin_pct != null ? `${summary.net_margin_pct}% margin` : "vs compare"} />
+                 deltaLabel={summary.net_margin_pct != null ? `${summary.net_margin_pct}% margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
         <KpiCard label="Δ Net vs Compare"
                  value={summary.net_delta_pct != null ? signedPct(summary.net_delta_pct) : "—"}
                  icon={Sparkles} color={(summary.net_delta_pct || 0) >= 0 ? "aurora-4" : "destructive"}

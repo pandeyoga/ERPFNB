@@ -119,7 +119,9 @@ async def _cash_coa_ids() -> list[str]:
     try:
         from services import gl_mapping
         m = await gl_mapping.get_mapping()
-        ids.update(v for k, v in m.items() if k in ("cash_on_hand", "petty_cash", "bank_default") and v)
+        for k, v in m.items():      # termasuk akun kas kecil per toko (`petty_cash.<toko>` atau peta per toko)
+            if k.split(".")[0] in ("cash_on_hand", "petty_cash", "bank_default"):
+                ids.update(x for x in (v.values() if isinstance(v, dict) else [v]) if x)
     except Exception:  # noqa: BLE001
         pass
     return list(ids)

@@ -88,7 +88,7 @@ export default function DailySalesDetail() {
       title: `Tolak penjualan ${fmtRp(ds.grand_total || 0)}?`,
       description: "Toko diberi tahu beserta alasannya agar bisa memperbaiki dan mengajukan ulang.",
       label: "Alasan penolakan",
-      placeholder: "Mis: Total pembayaran tidak cocok dengan grand total…",
+      placeholder: "Mis: Total pembayaran tidak cocok dengan total diterima…",
       multiline: true,
       destructive: true,
       confirmText: "Tolak",
@@ -150,7 +150,7 @@ export default function DailySalesDetail() {
             { label: "Status", value: <StatusPill status={salesPillStatus(ds)} /> },
             { label: "Toko", value: outletName },
             { label: "Tanggal", value: fmtDate(ds.sales_date) },
-            { label: "Grand Total", numeric: true, value: fmtRp(ds.grand_total || 0) },
+            { label: "Total diterima", numeric: true, value: fmtRp(ds.grand_total || 0) },
             { label: "Jumlah transaksi", numeric: true, value: ds.transaction_count || 0 },
             { label: "Diajukan", value: ds.submitted_at ? fmtDateTime(ds.submitted_at) : "—" },
             { label: "Jurnal", hidden: !ds.journal_entry_id, value: ds.journal_entry_id && (

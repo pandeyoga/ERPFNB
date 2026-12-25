@@ -20,6 +20,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import KpiCard from "@/components/shared/KpiCard";
+import OpnameNote from "@/components/shared/OpnameNote";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { downloadCsv } from "@/lib/csv";
 import { toast } from "sonner";
@@ -106,6 +107,7 @@ function normalizeData(raw) {
     // bukan total bulan yang bisa sudah memuat jurnal akhir bulan (mis. payroll).
     compare: cmp.previous || {},
     base: cmp.current || {},
+    opname: raw.opname || null,      // M-030: toko yang belum opname → laba belum final
     compareInfo: { label: cmp.label, partial: !!cmp.partial, comparable: !!cmp.comparable, note: cmp.note, cogsNote: cmp.cogs_note || null },
   };
 }
@@ -146,7 +148,8 @@ export default function ProfitLoss() {
     const rows = ["revenue", "cogs", "expense"].flatMap(sec =>
       (data.sections[sec] || []).map(r => [sec, r.code, r.name, toSen(r.amount)]));
     downloadCsv(withScopeTag(`PL-${period}.csv`, fileTag), ["Section", "Code", "Name", "Amount"], [
-      ...rows, ["", "", "Gross Profit", data.totals.gross_profit], ["", "", "Net Income", data.totals.net_income]]);
+      ...rows, ["", "", "Gross Profit", data.totals.gross_profit], ["", "", "Net Income", data.totals.net_income],
+      ...(data.opname?.final === false ? [["", "", `${data.opname.badge}. ${data.opname.note}`, ""]] : [])]);
   }
 
   const hasAnyData = data && (
@@ -185,11 +188,12 @@ export default function ProfitLoss() {
           <div data-testid="pl-summary-cards" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <PlKpi label="Revenue" field="revenue" data={data} testId="pl-kpi-revenue" />
             <PlKpi label="Gross Profit" field="gross_profit" data={data}
-              hint={`Margin ${data.totals.gross_margin_pct}%`} testId="pl-kpi-gross-profit" />
+              hint={data.opname?.final === false ? data.opname.badge : `Margin ${data.totals.gross_margin_pct}%`} testId="pl-kpi-gross-profit" />
             <PlKpi label="Operating Expense" field="expense" data={data} invertDelta testId="pl-kpi-expense" />
             <PlKpi label="Net Income" field="net_income" data={data}
-              hint={`Margin ${data.totals.net_margin_pct}%`} testId="pl-kpi-net-income" />
+              hint={data.opname?.final === false ? data.opname.badge : `Margin ${data.totals.net_margin_pct}%`} testId="pl-kpi-net-income" />
           </div>
+          <OpnameNote opname={data.opname} />
           {(data.compareInfo.partial || data.compareInfo.note) && (
             <p className="text-xs text-muted-foreground" data-testid="pl-compare-note">
               {data.compareInfo.note

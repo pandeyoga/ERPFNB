@@ -5,7 +5,7 @@ from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import allocate, cents_to_float, prorate, read_cents
 from services import outlet_reads, procurement_reads
-from services._finance import reads as finance_reads
+from services._finance import reads as finance_reads, store_results
 
 from services._reports_analytics._common import (
     SUPPORTED_DIMENSIONS, SUPPORTED_METRICS, _dim_value,
@@ -83,8 +83,8 @@ async def report_builder(
     # Build aggregation result per dim_tuple
     agg: dict[tuple, dict[str, float]] = {}
 
-    # ---- Sales / transaction_count (laporan harian) ----
-    if any(m in metrics for m in ("sales", "transaction_count")):
+    # ---- transaction_count (laporan harian) ----
+    if "transaction_count" in metrics:
         for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_from or None,
                                                date_to=period_to or None, outlet=list(outlet_ids) if outlet_ids else None,
                                                brand=list(brand_ids) if brand_ids else None):
@@ -95,7 +95,6 @@ async def report_builder(
             month = (d.get("sales_date") or "")[:7]
             dim_key = tuple(_dim_value(dim, d.get("outlet_id"), brand_id, None, None, month) for dim in dimensions)
             row = agg.setdefault(dim_key, {})
-            row["sales"] = row.get("sales", 0) + read_cents(d, "grand_total")
             row["transaction_count"] = row.get("transaction_count", 0.0) + float(d.get("transaction_count", 0) or 0)
 
     def _category(item_id: Any) -> Any:
@@ -176,37 +175,33 @@ async def report_builder(
                 r = agg.setdefault(dim_key, {})
                 r["po_count"] = r.get("po_count", 0.0) + 1
 
-    # ---- COGS / Gross Profit (JE side) ---- laba kotor = pendapatan bersih − HPP di buku besar, sama dengan Laba Rugi
-    # (dulu memakai total laporan harian yang masih memuat pajak & service charge)
-    if any(m in metrics for m in ("cogs", "gross_profit")):
-        pl_type = {c["id"]: c["type"] async for c in db.chart_of_accounts.find(
-            {"type": {"$in": ["cogs", "revenue"] if "gross_profit" in metrics else ["cogs"]}, "is_postable": True,
-             "deleted_at": None}, {"_id": 0, "id": 1, "type": 1})}
-        if pl_type:
-            for je in await finance_reads.find_posted_journals(date_from=period_from or None, date_to=period_to or None):
-                month = (je.get("entry_date") or je.get("period") or "")[:7]
-                for ln in je.get("lines", []):
-                    kind = pl_type.get(ln.get("coa_id"))
-                    amount = (read_cents(ln, "dr") - read_cents(ln, "cr")) * (-1 if kind == "revenue" else 1) if kind else 0
-                    if amount == 0:
-                        continue
-                    outlet_id = ln.get("dim_outlet")
-                    if outlet_ids and outlet_id not in outlet_ids:
-                        continue
-                    outlet = outlets_map.get(outlet_id)
-                    brand_id = (outlet or {}).get("brand_id") or ln.get("dim_brand")
-                    if brand_ids and brand_id not in brand_ids:
-                        continue
-                    dim_key = tuple(_dim_value(dim, outlet_id, brand_id, None, None, month) for dim in dimensions)
-                    r = agg.setdefault(dim_key, {})
-                    r[kind] = r.get(kind, 0) + amount
+    # ---- Revenue / COGS / Gross Profit ---- satu sumber dengan Laba Rugi (M-042): revenue tanpa service charge & pajak
+    opname = None
+    if any(m in metrics for m in ("sales", "cogs", "gross_profit")):
+        def _brand(outlet_id: Any, own: Any = None) -> Any:
+            return (outlets_map.get(outlet_id) or {}).get("brand_id") or own
+
+        rows = [r for r in await store_results.pl_rows(period_from or None, period_to or None)
+                if (not outlet_ids or r["outlet_id"] in outlet_ids)
+                and (not brand_ids or _brand(r["outlet_id"], r["brand_id"]) in brand_ids)]
+        for r in rows:
+            dim_key = tuple(_dim_value(dim, r["outlet_id"], _brand(r["outlet_id"], r["brand_id"]), None, None, r["month"])
+                            for dim in dimensions)
+            row, kind = agg.setdefault(dim_key, {}), "sales" if r["section"] == "revenue" else "cogs"
+            row[kind] = row.get(kind, 0) + r["amount"]
+        if "cogs" in metrics or "gross_profit" in metrics:      # M-030: laba toko yang belum opname bukan angka final
+            opname = await store_results.opname_note(period_from or "0000-01-01", period_to or "9999-12-31", rows=rows)
+            for o in opname["outlets"]:
+                for month in o["months"]:
+                    agg.setdefault(tuple(_dim_value(dim, o["id"], _brand(o["id"]), None, None, month)
+                                         for dim in dimensions), {})["opname_pending"] = True
 
     # Compute derived gross_profit & finalize
     rows_out: list[dict[str, Any]] = []
     grand_totals: dict[str, float] = {m: 0 if m in MONEY_METRICS else 0.0 for m in metrics}
     for dim_key, vals in agg.items():
         if "gross_profit" in metrics:
-            vals["gross_profit"] = vals.get("revenue", 0) - vals.get("cogs", 0)
+            vals["gross_profit"] = vals.get("sales", 0) - vals.get("cogs", 0)
         # Extract only requested metrics
         out_row: dict[str, Any] = {}
         for i, dim in enumerate(dimensions):
@@ -233,6 +228,8 @@ async def report_builder(
                 v = round(vals.get(m, 0.0), 2)
                 out_row[m] = v
                 grand_totals[m] += v
+        if vals.get("opname_pending"):
+            out_row["opname_pending"] = True
         rows_out.append(out_row)
 
     # Sort
@@ -252,6 +249,7 @@ async def report_builder(
         "totals": {m: cents_to_float(grand_totals[m]) if m in MONEY_METRICS else round(grand_totals.get(m, 0), 2)
                    for m in metrics},
         "row_count": len(rows_out),
+        "opname": opname,
         "config": {
             "dimensions": dimensions,
             "metrics": metrics,

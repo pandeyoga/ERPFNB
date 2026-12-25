@@ -18,7 +18,7 @@ const ownerHomeTour = {
     {
       target: "[data-testid='owner-kpi-row']",
       title: "KPI Summary",
-      content: "KPI kritis harian: **Sales Hari Ini**, **Cash Total**, **Pending Approvals**, **Anomalies**. Klik untuk drill-down.",
+      content: "KPI kritis harian: **Saldo kas & bank** (menurut pembukuan), **Revenue MTD**, **AP 7 Hari**, **Anomali**. Klik untuk drill-down.",
       placement: "bottom",
     },
     {
@@ -40,12 +40,12 @@ const ownerHomeTour = {
 // ─── Owner Cash Position ─────────────────────────────────────────────────
 const ownerCashPositionTour = {
   name: "Cash Position",
-  description: "Lihat posisi kas total group dan proyeksi ke depan.",
+  description: "Lihat saldo kas group menurut pembukuan dan ramalan ke depan.",
   steps: [
     {
       target: "[data-testid='cash-position-page']",
       title: "Cash Position",
-      content: "Posisi **kas group** secara real-time: Bank + Petty Cash semua outlet. Monitor apakah ada cash crunch dalam waktu dekat.",
+      content: "**Saldo kas group** menurut pembukuan: bank, kas di tangan, dan petty cash semua toko. Uang toko yang terlalu lama belum masuk bank diberi peringatan.",
       placement: "top",
       disableBeacon: true,
       variant: "hero",
@@ -53,13 +53,13 @@ const ownerCashPositionTour = {
     {
       target: "[data-testid='cash-kpi-strip']",
       title: "Komposisi Kas",
-      content: "\u2022 **Bank** — saldo rekening perusahaan\n\u2022 **Petty Cash** — kas kecil di tiap outlet\n\u2022 **E-Wallet** — GoPay/OVO/QRIS business\n\nTotal otomatis diupdate dari payment + daily close.",
+      content: "\u2022 **Bank** — saldo rekening di pembukuan; di bawahnya saldo menurut bank dan selisihnya\n\u2022 **Kas di tangan** — uang tunai toko yang belum disetor\n\u2022 **Petty Cash** — kas kecil di tiap outlet\n\u2022 **E-Wallet** — GoPay/OVO/QRIS business\n\nTotal berubah setiap ada jurnal yang diposting.",
       placement: "bottom",
     },
     {
       target: "[data-testid='cash-kpi-runway']",
-      title: "Proyeksi Kas",
-      content: "Proyeksi arus kas berdasarkan **AP jatuh tempo** dan **penerimaan expected**. Flag merah = potensi cash crunch dalam 7 hari.",
+      title: "Runway",
+      content: "Berapa hari kas cukup untuk beban harian **bila tidak ada penjualan**. Merah = kurang dari 14 hari. Ramalan dengan perkiraan penjualan ada di grafik di bawahnya.",
       placement: "bottom",
       variant: "tip",
     },

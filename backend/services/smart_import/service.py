@@ -349,7 +349,7 @@ async def _resolve(b: dict, ex: dict, user: dict, *, exclude_batch: Optional[str
                                                   "import_managed": bool(ds.get("import_managed"))} if ds else None)})
         if recap["paid"] and abs(recap["paid"] - recap["grand_total"]) > max(1000, 0.01 * recap["grand_total"]):
             issues.append({"level": "warning", "row": None, "pesan": f"{d} {days[-1]['outlet']}: total pembayaran {_rp(recap['paid'])} ≠ "
-                                                                     f"grand total {_rp(recap['grand_total'])}"})
+                                                                     f"total diterima {_rp(recap['grand_total'])}"})
     dup_count = sum(1 for t in txs if t["dup"])
     if dup_count:
         issues.append({"level": "info", "row": None, "pesan": f"{dup_count} transaksi duplikat/kemungkinan ganda tidak akan dihitung"})

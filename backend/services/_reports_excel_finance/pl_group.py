@@ -125,6 +125,9 @@ async def generate_pl_group_excel(
         subtitle_parts.append(f"Brand: {brand_name} (semua toko)")
     else:
         subtitle_parts.append("Outlet: Konsolidasi")
+    late = [p for p in months if not pl_per_month[p]["opname"]["final"]]      # M-030
+    if late:
+        subtitle_parts.append(f"{pl_per_month[late[0]]['opname']['badge']} ({', '.join(late)})")
     
     current_row = add_report_header(
         ws,

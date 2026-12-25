@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
-from services import journal_service, petty_cash_rules, upload_service, urgent_purchase_accounts
+from services import journal_service, outlet_reads, petty_cash_rules, upload_service, urgent_purchase_accounts
 from utils.rupiah import rp
 from core.clock import now_iso as _now
 
@@ -329,7 +329,7 @@ def _check_submittable(s: dict, *, grand_total: Optional[float], no_sales: bool,
     # Validate payment vs grand total balance — P3/F3: persis dalam sen (dulu toleransi Rp 1 → kas harian bisa selisih)
     pay_c = sum(read_cents(p, "amount") for p in s.get("payment_breakdown") or [])
     if pay_c != grand_c:
-        raise ValidationError(f"Total pembayaran ({_rp(pay_c)}) tidak cocok dengan grand total ({_rp(grand_c)})")
+        raise ValidationError(f"Total pembayaran ({_rp(pay_c)}) tidak cocok dengan total diterima ({_rp(grand_c)})")
 
 
 async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[float] = None, no_sales: bool = False,
@@ -1082,18 +1082,21 @@ _DS_STATUS_RANK = {"draft": 0, "pending_validation": 1, "validated": 2}   # stat
 
 
 def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional[dict]:
-    """Kartu penjualan beranda: satu toko → dokumen itu; agregat → jumlah grand total + status terburuk."""
+    """Kartu penjualan beranda: satu toko → dokumen itu; agregat → jumlah + status terburuk. `net_sales` = penjualan tanpa
+    service charge & pajak (M-042), `grand_total` = total diterima dari tamu."""
     if not docs:
         return None
     if single:
         ds = docs[0]
         card = {"id": ds.get("id"), "outlet_id": ds.get("outlet_id"),
+                "net_sales": cents_to_float(outlet_reads.net_sales_sen(ds)),
                 "grand_total": cents_to_float(read_cents(ds, "grand_total")), "status": ds.get("status") or "draft"}
         if with_count:
             card["transaction_count"] = int(ds.get("transaction_count") or ds.get("covers") or 0)
         return card
     statuses = [d.get("status") for d in docs if d.get("status")]
     card = {"id": None, "outlet_id": None,  # agregat tidak punya satu id
+            "net_sales": cents_to_float(sum(outlet_reads.net_sales_sen(d) for d in docs)),
             "grand_total": cents_to_float(sum(read_cents(d, "grand_total") for d in docs)),
             "status": min(statuses, key=lambda s: _DS_STATUS_RANK.get(s, 99)) if statuses else "draft"}
     if with_count:
@@ -1102,7 +1105,7 @@ def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional
     return card
 
 
-async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str) -> dict:
+async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str, with_held: bool = False) -> dict:
     """Angka beranda Portal Outlet (`GET /api/outlet/home`) untuk lingkup `scope_filter` ({} = semua toko,
     `{"outlet_id": x}` satu toko, `{"outlet_id": {"$in": [...]}}`) — lingkup ditentukan router dari akses pengguna.
 
@@ -1119,6 +1122,10 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
     outlets = None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope]
     pending_res = await pending_count(outlets)
     from services._inventory.transfer_shortage import incoming_count
+    held = []
+    if with_held:      # M-006: hanya manajer toko & keuangan (router); yang sudah melewati batas hari
+        from services.held_money_service import held_money
+        held = [r for r in (await held_money(outlet_ids=outlets))["rows"] if r["late"]]
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
@@ -1126,6 +1133,7 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
         "pending_reservation_count": pending_res,
+        "held_money": held,
         "incoming_transfer_count": await incoming_count(outlets),      # M-196: barang dalam perjalanan ke toko ini
     }
 

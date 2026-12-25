@@ -34,9 +34,10 @@ async def settings(user: dict = Depends(_READ)):
 
 
 @router.get("/accounts")
-async def accounts(include_inactive: bool = Query(False), user: dict = Depends(_READ)):
+async def accounts(include_inactive: bool = Query(False), compare_bank: bool = Query(False), user: dict = Depends(_READ)):
     """Rekening kas/bank/e-wallet + akun GL + saldo buku."""
-    return ok_envelope(await cb.list_accounts(include_inactive=include_inactive, outlet_ids=scoped_outlet_ids(user)))
+    return ok_envelope(await cb.list_accounts(include_inactive=include_inactive, outlet_ids=scoped_outlet_ids(user),
+                                                compare_bank=compare_bank))
 
 
 @router.post("/accounts")
@@ -120,7 +121,10 @@ async def transfers(status: Optional[str] = Query(None), period: Optional[str] =
 @router.post("/transfers")
 async def create_transfer(body: FundTransferIn, user: dict = Depends(_CREATE)):
     """Pemindahan dana (kas→bank, bank→bank, top-up kas kecil) + biaya transfer."""
-    return ok_envelope(await cb.create_transfer(body.to_payload(), user=user))
+    payload = body.to_payload()
+    if payload.get("outlet_id"):
+        enforce_outlet_scope(user, payload["outlet_id"])
+    return ok_envelope(await cb.create_transfer(payload, user=user))
 
 
 @router.post("/transfers/{tid}/approve")

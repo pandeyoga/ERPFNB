@@ -226,6 +226,14 @@ async def job_service_charge_reminder() -> None:
         logger.warning("service_charge_reminder telegram failed: %s", e)
 
 
+async def job_held_money() -> None:
+    """M-006: uang tunai belum disetor & uang kartu/QRIS belum masuk bank melewati batas hari → manajer toko + keuangan."""
+    from services.held_money_service import run_held_money_job
+    res = await run_held_money_job()
+    if res["sent"]:
+        logger.info("held_money: %s", res)
+
+
 async def job_ops_heartbeat() -> None:
     """W1-SEC: heartbeat ke pemantau luar (HEALTHCHECK_PING_URL) — tidak melakukan apa pun bila kosong."""
     from services.ops_alerts import heartbeat
