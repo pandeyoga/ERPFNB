@@ -151,11 +151,12 @@ test.each([[["outlet_budget.request_increase"], true], [[], false]])("PR melebih
   mockPerms = ["procurement.pr.create", ...perms];
   mockPost.mockImplementation((url) => (url === "/outlet-budget/precheck-pr"
     ? Promise.resolve({ data: { data: { block: true, bucket: "other", effective_bucket: "other", mode: "per_bucket", pr_total: 24000, remaining: 10000, shortfall: 14000,
-      budget_id: "b1", reason: "OVER_BUDGET" } } })
+      budget: { period_key: "2026-12" }, budget_id: "b1", reason: "OVER_BUDGET" } } })
     : Promise.reject({ response: { status: 422, data: { errors: [{ code: "OUTLET_BUDGET_BLOCK", message: "Melebihi sisa budget toko" }] } } })));
   aksi({});
   await klik("pr-submit-draft");
   expect(screen.getByTestId("block-bucket")).toHaveTextContent("TOKO (UMUM)");
+  expect(screen.getByTestId("block-period")).toHaveTextContent("2026-12");
   expect(toast.error).not.toHaveBeenCalled();
   expect(screen.queryByTestId("block-btn-submit") !== null).toBe(boleh);
   expect(screen.queryByTestId("block-no-permission") !== null).toBe(!boleh);

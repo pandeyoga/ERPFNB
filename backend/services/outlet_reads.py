@@ -18,7 +18,7 @@ from typing import Any, Optional
 from core.clock import date_label, local_date_str, month_bounds
 from core.db import get_db
 from core.money import read_cents
-from utils.query_parts import put, put_not, put_range
+from utils.query_parts import put, put_budget_range, put_not, put_range
 
 SALES_VALIDATED = "validated"
 SALES_AWAITING_VALIDATION = "submitted"   # antrean validasi Finance (dulu sebagian konsumen memakai "pending_validation")
@@ -247,10 +247,12 @@ async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
 # ───────────────────────────── urgent purchase ─────────────────────────────
 
 def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, on: Optional[str] = None,
-          date_from: Optional[str] = None, date_before: Optional[str] = None) -> dict:
+          date_from: Optional[str] = None, date_before: Optional[str] = None, budget_from: Optional[str] = None,
+          budget_to: Optional[str] = None) -> dict:
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "status", list(URGENT_PENDING_STATUSES) if pending else status)
+    put_budget_range(q, "purchase_date", budget_from, budget_to)
     put_range(q, "purchase_date", on=on, gte=date_from, lt=date_before)
     return q
 

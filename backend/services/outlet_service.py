@@ -967,8 +967,10 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
     }
     from services import outlet_budget_service
     async with outlet_budget_service.spend_lock(outlet_id):         # M-082: belanja mendadak ikut memakai anggaran toko
+        doc["budget_date"] = outlet_budget_service.budget_day(payload["purchase_date"])
         outlet_budget_service.ensure_allowed(await outlet_budget_service.check_purchase(
-            outlet_id=outlet_id, bucket="other", amount_c=total_c, on_date=payload["purchase_date"], noun="Belanja ini"))
+            outlet_id=outlet_id, bucket="other", amount_c=total_c, on_date=doc["budget_date"], doc_date=payload["purchase_date"],
+            noun="Belanja ini"))
         doc["doc_no"] = await next_doc_no("UP")
         await db.urgent_purchases.insert_one(doc)
     await upload_service.link_receipt(doc["receipt_url"], source_type="urgent_purchase", source_id=doc["id"], user=user)
