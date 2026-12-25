@@ -53,8 +53,8 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
         )}
         {waste.length > 0 && (
           <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="opn-submit-waste">
-            {waste.slice(0, 5).join(", ")} punya catatan bahan terbuang yang belum disahkan. Minta manajer toko mengesahkannya dulu supaya
-            tidak ikut tampak sebagai selisih.
+            {waste.slice(0, 5).join(", ")} punya catatan barang terbuang atau rusak yang belum disahkan. Minta disahkan dulu lewat Pusat
+            Persetujuan supaya tidak ikut tampak sebagai selisih.
           </p>
         )}
         {unpriced.length > 0 && (

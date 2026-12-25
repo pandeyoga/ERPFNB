@@ -17,6 +17,7 @@ from core.db import get_db, serialize
 from core.enums import OpnameStatus as St
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents, to_cents
+from services._inventory import movement_types as MT
 from services._inventory import notices, opname_booking
 
 ENTITY = "stock_opname"
@@ -141,10 +142,11 @@ async def counted_since(outlet_id: str, item_ids: Iterable[str], since: str) -> 
 
 
 async def pending_waste(outlet_id: str, item_ids: Iterable[str]) -> list[str]:
-    """Barang terhitung yang punya catatan terbuang belum disahkan (selisihnya akan ikut tampak kurang)."""
+    """Barang terhitung yang punya catatan terbuang (toko) atau penyesuaian rusak/terbuang/kedaluwarsa (gudang) yang belum
+    disahkan: selisihnya akan ikut tampak kurang."""
     want, out = set(item_ids), {}
-    async for d in get_db().adjustments.find({"outlet_id": outlet_id, "deleted_at": None, "waste_report": True,
-                                              "status": "submitted"}, {"_id": 0, "lines": 1}):
+    async for d in get_db().adjustments.find({"outlet_id": outlet_id, "deleted_at": None, "reason": {"$in": list(MT.WASTE_REASONS)},
+                                              "status": {"$in": ["submitted", "awaiting_approval"]}}, {"_id": 0, "lines": 1}):
         out.update({ln["item_id"]: ln.get("item_name") or ln["item_id"] for ln in d["lines"] if ln["item_id"] in want})
     return sorted(out.values())
 
