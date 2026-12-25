@@ -3480,12 +3480,12 @@
    ]
   },
   {
-   "description": "Posisi kas real-time, proyeksi runway, dan rencana kas.",
+   "description": "Saldo kas & bank menurut pembukuan, pembanding saldo bank, runway, dan ramalan kas.",
    "id": "finance-cash-position",
    "name": "Cash Position",
    "steps": [
     {
-     "content": "Posisi kas group: saldo, kewajiban jatuh tempo, dan runway (berapa lama kas bertahan).",
+     "content": "Saldo kas & bank menurut pembukuan, kewajiban jatuh tempo, runway (berapa lama kas cukup tanpa penjualan), dan uang toko yang terlalu lama belum masuk bank.",
      "title": "Cash Position"
     },
     {
@@ -3497,8 +3497,8 @@
      "title": "Status Kesehatan Kas"
     },
     {
-     "content": "Tambah proyeksi penerimaan/pengeluaran agar forecast kas lebih akurat.",
-     "title": "Catat Rencana Kas"
+     "content": "Untuk rekening yang mutasinya tidak diunggah di Rekonsiliasi Bank: catat saldo dari aplikasi bank sebagai pembanding. Saldo resmi tetap dari pembukuan.",
+     "title": "Saldo Menurut Bank"
     }
    ]
   },
@@ -3940,7 +3940,7 @@
      "title": "Ekspor PDF"
     },
     {
-     "content": "Sales Hari Ini / WTD / MTD + Inventory Value. Klik untuk drill ke source page.",
+     "content": "Revenue Hari Ini / Minggu Ini / Bulan Ini (tanpa service charge & pajak) + Nilai Inventory. Klik untuk drill ke source page.",
      "title": "KPI Primary Strip"
     }
    ]
@@ -4005,7 +4005,7 @@
      "title": "Detail Brand"
     },
     {
-     "content": "Revenue neto, GP%, Net, dan jumlah outlet aktif untuk brand ini.",
+     "content": "Revenue, GP%, Net, dan jumlah outlet aktif untuk brand ini.",
      "title": "KPI Brand"
     },
     {
@@ -4238,7 +4238,7 @@
      "title": "Owner Cockpit"
     },
     {
-     "content": "KPI kritis harian: Sales Hari Ini, Cash Total, Pending Approvals, Anomalies. Klik untuk drill-down.",
+     "content": "KPI kritis harian: Saldo kas & bank (menurut pembukuan), Revenue MTD, AP 7 Hari, Anomali. Klik untuk drill-down.",
      "title": "KPI Summary"
     },
     {
@@ -4252,21 +4252,21 @@
    ]
   },
   {
-   "description": "Lihat posisi kas total group dan proyeksi ke depan.",
+   "description": "Lihat saldo kas group menurut pembukuan dan ramalan ke depan.",
    "id": "owner-cash",
    "name": "Cash Position",
    "steps": [
     {
-     "content": "Posisi kas group secara real-time: Bank + Petty Cash semua outlet. Monitor apakah ada cash crunch dalam waktu dekat.",
+     "content": "Saldo kas group menurut pembukuan: bank, kas di tangan, dan petty cash semua toko. Uang toko yang terlalu lama belum masuk bank diberi peringatan.",
      "title": "Cash Position"
     },
     {
-     "content": "• Bank — saldo rekening perusahaan\n• Petty Cash — kas kecil di tiap outlet\n• E-Wallet — GoPay/OVO/QRIS business\n\nTotal otomatis diupdate dari payment + daily close.",
+     "content": "• Bank — saldo rekening di pembukuan; di bawahnya saldo menurut bank dan selisihnya\n• Kas di tangan — uang tunai toko yang belum disetor\n• Petty Cash — kas kecil di tiap outlet\n• E-Wallet — GoPay/OVO/QRIS business\n\nTotal berubah setiap ada jurnal yang diposting.",
      "title": "Komposisi Kas"
     },
     {
-     "content": "Proyeksi arus kas berdasarkan AP jatuh tempo dan penerimaan expected. Flag merah = potensi cash crunch dalam 7 hari.",
-     "title": "Proyeksi Kas"
+     "content": "Berapa hari kas cukup untuk beban harian bila tidak ada penjualan. Merah = kurang dari 14 hari. Ramalan dengan perkiraan penjualan ada di grafik di bawahnya.",
+     "title": "Runway"
     }
    ]
   },
