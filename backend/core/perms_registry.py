@@ -46,6 +46,7 @@ MODULES: dict[str, str] = {
     "finance.journal_entry": "Journal", "finance.tax": "Pajak", "finance.period": "Period closing",
     "finance.report": "Laporan keuangan", "finance.bank_reconciliation": "Bank reconciliation",
     "finance.cash": "Kas & Bank", "finance.asset": "Fixed Asset", "finance.budget": "Budget",
+    "finance.advance": "Kasbon karyawan", "finance.staff_pay": "Service charge & insentif",
     "finance.ar": "Piutang (AR)", "finance.payment_request": "Payment Request", "tax.efaktur": "e-Faktur",
     "tax.ebupot": "e-Bupot",
     "hr": "Akses HR (umum)", "hr.advance": "Kasbon (Advance)", "hr.service_charge": "Service Charge",
@@ -130,6 +131,7 @@ def _action(last: str) -> str:
 
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
+    "finance.staff_pay.approve": "Setujui & bukukan service charge dan insentif hitungan HR",
     "admin.user.mfa_reset": "Reset 2FA user lain (HP hilang) — semua sesinya berakhir, tercatat di audit log",
     "finance.sales.reopen": "Buka kembali penjualan yang sudah disahkan (jurnalnya dibalik, sebelum tutup buku)",
     "finance.journal_entry.control_account": "Jurnal manual ke akun kontrol (piutang, hutang, persediaan) — koreksi khusus",

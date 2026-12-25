@@ -279,12 +279,12 @@ def test_r8_kasbon_bisa_dibatalkan_pemiliknya_selama_belum_diputuskan(app, db):
         return out, [d["status"] async for d in db.employee_advances.find({"id": {"$in": [k1, k2]}}).sort("doc_no", 1)]
 
     (lain, ok, setuju, telat), st = run(go())
-    assert lain.status_code in (400, 404) and ok.status_code == 200 and st == ["cancelled", "repaying"]
+    assert lain.status_code in (400, 404) and ok.status_code == 200 and st == ["cancelled", "approved"]
     assert setuju.status_code in (400, 409) and telat.status_code == 409 and "sudah" in _msg(telat)
 
 
 def test_r8_batal_bersamaan_dengan_persetujuan_hr_satu_yang_menang(app, db, monkeypatch):
-    """Karyawan membatalkan tepat saat HR menyetujui: kasbon dibatalkan tanpa uang keluar, atau cair dan pembatalannya ditolak."""
+    """Karyawan membatalkan tepat saat HR menyetujui: satu putusan yang tersimpan, dan uangnya belum keluar."""
     async def go():
         await _base(db)
         k = (await call(app, "POST", "/api/me/advances", {"principal": 500_000, "terms_months": 2, "reason": "Berobat"},
@@ -299,7 +299,7 @@ def test_r8_batal_bersamaan_dengan_persetujuan_hr_satu_yang_menang(app, db, monk
     ok, errs, st, jurnal = run(go())
     assert not errs and [r.status_code for r in ok].count(200) == 1, [(r.status_code, r.text[:200]) for r in ok]
     assert all(r.status_code in (200, 400, 409) for r in ok)
-    assert (st, jurnal) in (("cancelled", 0), ("repaying", 1)), (st, jurnal)
+    assert (st, jurnal) in (("cancelled", 0), ("approved", 0)), (st, jurnal)
 
 
 # ───────────────────────────── 5, 6, 7: impor Excel ─────────────────────────────

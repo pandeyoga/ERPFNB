@@ -110,6 +110,10 @@ for _role in ("OUTLET_MANAGER", "INVENTORY_MANAGER"):
     GRANTS.setdefault(_role, []).extend(["outlet.waste.approve"])
 # M-462 (keputusan pemilik 2026-12-25): membuka kembali penjualan yang sudah disahkan, selama bulannya belum ditutup
 GRANTS.setdefault("FINANCE_MANAGER", []).extend(["finance.sales.reopen"])
+# Keputusan pemilik 2026-12-25 (M-357, M-365, SC): HR menghitung/menyetujui, uangnya disetujui & dikeluarkan keuangan.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.advance.disburse", "finance.staff_pay.approve"],
+                      "FINANCE_STAFF": ["finance.advance.disburse"]}.items():
+    GRANTS.setdefault(_role, []).extend(_perms)
 
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.

@@ -23,7 +23,7 @@ import { CardTitle } from "@/components/ui/card";
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import StatusPill from "@/components/shared/StatusPill";
+import StatusPill, { advanceStatus } from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import FileDropZone from "@/components/shared/FileDropZone";
 import { confirmDialog } from "@/components/shared/confirmDialog";
@@ -83,11 +83,11 @@ function NotLinked({ contacts = [] }) {
 }
 
 /** Status + alasan penolakannya, supaya karyawan tidak perlu bertanya ke HR. */
-function StatusCell({ row }) {
-  const reason = row.status === "rejected" && (row.rejected_reason || row.decision_note);
+function StatusCell({ row, status = row.status }) {
+  const reason = (row.status === "rejected" && (row.rejected_reason || row.decision_note)) || (row.status === "cancelled" && row.cancel_reason);
   return (
     <div className="space-y-1">
-      <StatusPill status={row.status} />
+      <StatusPill status={status} />
       {reason && <p className="max-w-[260px] text-xs text-muted-foreground break-words" data-testid={`me-reject-reason-${row.id}`}>Alasan: {reason}</p>}
     </div>
   );
@@ -151,7 +151,7 @@ function AdvanceTab() {
     { key: "principal", label: "Nominal", numeric: true, render: (r) => fmtRp(r.principal) },
     { key: "terms_months", label: "Lama Cicilan", render: (r) => `${r.terms_months || 1} bulan`, hideOnMobile: true },
     { key: "monthly_installment", label: "Cicilan / Bulan", numeric: true, render: (r) => fmtRp(r.monthly_installment || 0), hideOnMobile: true },
-    { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
+    { key: "status", label: "Status", render: (r) => <StatusCell row={r} status={advanceStatus(r.status)} /> },
   ], []);
 
   return (
@@ -169,7 +169,7 @@ function AdvanceTab() {
         <DialogContent className="max-w-md" data-testid="me-advance-dialog">
           <DialogHeader>
             <DialogTitle>Ajukan Kasbon</DialogTitle>
-            <DialogDescription>Disetujui atasan/HR, lalu dipotong dari gaji per bulan.</DialogDescription>
+            <DialogDescription>Disetujui HR, uangnya dicairkan keuangan, lalu dipotong dari gaji per bulan.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">

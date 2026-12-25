@@ -16,6 +16,7 @@ from core import db as core_db
 from core import tx
 from core.exceptions import ConflictError, ValidationError
 from tests.fake_tx import TxDb
+from tests.kasbon import no_advance_cap, pay_advance
 from tests.race import race, yield_db_ops
 
 
@@ -74,6 +75,7 @@ async def _base() -> None:
     await db.employees.insert_one({"id": "e-1", "code": "E1", "full_name": "Karyawan Satu", "outlet_id": "o-1",
                                    "status": "active", "user_id": STAFF["id"], "nik": NIK, "deleted_at": None})
     await set_salary_master("e-1", {"basic_salary": UPAH, "bpjs_enrolled": False, "ptkp_status": "TK/0"}, user=A)
+    await no_advance_cap()
 
 
 async def _overtime(date: str, start: str, end: str, *, approve: bool | None = True) -> dict:
@@ -175,7 +177,8 @@ async def _advance(principal: float, terms: int, advance_date: str) -> dict:
     adv = await advances.create_advance({"employee_id": "e-1", "principal": principal, "terms_months": terms,
                                          "advance_date": advance_date, "reason": "Biaya sekolah"}, user=A)
     await advances.submit_advance_for_approval(adv["id"], user=A)
-    return await advances.approve_advance(adv["id"], user=B)
+    await advances.approve_advance(adv["id"], user=B)
+    return await pay_advance(core_db.get_db(), adv["id"])
 
 
 def test_overdue_installments_caught_up_oldest_first(standalone):

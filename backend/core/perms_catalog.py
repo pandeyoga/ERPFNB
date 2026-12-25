@@ -123,6 +123,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.ar.update", "category": "Finance", "label": "Update AR invoice"},
     {"code": "finance.ar.send", "category": "Finance", "label": "Send AR invoice"},
     {"code": "finance.ar.receive", "category": "Finance", "label": "Record AR receipt"},
+    # Keputusan pemilik 2026-12-25: uang karyawan disetujui/dikeluarkan keuangan, bukan HR yang menghitungnya
+    {"code": "finance.advance.disburse", "category": "Finance", "label": "Cairkan kasbon karyawan yang sudah disetujui HR"},
+    {"code": "finance.staff_pay.approve", "category": "Finance", "label": "Setujui & bukukan service charge dan insentif"},
     # Kas & Bank (audit 30 Nov F3a)
     {"code": "finance.cash_bank.read", "category": "Finance", "label": "Lihat rekening, voucher & pemindahan dana"},
     {"code": "finance.cash_bank.manage", "category": "Finance", "label": "Kelola rekening kas/bank (akun GL)"},

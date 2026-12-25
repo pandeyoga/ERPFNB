@@ -1,13 +1,12 @@
 """_journal/hr_payroll.py — HR payroll & compensation journal postings."""
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from core.clock import local_date_str
 from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from core.money import read_cents
 from services import gl_mapping
-from services._journal._common import _post_journal, resolve_payment_target
+from services._journal._common import _post_journal
 
 
 def _period_end(period: Optional[str]) -> str:
@@ -20,29 +19,25 @@ def _period_end(period: Optional[str]) -> str:
         return _biz_today()
 
 
-async def post_for_employee_advance(adv: dict, *, user_id: str) -> Optional[dict]:
-    """Disbursement kasbon: Dr Employee Advance Receivable (1210), Cr Cash/Petty/Bank.
+async def post_for_employee_advance(adv: dict, *, user_id: str, credit_coa_id: str, entry_date: str) -> Optional[dict]:
+    """Disbursement kasbon: Dr Employee Advance Receivable (1210), Cr akun rekening yang dipilih keuangan (M-357).
 
     Idempotent — keyed by (source_type=employee_advance, source_id=adv.id). P3/F5: baris dalam integer sen.
     """
-    db = get_db()
     amount = read_cents(adv, "principal")
     if amount <= 0:
         return None
     ar_acc = await gl_mapping.resolve("employee_advance_receivable")
-    pm_id = adv.get("payment_method_id")
-    pm = await db.payment_methods.find_one({"id": pm_id}) if pm_id else None
-    target = await resolve_payment_target(pm, adv.get("outlet_id"))
 
     return await _post_journal(
-        entry_date=local_date_str(adv.get("disbursed_at")) or adv.get("advance_date"),  # L-37: WIB, bukan UTC[:10]
+        entry_date=entry_date,
         description=f"EA disbursement {adv.get('doc_no','')}",
         source_type="employee_advance",
         source_id=adv["id"],
         lines=[
             {"coa_id": ar_acc, "dr_sen": amount, "cr_sen": 0,
              "memo": f"EA {adv.get('doc_no','')}", "dim_employee": adv.get("employee_id")},
-            {"coa_id": target, "dr_sen": 0, "cr_sen": amount, "memo": "EA cash out"},
+            {"coa_id": credit_coa_id, "dr_sen": 0, "cr_sen": amount, "memo": "EA cash out"},
         ],
         user_id=user_id,
         dim_outlet=adv.get("outlet_id"),

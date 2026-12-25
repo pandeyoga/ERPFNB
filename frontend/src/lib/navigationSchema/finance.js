@@ -9,7 +9,7 @@
 
 import {
   LayoutDashboard, Wallet, FileSpreadsheet, CreditCard, ClipboardCheck, BookOpen, Landmark, FileCheck, Calendar,
-  FileText, Target,
+  FileText, Target, Users,
 } from "lucide-react";
 
 export const financeNav = {
@@ -46,6 +46,15 @@ export const financeNav = {
       icon: CreditCard,
       items: [
         { id: "ap", name: "Hutang (AP)", path: "/finance/ap", matchPaths: ["/finance/payments", "/finance/payment-runs", "/finance/payment-run-templates", "/finance/payment-requests", "/finance/ap-aging", "/finance/vendor-scorecard"] },
+      ],
+    },
+    {
+      // Kasbon yang menunggu dicairkan; service charge & insentif hitungan HR (keputusan pemilik 2026-12-25)
+      id: "staff-pay",
+      name: "Uang Karyawan",
+      icon: Users,
+      items: [
+        { id: "staff-pay", name: "Uang Karyawan", path: "/finance/staff-pay" },
       ],
     },
     {
