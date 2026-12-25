@@ -422,3 +422,82 @@ def test_m289_dua_kali_pakai_bersamaan_satu_yang_berlaku(db, wa, situs, monkeypa
             rs = await asyncio.gather(*(_ulang_tautan(c, adm, cid) for _ in range(5)))
             assert [r["status"] for r in rs].count("limited") == 3                          # 1 dari pendaftaran + 2 = 3 per jam
     run(go())
+
+
+async def _salah_nomor(c, db, wa, adm) -> tuple[str, dict]:  # noqa: F811
+    """Kasir salah ketik nomor (PHONE); penerimanya membuat sandi dan masuk. → (id member, cookie penerima)."""
+    oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+    cid = (await _daftar(c, adm, oid))["customer"]["id"]
+    r = await _buat_sandi(c, _tautan(wa.texts()[0]), PW1)
+    c.cookies.clear()
+    return cid, {"Cookie": f"loyalty_at={r.cookies['loyalty_at']}"}
+
+
+async def _masuk_nomor(c, phone: str, pw: str) -> int:
+    r = await c.post("/api/loyalty/login-phone", json={"phone": phone, "password": pw})
+    c.cookies.clear()
+    return r.status_code
+
+
+def test_m289_nomor_dibetulkan_mengeluarkan_penerima_yang_salah(db, wa, situs):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            cid, penerima = await _salah_nomor(c, db, wa, adm)
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 200
+            for _ in range(2):                                      # jatah kirim nomor lama tidak menahan nomor yang benar
+                await _ulang_tautan(c, adm, cid)
+            lama, n = _tautan(wa.texts()[-1]), len(wa.sent)
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2}))
+            assert r["phone"] == "+6281398765432" and r["password_link"]["status"] == "sent"
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 401
+            assert await _masuk_nomor(c, PHONE2, PW1) == 401 and await _masuk_nomor(c, PHONE, PW1) == 401
+            assert (await _buat_sandi(c, lama, PW1)).status_code == 400
+            assert len(wa.sent) == n + 1 and wa.sent[-1]["target"] == "6281398765432"
+            assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
+            c.cookies.clear()
+            assert await _masuk_nomor(c, PHONE2, PW2) == 200
+            # simpan ulang tanpa mengganti nomor tidak mengeluarkan member
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2, "gender": "other"}))
+            assert r["password_link"] is None and await _masuk_nomor(c, PHONE2, PW2) == 200
+    run(go())
+
+
+def test_m289_nomor_diganti_sandi_buatan_member_sendiri_tetap(db, wa, situs):  # noqa: F811
+    """Member yang mendaftar di web dengan sandinya sendiri: sesi berakhir, sandinya tetap; member ganti nomor sendiri tidak
+    keluar."""
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            r = await c.post("/api/loyalty/register", json={"email": f"{uuid.uuid4().hex[:8]}@example.com", "full_name": "Member Web",
+                                                            "phone": PHONE, "password": PW1, "consent_membership": True})
+            assert r.status_code == 201, r.text
+            cid, sesi = r.json()["customer"]["id"], {"Cookie": f"loyalty_at={r.cookies['loyalty_at']}"}
+            c.cookies.clear()
+            assert (await c.put("/api/loyalty/me", headers=sesi, json={"phone": "081355550001"})).status_code == 200
+            assert (await c.get("/api/loyalty/me", headers=sesi)).status_code == 200
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2}))
+            assert r["password_link"] is None and not wa.sent
+            assert (await c.get("/api/loyalty/me", headers=sesi)).status_code == 401
+            assert await _masuk_nomor(c, PHONE2, PW1) == 200
+    run(go())
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_m289_nomor_diganti_lewat_impor_data(db, wa, situs, mode):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        await db.users.update_many({}, {"$set": {"role_codes": ["SUPER_ADMIN"]}})
+        async with client() as c:
+            cid, penerima = await _salah_nomor(c, db, wa, adm)
+            r = await c.post("/api/admin/data/export", headers=adm, json={"collections": ["customers"], "format": "json"})
+            doc = next(d for d in r.json()["customers"] if d["id"] == cid)
+            isi = json.dumps([{**doc, "phone": "0813 5555 0002"}])
+            _ok(await c.post("/api/admin/data/import", headers=adm, data={"collection": "customers", "mode": mode},
+                             files={"file": ("member.json", isi, "application/json")}))
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 401
+            assert await _masuk_nomor(c, "081355550002", PW1) == 401 and await _masuk_nomor(c, PHONE, PW1) == 401
+            await _lupa(c, "081355550002")
+            assert wa.sent[-1]["target"] == "6281355550002"
+            assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
+    run(go())
