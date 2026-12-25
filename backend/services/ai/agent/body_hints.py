@@ -129,7 +129,8 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/inventory/waste": (
         '{"outlet_id": "", "cause": "rusak|tumpah|kedaluwarsa|salah_masak|lainnya", "notes": "<wajib bila lainnya>",'
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional, default satuan dasar item>"}]} — bahan terbuang di toko;'
-        ' qty positif, stok berkurang setelah manajer toko (bukan pencatatnya) mengesahkan.'),
+        ' qty positif, stok berkurang setelah manajer toko (bukan pencatatnya) mengesahkan. Bila ditolak WASTE_OVER_STOCK,'
+        ' tanyakan dulu ke pengguna; setelah jumlahnya dipastikan benar, kirim ulang dengan "confirmed_item_ids": ["<item_id>"].'),
     "POST /api/inventory/opname/{id_}/submit": (
         '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang atau keuangan (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
         ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan.'),

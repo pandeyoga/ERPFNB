@@ -278,6 +278,7 @@ export default function MyApprovals() {
               <Button variant="outline" onClick={() => setRejectModal(null)}>Batal</Button>
               <Button variant="destructive"
                       onClick={async () => {
+                        if (!rejectModal) return;                 // klik kedua saat dialog sedang menutup
                         if (!rejectReason.trim()) { toast.error("Alasan wajib"); return; }
                         const it = rejectModal.item;
                         setRejectModal(null);
@@ -355,7 +356,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
               <span className="font-mono text-xs font-semibold" data-testid={`queue-row-${item.entity_id}`}>{title}</span>
             )}
             <span className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">{item.label}</span>
-            <StatusPill status={item.status} />
+            <StatusPill status={item.status} label={item.status_label || undefined} />
             {guardLog && (
               <span
                 className={cn(

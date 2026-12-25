@@ -75,3 +75,24 @@ test("tanpa izin mencatat: tombolnya tidak ada walau alamatnya dibuka langsung",
   expect(screen.queryByTestId("waste-new")).toBeNull();
   expect(screen.queryByTestId("waste-form")).toBeNull();
 });
+
+test("jumlah melebihi stok: diperingatkan dulu, lalu tetap bisa dicatat", async () => {
+  mockQuery = "new=1";
+  mockPost.mockRejectedValue({ response: { data: { errors: [{ code: "WASTE_OVER_STOCK", message: "Susu 999 liter: lebih banyak daripada stok yang tercatat di toko ini." }] } } });
+  await buka();
+  const item = screen.getByTestId("waste-item-0");
+  await act(async () => { fireEvent.focus(item); fireEvent.change(item, { target: { value: "sus" } }); });
+  const pilihan = await screen.findByText("Susu");
+  await act(async () => { fireEvent.click(pilihan); });
+  fireEvent.change(screen.getByTestId("waste-qty-0"), { target: { value: "999" } });
+  await klik("waste-cause-tumpah");
+  await klik("waste-save");
+  expect(await screen.findByTestId("waste-over-stock")).toHaveTextContent("lebih banyak daripada stok");
+  await klik("waste-over-stock-cancel");                                       // Periksa lagi: tidak ada yang tersimpan, isian tetap ada
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId("waste-qty-0")).toHaveValue("999");
+  await klik("waste-save");
+  mockPost.mockResolvedValue(bungkus({}));
+  await act(async () => { fireEvent.click(await screen.findByTestId("waste-over-stock-confirm")); });
+  expect(mockPost).toHaveBeenLastCalledWith("/inventory/waste", expect.objectContaining({ confirmed_item_ids: ["i1"] }));
+});

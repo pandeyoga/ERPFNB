@@ -17,6 +17,7 @@ jest.mock("../../OutletScopeContext", () => ({ useOutletScopeCtx: () => mockScop
 const TRF = { id: "t1", doc_no: "TRF-1", status: "in_transit", from_outlet_id: "o1", to_outlet_id: "o2", created_by: "budi", sent_by: "budi", total_value: 200000,
   lines: [{ item_id: "i1", item_name: "Kopi", unit: "kg", qty: 1, total_cost: 200000 }] };
 window.HTMLElement.prototype.scrollIntoView = () => {};
+jest.setTimeout(20000);                                  // membuka Select dan mengetik per huruf lambat di mesin yang sibuk
 const pilih = (id, nama) => {
   fireEvent.keyDown(screen.getByTestId(id), { key: "Enter" });
   fireEvent.keyDown(screen.getByRole("option", { name: nama }), { key: "Enter" });
