@@ -10,6 +10,8 @@ import { Plus, RefreshCw, Sparkles, Pencil, Copy, Archive, Power, AlertCircle } 
 import { toast } from "sonner";
 
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import DataTable from "@/components/shared/DataTable";
@@ -21,8 +23,11 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import RuleHistoryPanel from "@/components/shared/RuleHistoryPanel";
 import { useScope } from "@/components/shared/ScopePicker";
-import { RULE_LABELS, ruleStatus, effectiveText } from "./configHelpers";
+import { effectiveText, ruleStatus } from "@/components/shared/ruleFields";
+import { RULE_LABELS, sendRule } from "./configHelpers";
+import EffectiveNow from "./EffectiveNow";
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { todayJakartaISO } from "@/lib/format";
 
 export default function RuleListPage({
   ruleType,
@@ -31,11 +36,12 @@ export default function RuleListPage({
   emptyTitle,
   emptyDescription,
   EditorComponent, // ({ open, onClose, rule, scope, onSaved }) => JSX
-  defaultRuleData,
   testIdPrefix = "config",
 }) {
   const { scope_type, scope_id } = useScope();
+  const canSeed = permitted(useAuth().user, "admin.business_rules");     // "Buat Default" mengisi semua jenis aturan
   const [rules, setRules] = useState([]);
+  const [now, setNow] = useState(null);       // nilai yang berlaku & asalnya (/effective)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -46,14 +52,10 @@ export default function RuleListPage({
   const load = useCallback(async () => {
     setLoading(true); setError("");
     try {
-      const r = await api.get("/admin/business-rules", {
-        params: {
-          rule_type: ruleType,
-          scope_type,
-          scope_id,
-        },
-      });
+      const params = { rule_type: ruleType, scope_type, scope_id };
+      const [r, eff] = await Promise.all([api.get("/admin/business-rules", { params }), api.get("/admin/business-rules/effective", { params })]);
       setRules(unwrap(r) || []);
+      setNow(unwrap(eff));
     } catch (e) {
       setError(unwrapError(e));
     } finally {
@@ -75,17 +77,21 @@ export default function RuleListPage({
     return arr;
   }, [rules, statusFilter, search]);
 
+  /** Aturan baru mulai kosong (semua mengikuti aturan di atasnya). Bila lingkup ini sudah punya aturan aktif, aturan baru
+   *  menggantikannya: isinya disalin supaya batas yang tidak disentuh tidak ikut hilang. */
   function openCreate() {
+    const own = now?.own_rule;
     setEditing({
       open: true,
       rule: {
         rule_type: ruleType,
         scope_type, scope_id,
-        rule_data: defaultRuleData ? structuredClone(defaultRuleData) : {},
+        rule_data: own?.rule_data || {},
         active: true,
-        effective_from: null,
+        effective_from: own ? todayJakartaISO() : null,
         effective_to: null,
-        name: "",
+        name: own?.name || "",
+        replaces: own?.name,
       },
     });
   }
@@ -97,7 +103,7 @@ export default function RuleListPage({
   async function duplicate(rule) {
     try {
       const res = await api.post(`/admin/business-rules/${rule.id}/duplicate`, {});
-      toast.success("Salinan dibuat sebagai draft");
+      toast.success("Salinan dibuat, belum aktif");
       const dup = unwrap(res);
       load();
       if (dup) setEditing({ open: true, rule: dup });
@@ -105,7 +111,7 @@ export default function RuleListPage({
   }
 
   async function archive(rule) {
-    if (!(await confirmDialog(`Arsipkan aturan "${rule.name || rule.rule_type}"?`))) return;
+    if (!(await confirmDialog(`Arsipkan aturan "${rule.name || rule.rule_type}"? Sesudah ini berlaku aturan di atasnya, bukan aturan sebelumnya.`))) return;
     try {
       await api.post(`/admin/business-rules/${rule.id}/archive`);
       toast.success("Diarsipkan");
@@ -115,7 +121,8 @@ export default function RuleListPage({
 
   async function activate(rule) {
     try {
-      await api.post(`/admin/business-rules/${rule.id}/activate`);
+      const res = await sendRule((params) => api.post(`/admin/business-rules/${rule.id}/activate`, null, { params }));
+      if (!res) return;
       toast.success("Aturan diaktifkan");
       load();
     } catch (e) { toast.error(unwrapError(e)); }
@@ -142,7 +149,7 @@ export default function RuleListPage({
           title={title}
           subtitle={description}
           actions={<>
-            <Button
+            {canSeed && <Button
               variant="outline"
               onClick={seedDefaults}
               disabled={seeding}
@@ -151,7 +158,7 @@ export default function RuleListPage({
             >
               <Sparkles />
               {seeding ? "Memproses…" : "Buat Default"}
-            </Button>
+            </Button>}
             <Button
               onClick={openCreate}
               data-testid={`${testIdPrefix}-create-rule-button`}
@@ -160,6 +167,8 @@ export default function RuleListPage({
             </Button>
           </>}
         />
+
+        {!error && now && <EffectiveNow ruleType={ruleType} now={now} noRuleText={emptyDescription} />}
 
         {/* Satu kartu: toolbar + isi daftar (DESIGN_SYSTEM §10.3). */}
         <div className="glass-card overflow-hidden">
@@ -180,9 +189,9 @@ export default function RuleListPage({
               <SelectContent>
                 <SelectItem value="all">Semua status</SelectItem>
                 <SelectItem value="active">Aktif</SelectItem>
-                <SelectItem value="draft">Draft (jadwal)</SelectItem>
-                <SelectItem value="closed">Berakhir</SelectItem>
-                <SelectItem value="disabled">Diarsipkan</SelectItem>
+                <SelectItem value="scheduled">Terjadwal</SelectItem>
+                <SelectItem value="ended">Berakhir</SelectItem>
+                <SelectItem value="disabled">Nonaktif</SelectItem>
               </SelectContent>
             </Select>
             <Button variant="ghost" onClick={load} className="ml-auto" data-testid="config-list-reload-btn">
@@ -206,8 +215,8 @@ export default function RuleListPage({
         ) : filtered.length === 0 ? (
           <div>
             <EmptyState
-              title={emptyTitle}
-              description={emptyDescription}
+              title={rules.length ? "Tidak ada aturan yang cocok" : emptyTitle}
+              description={rules.length ? "Ubah pencarian atau filter status." : now?.applies === false ? emptyDescription : "Angka di atas berlaku. Buat aturan hanya bila di sini harus berbeda."}
               action={(
                 <Button onClick={openCreate} data-testid={`${testIdPrefix}-empty-create-btn`}>
                   <Plus /> Buat Aturan
@@ -236,7 +245,12 @@ export default function RuleListPage({
                 { key: "effective", label: "Periode Berlaku", render: (r) => (
                   <span className="text-xs text-muted-foreground">{effectiveText(r)}</span>
                 ) },
-                { key: "status", label: "Status", render: (r) => <StatusPill status={ruleStatus(r)} /> },
+                { key: "status", label: "Status", render: (r) => (
+                  <div>
+                    <StatusPill status={ruleStatus(r)} />
+                    {r.overridden_by && <p className="text-xs text-muted-foreground mt-1">Yang dipakai: {r.overridden_by.name} (v{r.overridden_by.version})</p>}
+                  </div>
+                ) },
               ]}
               rowAction={(r) => (
                 <div className="flex items-center justify-end gap-1">
@@ -288,7 +302,7 @@ export default function RuleListPage({
           items={rules}
           currentId={editing?.rule?.id}
           onSelect={openEdit}
-          emptyHint="Belum ada versi. Buat aturan pertama atau seed default."
+          emptyHint="Belum ada aturan di sini."
         />
       </div>
 
@@ -296,7 +310,7 @@ export default function RuleListPage({
         <Editor
           open={editing.open}
           rule={editing.rule}
-          scope={{ scope_type, scope_id }}
+          scope={{ scope_type, scope_id, name: now?.scope_name }}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); load(); }}
         />

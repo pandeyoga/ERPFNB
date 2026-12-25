@@ -72,6 +72,8 @@ test("dari notifikasi: pesan terbuka, balas lewat WhatsApp, lalu ditandai", asyn
   expect(dialog.getByTestId("site-message-body")).toHaveTextContent("Mohon dicek");
   expect(dialog.getByTestId("site-message-wa").getAttribute("href")).toMatch(/^https:\/\/wa\.me\/6281234567890\?text=/);
   expect(dialog.queryByTestId("site-message-email")).toBeNull();
+  // S5: tautan panjang dari tamu dipatahkan; `break-words` tidak cukup karena dialognya grid (melebar sampai keluar layar HP)
+  for (const el of [dialog.getByTestId("site-message-body"), dialog.getByText(msg.subject)]) expect(el.className).toContain("[overflow-wrap:anywhere]");
   fireEvent.click(dialog.getByTestId("site-message-done"));
   expect(dialog.getByTestId("site-message-error")).toHaveTextContent("belum dibalas");
   expect(mockApi.post).not.toHaveBeenCalled();

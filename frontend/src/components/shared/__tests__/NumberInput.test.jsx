@@ -2,7 +2,11 @@
 import { useState } from "react";
 import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { MoneyInput, QtyInput, formatNumberText, rawNumber } from "../NumberInput";
+import SuggestPopover from "../SuggestPopover";
+import { ConfirmDialogHost, confirmDialog } from "../confirmDialog";
 
+const mockGalat = jest.fn();
+jest.mock("sonner", () => ({ toast: { error: (...a) => mockGalat(...a) } }));
 const lihat = jest.fn();
 function Uji({ Kotak = MoneyInput, awal = "", ...props }) {
   const [v, setV] = useState(awal);
@@ -101,6 +105,45 @@ test("jumlah 1.500 yang diketik ditanyakan: tidak diam-diam menjadi 1,5", () => 
   fireEvent.click(screen.getByTestId("qty-read-decimal"));
   expect(lihat).toHaveBeenLastCalledWith("12.5");
   expect(kotak()).toHaveValue("12,5");
+});
+
+test("selama jumlah masih ditanyakan, Simpan ditahan dengan penjelasan; isian lain dan Batal tetap jalan", () => {
+  const [simpan, batal, kirim, pilih] = [jest.fn(), jest.fn(), jest.fn((e) => e.preventDefault()), jest.fn()];
+  render(<form onSubmit={kirim}><Uji Kotak={QtyInput} />
+    <button type="button" onClick={simpan}>Simpan</button><button type="button" onClick={batal}>Batal</button>
+    <button type="button" role="combobox" aria-expanded="false" aria-controls="x" onClick={pilih}>Bahan</button></form>);
+  act(() => kotak().focus());
+  ketik("1.500");
+  fireEvent.click(screen.getByText("Simpan"));
+  fireEvent.submit(kotak().form);
+  expect(simpan).not.toHaveBeenCalled();
+  expect(kirim).not.toHaveBeenCalled();
+  expect(mockGalat).toHaveBeenLastCalledWith(expect.stringContaining("1.500"), expect.anything());
+  expect(kotak()).toHaveFocus();
+  fireEvent.click(screen.getByText("Batal"));
+  fireEvent.click(screen.getByText("Bahan"));
+  expect([batal.mock.calls.length, pilih.mock.calls.length]).toEqual([1, 1]);
+  fireEvent.click(screen.getByTestId("qty-read-thousands"));
+  fireEvent.click(screen.getByText("Simpan"));
+  fireEvent.submit(kotak().form);
+  expect([simpan.mock.calls.length, kirim.mock.calls.length]).toEqual([1, 1]);
+});
+
+test("selama jumlah masih ditanyakan, saran barang tetap bisa dipilih dan Buang perubahan tetap jalan", async () => {
+  const pilih = jest.fn();
+  render(<><Uji Kotak={QtyInput} /><ConfirmDialogHost />
+    <SuggestPopover open onClose={() => {}} label="Saran" input={<input aria-label="barang" />}>
+      <button type="button" onClick={pilih}>Telur Ayam Negeri</button></SuggestPopover></>);
+  act(() => kotak().focus());
+  ketik("1.500");
+  mockGalat.mockClear();
+  fireEvent.click(screen.getByText("Telur Ayam Negeri"));
+  expect(pilih).toHaveBeenCalledTimes(1);
+  let jawab;
+  await act(async () => { confirmDialog({ title: "Buang perubahan?", confirmText: "Buang perubahan" }).then((v) => { jawab = v; }); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Buang perubahan" })); });
+  expect(jawab).toBe(true);
+  expect(mockGalat).not.toHaveBeenCalled();
 });
 
 test("jumlah: yang tidak meragukan tidak ditanya", () => {

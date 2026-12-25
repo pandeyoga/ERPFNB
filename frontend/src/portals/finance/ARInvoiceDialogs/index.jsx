@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import api from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
-import { formatCurrency, formatDateID, todayJakartaISO } from "@/lib/format";
+import { formatCurrency, formatDateID, todayJakartaISO, fmtPct } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
 import useOutletScope from "@/hooks/useOutletScope";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -29,7 +29,8 @@ export const canSendInvoice = (user, inv) => inv.status === "draft" && !inv.retu
 
 /** Mengembalikan ke pembuatnya = hak yang sama dengan mengirim; draf buatan sendiri cukup diubah atau dibatalkan. */
 export const canReturnDraft = (user, inv) => canSendInvoice(user, inv) && inv.created_by !== user?.id;
-export const canResubmitDraft = (user, inv) => inv.status === "draft" && !!inv.returned_at
+/** Diajukan lagi oleh penyusunnya; orang lain yang ingin memperbaiki mengubah drafnya dulu, jadi ikut menyusun. */
+export const canResubmitDraft = (user, inv) => inv.status === "draft" && !!inv.returned_at && isComposer(user, inv)
   && permitted(user, ["finance.ar.create", "finance.ar.update"]);
 export const canCancelDraft = (user, inv) => inv.status === "draft" && (isComposer(user, inv) || permitted(user, "finance.ar.send"));
 
@@ -88,7 +89,7 @@ function estimatePpn(lines, terms) {
 function ppnLabel(terms) {
   if (!terms) return "PPN";
   const pct = Math.round((terms.rate || 0) * 100);
-  return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${pct}% × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${pct}%`;
+  return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${fmtPct(pct, 2)} × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${fmtPct(pct, 2)}`;
 }
 
 function useNonPkpGuard(terms, setForm) {
@@ -606,6 +607,9 @@ export function InvoiceDetailDialog({ invoice, onClose, onSend, onReturn, onPaym
         </DialogHeader>
         <div className="space-y-4 text-sm">
           <DraftWaitNote invoice={invoice} user={user} />
+          {invoice.status === "cancelled" && invoice.cancelled_reason && (
+            <p className="break-words" data-testid="invoice-detail-cancelled">Dibatalkan: {invoice.cancelled_reason}</p>
+          )}
           <div className="grid grid-cols-2 gap-4" data-testid="invoice-detail-summary">
             <div>
               <div className="text-muted-foreground">Customer</div>

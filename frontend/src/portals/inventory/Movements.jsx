@@ -101,7 +101,7 @@ export default function Movements() {
             { key: "item_name", label: "Item", primary: true, sortable: true, sortAccessor: m => m.item_name || m.item_id || "",
               render: m => <span className="font-medium" data-testid={`movement-item-${m.id}`}>{m.item_name || m.item_id}</span> },
             { key: "movement_type", label: "Tipe", sortable: true,
-              render: m => <span data-testid={`movement-type-${m.id}`}>{movementLabel(m.movement_type)}</span> },
+              render: m => <span data-testid={`movement-type-${m.id}`}>{(!m.qty && m.remarks) || movementLabel(m.movement_type)}</span> },
             { key: "qty", label: "Qty", numeric: true, sortable: true, sortAccessor: m => m.qty || 0,
               render: m => <span className={m.qty > 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"} data-testid={`movement-qty-${m.id}`}>{m.qty > 0 ? "+" : ""}{fmtQty(m.qty)} {m.unit}</span> },
             { key: "unit_cost", label: "Unit Cost", numeric: true, sortable: true, sortAccessor: m => m.unit_cost || 0, render: m => fmtRp(m.unit_cost || 0) },

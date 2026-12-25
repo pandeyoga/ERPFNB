@@ -34,7 +34,7 @@ import { toast } from "sonner";
 import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
 import useOutletScope from "@/hooks/useOutletScope";
 import {
-  KIND_LABEL, accountOption, canApproveAmount, canDecideOwn, coaOption, errMsg, fundsShort, hasSodOverride, periodOptions,
+  KIND_LABEL, SUBMIT_LABEL, SUBMIT_NOTE, accountOption, canApproveAmount, canDecideOwn, canPostNow, coaOption, errMsg, fundsShort, periodOptions,
   useCashAccounts, usePostableCoa,
 } from "./cashBankShared";
 
@@ -78,7 +78,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
   const total = form.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   const needsHigh = total > Number(threshold || 0);
   const lowFunds = form.direction === "out" ? fundsShort(acc, total) : null;
-  const canPost = canApproveAmount(user, total, threshold) && hasSodOverride(user);   // posting sendiri = SoD
+  const canPost = canPostNow(user, total, threshold, "finance.voucher.create");
   const lockedLines = form.source?.type === "reimbursement";
 
   const submit = async (postNow) => {
@@ -184,6 +184,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
                 Di atas {fmtRp(threshold)} — perlu persetujuan Finance Manager.
               </p>
             )}
+            {!canPost && <p className="text-xs text-muted-foreground" data-testid="cb-voucher-submit-note">{SUBMIT_NOTE}</p>}
           </div>
         </div>
         <DialogFooter>
@@ -193,7 +194,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
               Simpan & Posting
             </Button>
           )}
-          <Button onClick={() => submit(false)} disabled={saving} data-testid="cb-voucher-submit">Ajukan</Button>
+          <Button onClick={() => submit(false)} disabled={saving} data-testid="cb-voucher-submit">{SUBMIT_LABEL}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

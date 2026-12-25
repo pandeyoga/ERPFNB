@@ -33,7 +33,7 @@ from services.customer_service import (
     require_phone,
     update_customer,
 )
-from services import member_password
+from services import member_password, public_form_limits
 from services.admin_loyalty_service import adjust_points
 from services.loyalty_service import (
     customer_transaction_docs,
@@ -168,6 +168,8 @@ async def register_customer(customer_data: CustomerRegister, response: Response)
         raise ValidationError("Centang persetujuan keanggotaan loyalty untuk mendaftar (UU PDP)",
                               code="CONSENT_REQUIRED", field="consent_membership")
     db = get_db()
+    if customer_data.phone:
+        await public_form_limits.take("register", customer_data.phone)
 
     try:
         customer = await create_customer(db, customer_data)
@@ -254,6 +256,7 @@ class SetPasswordRequest(BaseModel):
 async def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks):
     """Lupa sandi (M-289): jawaban sama untuk nomor yang terdaftar maupun tidak; tautannya dikirim sesudah menjawab."""
     require_phone(payload.phone)
+    await public_form_limits.take("password_forgot", payload.phone)
     active = await member_password.ready()
     if active:
         background.add_task(member_password.forgot, payload.phone)

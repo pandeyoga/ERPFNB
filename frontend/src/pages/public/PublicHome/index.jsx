@@ -197,7 +197,8 @@ function BrandSplitSection({ brand, index }) {
   return (
     <section
       ref={sectionRef}
-      className="grid grid-cols-1 lg:grid-cols-2 min-h-[75vh]"
+      // overflow-hidden: gambar mulai dari skala 1,04 sebelum digulir ke sini, jadi menonjol 8px dari layar HP
+      className="grid grid-cols-1 lg:grid-cols-2 min-h-[75vh] overflow-hidden"
       data-testid={`brand-split-section-${brand.id}`}
     >
       {/* Image */}

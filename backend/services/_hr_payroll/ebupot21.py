@@ -30,6 +30,7 @@ from xml.sax.saxutils import escape
 from core.db import get_db
 from core.exceptions import AuroraException, ConflictError, ValidationError
 from core.export_safe import safe_rows
+from core.status_labels import status_label
 from services._pph21 import rules
 from core.money import cents_to_float, read_cents
 from services._hr_payroll.pph21 import line_bruto, line_components
@@ -76,7 +77,7 @@ def _gate(cycles: list[dict]) -> Optional[AuroraException]:
                                "diblokir", code="SPT_PPH21_FROZEN", status_code=409, field="period")
     unposted = [c for c in cycles if c.get("status") != "posted"]
     if unposted:
-        docs = ", ".join(f"{c.get('doc_no') or c['id']} ({c.get('status')})" for c in unposted[:5])
+        docs = ", ".join(f"{c.get('doc_no') or c['id']} ({status_label(c.get('status'))})" for c in unposted[:5])
         return ConflictError(f"Payroll {docs} belum diposting — ekspor PPh 21 hanya dari payroll posted",
                              code="SPT_PPH21_UNPOSTED", field="period")
     return None
@@ -192,7 +193,7 @@ def _bpa1(rows: list[dict], period: str, wh: dict, ids: dict) -> str:
             _xml("Honorarium", 0), _xml("InsurancePaidByEmployer", _int(comp.get("premi_bpjs_pemberi_kerja"))),
             _xml("Natura", 0), _xml("TantiemBonusThr", _int(comp.get("insentif"))),
             _xml("PensionContributionJhtThtFee", _int(comp.get("iuran_pensiun_pegawai"))), _xml("Zakat", 0),
-            _xml("PrevWhTaxSlip", None), _xml("TaxCertificate", "N/A"), _xml("Article21IncomeTax", 0),
+            _xml("PrevWhTaxSlip", det.get("bukti_potong_lama")), _xml("TaxCertificate", "N/A"), _xml("Article21IncomeTax", 0),
             _xml("IDPlaceOfBusinessActivity", wh["nitku"]),
             _xml("WithholdingDate", str(c.get("payroll_date") or f"{period}-25")[:10]))) + "\t\t</A1>\n")
     return ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"

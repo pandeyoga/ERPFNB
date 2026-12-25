@@ -2,19 +2,19 @@
 
 Auto-extracted from former monolithic hr_service.py for maintainability.
 """
-import calendar
 import uuid
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.clock import period_label, today_str
+from core.clock import period_label
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
+from core.status_labels import moved_on
 from core.money import allocate, apply_rate, cents_to_float, dual, read_cents
 from services import journal_service, outlet_reads
 from services._approval.permissions import enforce_sod
@@ -86,48 +86,24 @@ async def get_service_charge(sc_id: str) -> dict:
     s["outlet_name"] = outlet.get("name") if outlet else None
     if s.get("status") in PENDING_STATUSES:
         s["approve_blocked"] = await _approval_block(d)
-        s["post_warnings"] = await _post_warnings(d)
+        s["post_warnings"] = await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id"))
         s["post_blocked"] = await payroll_block_reason(db, d["period"], [d.get("outlet_id")], "Service charge")
     return s
 
 
-_BULAN = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-
-
-def _tgl(iso: str) -> str:
-    return f"{int(iso[8:10])} {_BULAN[int(iso[5:7]) - 1]} {iso[:4]}"
-
-
-async def _post_warnings(d: dict) -> list[str]:
-    """M-363: alasan service charge ini kemungkinan belum lengkap bila diposting sekarang (kosong = aman). Penjualan
-    yang masuk sesudah posting tidak ikut dibagi ke karyawan."""
-    period, crit = d["period"], {"outlet": d.get("outlet_id"), "month": d["period"]}
-    last_day = calendar.monthrange(int(period[:4]), int(period[5:7]))[1]
-    out: list[str] = []
-    if today_str() <= f"{period}-{last_day:02d}":
-        days = await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, projection={"_id": 0, "sales_date": 1},
-                                             **crit)
-        dates = sorted({x["sales_date"] for x in days if x.get("sales_date")})
-        seen = f"penjualan tervalidasi baru {len(dates)} dari {last_day} hari"
-        out.append(f"Bulan {period} belum selesai: {seen}{f', terakhir {_tgl(dates[-1])}' if dates else ''}. "
-                   "Penjualan sesudahnya tidak ikut dibagi.")
-    waiting = await outlet_reads.count_awaiting_validation(**crit)
-    if waiting:
-        out.append(f"{waiting} laporan penjualan bulan ini masih menunggu validasi Finance dan belum ikut dihitung.")
-    changed = await staff_pay_approval.sales_changed(
-        period, outlet_id=d.get("outlet_id"), label="service charge", then_sen=read_cents(d, "gross_service"),
-        now_sen=await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, **crit))
-    return out + ([changed] if changed else [])
-
-
 async def _approval_block(d: dict) -> Optional[str]:
-    """Mengapa hitungan ini belum bisa disetujui maupun dibukukan (None = bisa): toko tanpa karyawan ditahan (M-364), dan
-    hari kerjanya harus masih sama dengan yang tercatat (M-362 — juga menangkap hitungan lama yang memakai 22 hari)."""
+    """Mengapa hitungan ini belum bisa disetujui maupun dibukukan (None = bisa): toko tanpa karyawan ditahan (M-364);
+    penjualan (M-462, sama dengan insentif) dan hari kerjanya harus masih sama dengan yang tercatat (M-362 — juga menangkap
+    hitungan lama yang memakai 22 hari). Tidak bisa dilewati dengan "Tetap posting"."""
     if not d.get("allocations"):
         o = await get_db().outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1}) or {}
         return (f"{o.get('name') or 'Toko ini'} belum punya karyawan, jadi service charge {period_label(d['period'])} ditahan: "
                 "belum ada penerimanya. Isi Karyawan toko itu di portal HR, isi hari kerjanya, lalu hitung ulang.")
-    return await workdays.recount_reason(d)
+    outlet_id = d.get("outlet_id")
+    return await staff_pay_approval.sales_changed(
+        d["period"], outlet_id=outlet_id, label="service charge", then_sen=read_cents(d, "gross_service"),
+        now_sen=await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id,
+                                                          month=d["period"])) or await workdays.recount_reason(d)
 
 
 async def _assert_payable(d: dict) -> None:
@@ -137,18 +113,19 @@ async def _assert_payable(d: dict) -> None:
 
 
 async def service_charge_policy(outlet_id: str, period: str, *, outlet: Optional[dict] = None) -> dict:
-    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin (toko → brand → Group), dan
-    asalnya (`source` = outlet | brand | group | default). Dipakai hitungan maupun isian awal formulir."""
+    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin, digabung per isian (toko → brand → Group → bawaan),
+    dan asalnya: `sources` per isian, `source` = yang paling khusus di antaranya (outlet | brand | group | default). Dipakai
+    hitungan maupun isian awal formulir."""
     from services import business_rules_service  # local import to avoid cycle
     outlet = outlet or await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None})
     if not outlet:
         raise ValidationError("Outlet tidak ditemukan")
-    rule = await business_rules_service.resolve_rule(rule_type="service_charge_policy", outlet_id=outlet_id,
-                                                     brand_id=outlet.get("brand_id"), on_date=f"{period}-01")
-    data = (rule or {}).get("rule_data") or {}
-    return {"lb_pct": float(data.get("lb_pct", 0.05)), "ld_pct": float(data.get("ld_pct", 0)),
-            "source": (rule or {}).get("scope_type") or "default", "effective_from": (rule or {}).get("effective_from"),
-            "rule": rule}
+    eff = await business_rules_service.resolve("service_charge_policy", outlet_id=outlet_id, brand_id=outlet.get("brand_id"),
+                                               on_date=f"{period}-01")
+    sources = {k: (r or {}).get("scope_type") or "default" for k, r in eff.sources.items()}
+    return {"lb_pct": float(eff.values["lb_pct"]), "ld_pct": float(eff.values["ld_pct"]), "sources": sources,
+            "source": min(sources.values(), key=("outlet", "brand", "group", "default").index),
+            "effective_from": (eff.rule or {}).get("effective_from"), "rule": eff.rule}
 
 
 async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
@@ -292,11 +269,12 @@ async def assert_payroll_open(db, period: str, outlet_ids: list, label: str) -> 
 
 
 async def approve_service_charge(sc_id: str, *, user: dict) -> dict:
-    """Disetujui manajer keuangan, bukan penghitungnya; toko tanpa karyawan & hari kerja yang berubah ditolak."""
+    """Disetujui manajer keuangan, bukan penghitungnya; toko tanpa karyawan, penjualan & hari kerja yang berubah ditolak."""
     d = await staff_pay_approval.load("service_charge", sc_id)
-    if d["status"] == "calculated":
-        await _assert_payable(d)
-    await staff_pay_approval.approve("service_charge", d, user=user)
+    async with staff_pay_approval.sales_basis_lock(d["period"]):
+        if d["status"] == "calculated":
+            await _assert_payable(d)
+        await staff_pay_approval.approve("service_charge", d, user=user)
     return await get_service_charge(sc_id)
 
 
@@ -312,16 +290,15 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
     if not d:
         raise NotFoundError("Service charge tidak ditemukan")
     if d["status"] != "approved":
-        raise ValidationError(f"Service charge harus di-approve dulu. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Service charge ini", staff_pay_approval.on_screen(d["status"]), "tidak bisa diposting"))
     await enforce_sod("service_charge", d, user, action="post")
     # atomic claim: a double click / concurrent post cannot write the LB ledger twice. Penjualan dan hari kerja diperiksa sambil
     # dikunci: penjualan yang dibuka kembali atau pembetulan HR yang bersamaan tidak lolos di antara pemeriksaan dan klaim.
     async with staff_pay_approval.sales_basis_lock(d["period"]), workdays.lock(d["period"], d["outlet_id"]):
         await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
-        warnings = await _post_warnings(d)
-        if warnings and not confirm_incomplete:
-            raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
-        await _assert_payable(d)
+        await _assert_payable(d)            # sebelum pertanyaan "belum lengkap": yang ini tidak punya pilihan lanjut
+        warnings = await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id"))
+        sure = staff_pay_approval.confirm_incomplete("service_charge", warnings, confirm_incomplete, user=user)
         if not await db.service_charge_periods.find_one_and_update(
                 {"id": sc_id, "status": "approved", "calculated_at": d.get("calculated_at")},
                 {"$set": {"status": "posting", "updated_at": _now()}}):
@@ -354,8 +331,8 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
         ),
         "updated_at": _now(),
     }
-    if warnings:   # keputusan sadar: siapa, kapan, apa yang sudah diperingatkan
-        update["incomplete_confirm"] = {"by": user["id"], "at": _now(), "reasons": warnings}
+    if sure:
+        update["incomplete_confirm"] = sure
     await db.service_charge_periods.update_one({"id": sc_id}, {"$set": update})
     await audit_log(user_id=user["id"], entity_type="service_charge", entity_id=sc_id, action="post",
                     reason=f"Tetap diposting: {' '.join(warnings)}" if warnings else None)

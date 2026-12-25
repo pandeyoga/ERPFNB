@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Calculator, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ function WithholdingCalcPreview({ taxType, serviceTypes, defaultService }) {
           <Label className="text-xs md:text-sm font-medium">Jenis Transaksi</Label>
           <SimpleSelect value={stype} onValueChange={setStype} ariaLabel="Jenis transaksi"
             className="w-full"
-            options={serviceTypes.map(s => ({ value: s.code, label: `${s.label} (${s.rate_pct}%)` }))} />
+            options={serviceTypes.map(s => ({ value: s.code, label: `${s.label} (${fmtPct(s.rate_pct, 2)})` }))} />
         </div>
       </div>
       <Button onClick={calculate} disabled={loading} size="sm" variant="outline" data-testid={`${taxType}-calc-btn`}>
@@ -107,7 +107,7 @@ function BracketsTable({ brackets }) {
                 <span>{b.lower === 0 ? "s.d." : `> ${fmtRp(b.lower)} –`} {b.upper ? fmtRp(b.upper) : "tak terbatas"}</span>
               ) },
             { key: "rate_pct", label: "Tarif", numeric: true,
-              render: (b) => <span className="font-semibold text-violet-700 dark:text-violet-300">{b.rate_pct}%</span> },
+              render: (b) => <span className="font-semibold text-violet-700 dark:text-violet-300">{fmtPct(b.rate_pct, 2)}</span> },
           ]}
         />
       )}
@@ -185,7 +185,7 @@ function ServiceTypeList({ types, color }) {
         { key: "rate_pct", label: "Tarif", numeric: true,
           render: (t) => (
             <span className={cn("px-2 py-0.5 rounded-full text-xs font-semibold", badge)}>
-              {t.rate_pct}%
+              {fmtPct(t.rate_pct, 2)}
             </span>
           ) },
       ]}

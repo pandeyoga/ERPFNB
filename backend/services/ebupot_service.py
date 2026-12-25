@@ -30,6 +30,7 @@ from services._money.spec import mark as money_mark
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
 from services import tax_service
+from utils.rupiah import persen
 
 logger = logging.getLogger("aurora.ebupot")
 
@@ -95,7 +96,7 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
         ref = rules.KOP_DEFAULTS.get(kop_key) if kop_key not in (pemotong.get("kop_map") or {}) else None
         if ref and abs(rate_pct - float(ref["tarif_pct"])) > 1e-9:
             # Converter BPPU resmi DJP: "Tarif diisi dengan tarif yang sesuai dengan referensi kode objek pajak"
-            warnings.append(f"Tarif {rate_pct:g}% ≠ tarif referensi KOP {kop} ({ref['tarif_pct']}%) — periksa")
+            warnings.append(f"Tarif {persen(rate_pct, 4)} ≠ tarif referensi KOP {kop} ({persen(ref['tarif_pct'], 2)}) — periksa")
         rows.append({
             "source_id": tx["id"], "wh_type": tx["wh_type"], "wh_type_label": rules.BUPOT_TYPES[tx["wh_type"]],
             "wh_subtype": subtype, "masa_pajak": int(period[5:7]), "tahun_pajak": period[:4],
@@ -178,4 +179,6 @@ async def list_ebupot_jobs(period: Optional[str] = None) -> list[dict]:
     if period:
         q["period"] = period
     items = await get_db().ebupot_export_jobs.find(q, {"csv": 0}).sort("created_at", -1).limit(20).to_list(20)
-    return [serialize(i) for i in items]
+    from services._inventory.notices import user_names
+    names = await user_names(i.get("created_by") for i in items)
+    return [{**serialize(i), "created_by_name": names.get(i.get("created_by"))} for i in items]

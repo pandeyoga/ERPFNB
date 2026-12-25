@@ -20,7 +20,9 @@ import PageHeader from "@/components/shared/PageHeader";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { formatCurrency, periodJakarta } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
+import { formatCurrency, periodJakarta, fmtPct } from "@/lib/format";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 const WH_OPTIONS = [
@@ -48,6 +50,8 @@ function getPeriodOptions() {
 }
 
 export default function EBupotExport({ embedded = false }) {
+  const { user } = useAuth();
+  const canExport = permitted(user, "tax.ebupot.export");
   const [period, setPeriod] = useState(periodJakarta());
   const [whType, setWhType] = useState("");
   const [preview, setPreview] = useState(null);
@@ -124,7 +128,10 @@ export default function EBupotExport({ embedded = false }) {
       <Card data-testid="ebupot-export-card">
         <CardHeader>
           <CardTitle>Buat CSV e-Bupot</CardTitle>
-          <CardDescription>Pilih masa pajak, tampilkan preview, lalu unduh file CSV.</CardDescription>
+          <CardDescription>
+            {canExport ? "Pilih masa pajak, tampilkan preview, lalu unduh file CSV."
+              : "Pilih masa pajak lalu tampilkan preview. File CSV diunduh oleh yang berizin mengekspor e-Bupot."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-end gap-2">
@@ -151,10 +158,12 @@ export default function EBupotExport({ embedded = false }) {
               {loading ? <RefreshCw className="animate-spin" /> : <Eye />}
               Preview
             </Button>
-            <Button onClick={handleExport} disabled={exporting} data-testid="ebupot-export-btn">
-              {exporting ? <RefreshCw className="animate-spin" /> : <Download />}
-              Unduh CSV
-            </Button>
+            {canExport && (
+              <Button onClick={handleExport} disabled={exporting} data-testid="ebupot-export-btn">
+                {exporting ? <RefreshCw className="animate-spin" /> : <Download />}
+                Unduh CSV
+              </Button>
+            )}
           </div>
 
           {preview && (
@@ -207,7 +216,7 @@ export default function EBupotExport({ embedded = false }) {
                 { key: "dpp", label: "DPP", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm">{formatCurrency(row.dpp)}</span> },
                 { key: "tarif", label: "Tarif", numeric: true,
-                  render: (row) => <span className="text-sm">{row.tarif}%</span> },
+                  render: (row) => <span className="text-sm">{fmtPct(row.tarif, 2)}</span> },
                 { key: "tanggal", label: "Tanggal", render: (row) => <span className="text-xs">{row.tanggal}</span> },
                 { key: "pph_dipotong", label: "PPh Dipotong", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm font-medium">{formatCurrency(row.pph_dipotong)}</span> },
@@ -251,7 +260,7 @@ export default function EBupotExport({ embedded = false }) {
               { key: "total_pph", label: "Total PPh", numeric: true, sortable: true,
                 render: (job) => formatCurrency(job.total_pph) },
               { key: "created_by", label: "Diekspor Oleh",
-                render: (job) => <span className="text-sm">{job.created_by}</span> },
+                render: (job) => <span className="text-sm">{job.created_by_name || "Pengguna yang sudah dihapus"}</span> },
               { key: "created_at", label: "Tanggal",
                 render: (job) => <span className="text-sm">{job.created_at ? new Date(job.created_at).toLocaleString("id-ID", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "-"}</span> },
             ]}

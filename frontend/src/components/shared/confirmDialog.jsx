@@ -46,6 +46,8 @@ export function confirmDialog(opts) {
  * Returns Promise<string|null> (null = dibatalkan).
  * @param {object} opts - { title, description, label, placeholder, defaultValue, required,
  *                          multiline, confirmText, cancelText, destructive, testId }
+ *   minLength → isian minimal sekian huruf; batasnya tertulis dan tombolnya mati sampai cukup, jadi isian tidak hilang karena
+ *               ditolak server
  *   testId → `${testId}` (dialog), `${testId}-input`, `${testId}-confirm`, `${testId}-cancel`
  */
 export function promptDialog(opts) {
@@ -85,7 +87,8 @@ export function ConfirmDialogHost() {
   const cancelText = cfg.cancelText || "Batal";
   const required = isPrompt && cfg.required !== false;
   const phrase = !isPrompt && cfg.confirmPhrase ? String(cfg.confirmPhrase) : "";
-  const invalid = (required && !value.trim()) || (!!phrase && value.trim() !== phrase);
+  const minLength = isPrompt ? cfg.minLength || 0 : 0;
+  const invalid = (required && !value.trim()) || value.trim().length < minLength || (!!phrase && value.trim() !== phrase);
 
   const finish = (val) => { swallowDoubleClick(); resolve(val); setState(null); };
   const cancel = () => finish(isPrompt ? null : false);
@@ -97,7 +100,7 @@ export function ConfirmDialogHost() {
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) cancel(); }}>
-      <DialogContent className="max-w-md" data-testid={cfg.testId || (isPrompt ? "prompt-dialog" : "confirm-dialog")}>
+      <DialogContent data-confirm="" className="max-w-md" data-testid={cfg.testId || (isPrompt ? "prompt-dialog" : "confirm-dialog")}>
         <DialogHeader>
           <div className="flex items-start gap-3">
             {!isPrompt && (
@@ -139,8 +142,10 @@ export function ConfirmDialogHost() {
               placeholder={cfg.placeholder || ""}
               rows={3}
               autoFocus
+              aria-describedby={minLength ? "prompt-dialog-min" : undefined}
               data-testid={cfg.testId ? `${cfg.testId}-input` : "prompt-dialog-input"}
             />
+            {minLength > 0 && <p id="prompt-dialog-min" className="text-xs text-muted-foreground">Minimal {minLength} huruf.</p>}
           </div>
         )}
         <DialogFooter className="gap-2 sm:gap-2">

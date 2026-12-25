@@ -124,6 +124,10 @@ GRANTS.setdefault("FINANCE_MANAGER", []).extend(["finance.sales.reopen"])
 for _role in ("OUTLET_MANAGER", "GM", "OWNER"):
     GRANTS.setdefault(_role, []).extend(["crm.site_message.manage"])
 
+# Keputusan pemilik 2026-12-25: pemilik mengganti angka di Control limits dan memutus kasbon manajer HR. Izinnya sengaja
+# sempit: `admin.business_rules.manage` membuka semua aturan bisnis, `hr.advance.approve` membuka payroll.
+GRANTS.setdefault("OWNER", []).extend(["admin.control_limits.manage", "executive.advance.approve"])
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {

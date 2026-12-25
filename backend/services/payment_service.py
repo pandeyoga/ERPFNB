@@ -36,12 +36,13 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, require_cents,
                         to_cents)
 from core import outbox
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services.master_refs import bank_gl_account, vendor_bank_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 logger = logging.getLogger("aurora.payment")
 
@@ -315,7 +316,7 @@ async def _withholding_fields(payload: dict, amount_sen: int, *, on_date: str) -
         raise ValidationError(issue[1], field=issue[0])
     by_rate = apply_rate(amount_sen, repr(frac))
     if wh_in > by_rate + 100:   # + Rp 1 pembulatan
-        raise ValidationError(f"Nominal PPh {rp(cents_to_float(wh_in))} melebihi tarif {frac * 100:g}% × "
+        raise ValidationError(f"Nominal PPh {rp(cents_to_float(wh_in))} melebihi tarif {persen(frac * 100, 4)} × "
                               f"{rp(cents_to_float(amount_sen))} — tarif dikirim dalam persen (2 = 2%)",
                               field="wh_amount")
     wh_sen = wh_in or by_rate
@@ -342,7 +343,7 @@ async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_ty
     if gr.get("payment_status") == GrPaymentStatus.PAID or gr.get("paid_at"):
         raise ConflictError("GR sudah dibayar")
     if gr.get("status") not in (None, GrStatus.POSTED):  # P1-17: GR dibatalkan (reversed) tidak punya hutang lagi
-        raise ConflictError(f"GR berstatus {gr.get('status')} — tidak bisa dibayar")
+        raise ConflictError(moved_on("GR ini", gr.get("status"), "tidak bisa dibayar"))
     from services._finance.ap_settlement import assert_payable
     assert_payable(gr)  # P1-17: selisih three-way match belum disetujui → belum bisa dibayar
     # FIN-09: GR must belong to the payee; amount ≤ outstanding (net of other open PAYs); GL = AP
@@ -450,7 +451,7 @@ async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount_sen: int, gl_debi
     if ap.get("gr_id"):
         raise ValidationError("Hutang ini berasal dari GR — bayar lewat gr_id", field="ap_ledger_id")
     if ap.get("status") not in ("open", "partial"):
-        raise ConflictError(f"Hutang berstatus {ap.get('status')} — tidak bisa dibayar")
+        raise ConflictError(moved_on("Hutang ini", ap.get("status"), "tidak bisa dibayar"))
     if payee_type != "vendor" or (payee_id and payee_id != ap.get("vendor_id")):
         raise ValidationError("Hutang bukan milik vendor/payee ini", field="ap_ledger_id")
     open_pays = await open_payments_for(ap_ledger_id=ap_ledger_id, exclude_pay_id=exclude_pay_id)
@@ -470,7 +471,7 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
     if not before:
         raise NotFoundError("Payment request tidak ditemukan")
     if before["status"] != PayStatus.DRAFT:
-        raise ConflictError("Hanya status 'draft' yang bisa diupdate")
+        raise ConflictError(f"Payment ini sekarang berstatus {status_label(before['status'])}. Hanya yang masih Draft yang bisa diubah")
     allowed = {"request_date", "description", "amount", "gl_debit_id",
                "payment_method_id", "bank_account_id", "invoice_no", "invoice_date",
                "payee_id", "payee_text", "notes", "gr_id", "ap_ledger_id", "attachments", "outlet_id"}
@@ -530,7 +531,7 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
     if doc["status"] != PayStatus.DRAFT:
-        raise ConflictError(f"Status saat ini '{doc['status']}' — hanya draft yang bisa di-submit")
+        raise ConflictError(moved_on("Payment ini", doc["status"], "tidak bisa diajukan lagi"))
 
     # Resolve workflow state for this amount
     state = await approval_service.evaluate("payment_request", doc)
@@ -580,7 +581,7 @@ async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
         raise ConflictError("Payment ini sudah dibayar. Buka halamannya lalu pilih Ajukan pembatalan; orang lain yang "
                             "berwenang mengesahkannya")
     if doc["status"] not in CANCELLABLE:
-        raise ConflictError(f"Tidak bisa cancel dari status '{doc['status']}'")
+        raise ConflictError(moved_on("Payment ini", doc["status"], "tidak bisa dibatalkan"))
     after = await claim_transition(
         "payment_requests", pay_id, CANCELLABLE, PayStatus.CANCELLED,
         set_fields={"cancelled_reason": reason.strip(), "cancelled_at": _now(), "cancelled_by": user["id"]},
@@ -602,7 +603,7 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
     if doc["status"] != PayStatus.APPROVED:
-        raise ConflictError(f"Status '{doc['status']}' — hanya 'approved' yang bisa mark-paid")
+        raise ConflictError(moved_on("Payment ini", doc["status"], "tidak bisa ditandai dibayar"))
 
     payment_date = payload.get("payment_date") or _biz_today()
     payment_ref = (payload.get("payment_ref") or "").strip() or None
@@ -789,7 +790,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     # 409, transaksi dibatalkan utuh) — dulu `{"id"}` saja menimpa status apa pun menjadi `paid`
     res = await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.PAYING}, {"$set": update})
     if not res.modified_count:
-        raise ConflictError("Payment tidak lagi berstatus paying — pembayaran dibatalkan, muat ulang halaman")
+        raise ConflictError("Payment ini baru saja diproses di tempat lain, jadi pembayarannya tidak dicatat. Muat ulang halaman")
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
 
     await audit_log(user_id=user["id"], entity_type="payment_request",

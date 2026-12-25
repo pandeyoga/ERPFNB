@@ -5,6 +5,7 @@ from typing import Optional
 
 from core.claims import claim_transition
 from core.db import get_db, serialize as _ser
+from core.status_labels import moved_on
 
 from services._budget._common import _now
 from services._budget.crud import get_budget
@@ -17,9 +18,7 @@ async def submit_for_approval(budget_id: str, *, user_id: str) -> Optional[dict]
     if not doc:
         raise ValueError("Budget not found")
     if doc.get("approval_status") != "draft":
-        raise ValueError(
-            f"Hanya budget berstatus 'draft' yang bisa diajukan. Status saat ini: '{doc.get('approval_status')}'"
-        )
+        raise ValueError(moved_on("Budget ini", doc.get("approval_status"), "tidak bisa diajukan lagi"))
     now = _now()
     # P1-7 (audit data 2026-12-12): transisi atomik — ajukan ganda / ajukan ∥ edit → satu menang, sisanya 409
     await claim_transition("budgets", budget_id, "draft", "submitted", field="approval_status", set_fields={
@@ -45,7 +44,7 @@ async def approve_budget(budget_id: str, *, user_id: str) -> Optional[dict]:
     if not doc:
         raise ValueError("Budget not found")
     if doc.get("approval_status") not in ("submitted", "awaiting_approval"):
-        raise ValueError(f"Tidak dapat di-approve saat ini. Status: '{doc.get('approval_status')}'")
+        raise ValueError(moved_on("Budget ini", doc.get("approval_status"), "tidak bisa disetujui"))
     user_doc = await db.users.find_one({"id": user_id})
     from services import approval_service as _appsvc
     user_obj = _ser(user_doc) if user_doc else {"id": user_id}
@@ -60,7 +59,7 @@ async def reject_budget(budget_id: str, reason: str, *, user_id: str) -> Optiona
     if not doc:
         raise ValueError("Budget not found")
     if doc.get("approval_status") not in ("submitted", "awaiting_approval"):
-        raise ValueError("Hanya budget berstatus 'submitted' yang bisa ditolak")
+        raise ValueError(moved_on("Budget ini", doc.get("approval_status"), "tidak bisa ditolak"))
     user_doc = await db.users.find_one({"id": user_id})
     from services import approval_service as _appsvc
     user_obj = _ser(user_doc) if user_doc else {"id": user_id}
@@ -80,7 +79,7 @@ async def lock_budget(budget_id: str, *, user_id: str) -> Optional[dict]:
     if not doc:
         raise ValueError("Budget not found")
     if doc.get("approval_status") != "approved":
-        raise ValueError("Hanya budget berstatus 'approved' yang bisa di-lock")
+        raise ValueError(moved_on("Budget ini", doc.get("approval_status"), "tidak bisa dikunci"))
     await claim_transition("budgets", budget_id, "approved", "locked", field="approval_status", set_fields={
         "locked_at": _now(),
         "locked_by": user_id,
@@ -96,7 +95,7 @@ async def unlock_budget(budget_id: str, *, user_id: str) -> Optional[dict]:
     b = await db.budgets.find_one({"id": budget_id, "deleted_at": None})
     if not b or b.get("approval_status") != "locked":
         from core.exceptions import ValidationError
-        raise ValidationError("Hanya budget berstatus locked yang bisa di-unlock")
+        raise ValidationError(moved_on("Budget ini", (b or {}).get("approval_status"), "tidak bisa dibuka kuncinya"))
     await claim_transition("budgets", budget_id, "locked", "approved", field="approval_status", set_fields={
         "locked_at": None,
         "locked_by": None,

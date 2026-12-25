@@ -5,7 +5,8 @@
 - Masa pajak terakhir (Desember, bulan `end_date`/`termination_date` karyawan, atau daftar `final_period_employee_ids`
   saat generate): PPh setahun Pasal 17 dari akumulasi baris payroll tahun berjalan (siklus aktif lain) dikurangi PPh
   yang sudah dipotong. Semua bulan sebelumnya di tahun itu (sejak Januari atau bulan masuk) wajib ada payroll-nya dan
-  sudah diposting; bila tidak, payroll-nya ditolak (`assert_year_complete`, M-369).
+  sudah diposting; bila tidak, payroll-nya ditolak (`assert_year_complete`, M-369). Yang masuk di tengah tahun: penghasilan
+  dari tempat kerja lama harus sudah dijawab HR (`assert_prior_income_known`).
 - Bruto = gaji + tunjangan + lembur + SC/insentif + premi JKK/JKM/BPJS Kesehatan pemberi kerja.
 - Status PTKP & kategori TER = keadaan awal tahun (baris payroll pertama tahun itu; bila belum ada → Salary Master).
 - Baris lama (sebelum TER) ikut dijumlahkan; bruto-nya direkonstruksi dari snapshot (`gross` + premi BPJS pemberi kerja).
@@ -17,10 +18,11 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Optional
 
-from core.clock import period_label, shift_period
+from core.clock import date_label, period_label, shift_period
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, from_cents, legacy_to_cents, read_cents, to_cents
 from services._pph21 import engine, rules
+from utils.rupiah import rp
 
 
 def _rp(d) -> float:
@@ -121,27 +123,60 @@ def missing_months(period: str, emp: dict, h: dict) -> list[str]:
     return out
 
 
+def _span(months: list[str]) -> str:
+    """Bulan berurutan ditulis "Jan 2026 s.d. Nov 2026", selain itu satu per satu."""
+    if len(months) > 2 and shift_period(months[0], len(months) - 1) == months[-1]:
+        return f"{period_label(months[0])} s.d. {period_label(months[-1])}"
+    return ", ".join(period_label(m) for m in months)
+
+
 def assert_year_complete(period: str, emps: list[dict], history: dict, forced: set) -> None:
     """M-369: PPh 21 masa pajak terakhir dihitung dari setahun penuh. Ada bulan yang tidak ada atau belum diposting →
     ditolak dengan nama & bulannya (dulu dianggap tidak berpenghasilan, sehingga pajaknya bisa Rp 0)."""
-    gaps = []
+    gaps: dict[str, list[str]] = {}        # sebab → nama; Desember biasanya satu sebab untuk semua orang
     for e in emps:
         if not is_final_period(period, e, forced):
             continue
         h = history.get(e["id"]) or _empty()
         months = missing_months(period, e, h)
-        why = [f"belum ada payroll {', '.join(period_label(m) for m in months)}"] if months else []
+        why = [f"belum ada payroll {_span(months)}"] if months else []
         if h["unposted"]:
             why.append(f"payroll {', '.join(sorted(set(h['unposted'])))} belum diposting")
         if why:
-            gaps.append(f"{e.get('full_name') or e.get('code') or e['id']} ({' dan '.join(why)})")
+            gaps.setdefault(" dan ".join(why), []).append(e.get("full_name") or e.get("code") or e["id"])
     if gaps:
-        more = f", dan {len(gaps) - 5} karyawan lain" if len(gaps) > 5 else ""
+        who = [f"{', '.join(n[:3])}{f', dan {len(n) - 3} lainnya' if len(n) > 3 else ''} ({why})" for why, n in gaps.items()]
+        more = "; dan karyawan lain" if len(who) > 3 else ""
         raise ValidationError(
-            f"Payroll {period_label(period)} belum bisa dibuat: ini masa pajak terakhir, jadi PPh 21 dihitung dari gaji setahun "
-            f"penuh, sedangkan datanya belum lengkap untuk {'; '.join(gaps[:5])}{more}. Buat dan posting payroll bulan itu dulu. "
-            "Bila bulan itu digaji di luar aplikasi ini, hitung gaji dan pajak bulan ini dengan cara lama juga.",
+            f"Payroll {period_label(period)} belum bisa dibuat: PPh 21 dihitung dari gaji setahun, sedangkan datanya belum lengkap "
+            f"untuk {'; '.join(who[:3])}{more}. Buat dan posting payroll bulan itu dulu. Bila digaji di luar aplikasi, hitung gaji "
+            "dan pajak bulan ini dengan cara lama juga.",
             code="PPH21_YEAR_INCOMPLETE", field="period")
+
+
+PRIOR_INCOME = ("none", "slip", "no_slip")     # tidak ada | ada + bukti potong | ada, bukti potong tidak diserahkan
+
+
+def prior_income(period: str, emp: dict, sm: dict) -> Optional[str]:
+    """Pilihan HR di Salary Master tentang penghasilan sebelum bekerja di sini pada tahun `period`; "" = belum diketahui,
+    None = tidak perlu ditanyakan (sudah bekerja di sini sejak Januari)."""
+    if not f"{period[:4]}-01" < str(emp.get("join_date") or "")[:7] <= period:
+        return None
+    return (sm.get("prior_income") or "") if sm.get("prior_income_year") == period[:4] else ""
+
+
+def assert_prior_income_known(period: str, emps: list[dict], sms: dict, forced: set) -> None:
+    """M-369: yang masuk di tengah tahun mungkin sudah berpenghasilan di tempat lain, dan itu mengubah PPh 21 masa pajak
+    terakhir. HR menjawabnya sekali di Salary Master; payroll tidak menebak."""
+    ask = [f"{e.get('full_name') or e.get('code') or e['id']} (masuk {date_label(str(e['join_date'])[:10])})" for e in emps
+           if is_final_period(period, e, forced) and prior_income(period, e, sms.get(e["id"]) or {}) == ""]
+    if ask:
+        more = f", dan {len(ask) - 5} karyawan lain" if len(ask) > 5 else ""
+        raise ValidationError(
+            f"Payroll {period_label(period)} belum bisa dibuat: PPh 21 setahun dihitung bulan ini, sedangkan penghasilan sebelum "
+            f"bekerja di sini belum diketahui untuk {'; '.join(ask[:5])}{more}. Buka Salary Master-nya, lalu isi Penghasilan "
+            f"sebelumnya di {period[:4]}: tidak ada, atau angka dari bukti potong tempat kerja lama.",
+            code="PRIOR_INCOME_UNKNOWN", field="period")
 
 
 def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, history: Optional[dict],
@@ -165,7 +200,10 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
         r = engine.monthly_ter(bruto, status, tax_id=tax_id)
         pph = r["pph21"]
     else:
+        prior = prior_income(period, emp, sm)
         r = engine.final_period(
+            **({"neto_tempat_lama": from_cents(read_cents(sm, "prior_income_net")),
+                "pph21_tempat_lama": from_cents(read_cents(sm, "prior_income_tax"))} if prior == "slip" else {}),
             bruto_setahun=engine.sum_dec([h["bruto"], bruto]), bulan_bekerja=len(set(h["periods"])) + 1,
             status=status, pph21_dipotong_sebelumnya=h["pph21"],
             iuran_pensiun=engine.sum_dec([h["iuran_pensiun"], comp["iuran_pensiun_pegawai"]]), tax_id=tax_id)
@@ -173,6 +211,13 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
         r["komponen_setahun"] = {k: float(h["components"].get(k, Decimal(0)) + from_cents(legacy_to_cents(comp[k]) or 0))
                                  for k in comp}
         r["bulan"] = sorted(set(h["periods"]) | {period})
+        if prior == "slip":
+            r["bukti_potong_lama"] = sm.get("prior_income_slip_no")
+            notes.append(f"Penghasilan neto {rp(r['neto_tempat_lama'])} dan PPh 21 {rp(r['pph21_tempat_lama'])} dari tempat "
+                         "kerja lama ikut dihitung")
+        elif prior == "no_slip":
+            notes.append("Bukti potong tempat kerja lama tidak diserahkan, jadi PPh 21 hanya dari penghasilan di sini. "
+                         "Karyawan menghitung keduanya di SPT Tahunan")
     r["catatan"] = notes + [n for n in r.get("catatan", []) if n not in notes]
     return {"pph21": _rp(pph), "pph21_bruto": _rp(bruto), "pph21_components": comp, "ptkp_status": status,
             "is_final_period": final, "tax_id_ok": tax_id,

@@ -21,7 +21,7 @@ from core.clock import days_ago_str, today_local
 from core.exceptions import NotFoundError, ValidationError
 from services import sales_days
 from services._finance import cash_balances
-from services.cache_service import cache_or_compute, cache_invalidate
+from services.cache_service import cache_or_compute
 from services.held_money_service import held_money
 from core.clock import now_iso as _now
 
@@ -218,13 +218,7 @@ async def update_balance(
     await _audit(user, "cash_account.balance_update", account_id, {
         "prev": prev, "new": balance, "delta": delta, "source": source,
     })
-    # Invalidate cache so next read reflects new balance
-    try:
-        await cache_invalidate("cash_position")
-        await cache_invalidate("cash_projection")
-        await cache_invalidate("owner_cockpit")
-    except Exception:  # noqa: BLE001
-        pass
+    await cash_balances.refresh_screens()
     return {
         "account_id": account_id,
         "prev_balance": prev,
@@ -287,6 +281,13 @@ async def list_history(account_id: str, *, days: int = 30) -> list[dict]:
 
 # ====================== AGGREGATED POSITION ======================
 
+async def group_cash() -> tuple[float, dict]:
+    """(saldo kas & bank seluruh Group menurut pembukuan, ringkasan pembanding bank) untuk digest & briefing (M-005)."""
+    rows = await cash_balances.cash_rows()
+    banks = await cash_balances.bank_comparison(rows, await list_accounts())
+    return cents_to_float(sum(r["balance_sen"] for r in rows)), cash_balances.bank_summary(rows, banks)
+
+
 @cache_or_compute("cash_position", ttl_sec=45)
 async def compute_position(
     *, outlet_ids: Optional[list[str]] = None,
@@ -322,7 +323,7 @@ async def compute_position(
                        and (not r["split"] or t.get("outlet_id") == r["outlet_id"])), None)
         grp["accounts"].append({
             **{k: r[k] for k in ("key", "coa_id", "gl_code", "name", "type", "bank_account_id", "outlet_id")},
-            "outlet_name": outlets.get(r["outlet_id"]), "balance": rp(r["balance_sen"]), "bank": banks.get(r["key"]),
+            "outlet_name": outlets.get(r["outlet_id"]), "balance": rp(r["balance_sen"]), "bank_compare": banks.get(r["key"]),
             "manual_account_id": (manual or {}).get("id"),
         })
         if r["outlet_id"]:
@@ -372,6 +373,7 @@ async def compute_position(
         "burn_30d": burn_30d,
         "days_runway": days_runway,
         "health": health,
+        "bank_summary": cash_balances.bank_summary(rows, banks),
         "by_type": by_type,
         "by_outlet": list(by_outlet.values()),
         "account_count": len(rows),

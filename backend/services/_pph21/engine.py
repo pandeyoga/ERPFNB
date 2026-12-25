@@ -129,13 +129,15 @@ def biaya_jabatan(bruto_setahun, bulan_bekerja: int) -> Decimal:
 
 
 def final_period(*, bruto_setahun, bulan_bekerja: int, status, pph21_dipotong_sebelumnya=0, iuran_pensiun=0,
-                 zakat=0, disetahunkan: bool = False, tax_id: bool = True) -> dict:
+                 zakat=0, disetahunkan: bool = False, tax_id: bool = True, neto_tempat_lama=0, pph21_tempat_lama=0) -> dict:
     """PPh 21 masa pajak terakhir (PMK 168/2023 Pasal 15 ayat (1) huruf b & ayat (3)).
 
     `bruto_setahun`/`iuran_pensiun`/`zakat` = jumlah Januari (atau bulan mulai bekerja) s.d. masa terakhir;
     `bulan_bekerja` = jumlah bulan bekerja pada pemberi kerja ini tahun ini (batas biaya jabatan Rp500.000 × bulan);
     `disetahunkan` hanya bila kewajiban pajak subjektif dimulai/berakhir di tengah tahun (mis. pegawai asing datang/
     meninggalkan Indonesia) — pegawai yang sekadar masuk/berhenti bekerja TIDAK disetahunkan (contoh Tuan B & D).
+    `neto_tempat_lama`/`pph21_tempat_lama` = dari bukti potong masa terakhir pemberi kerja sebelumnya di tahun yang sama,
+    bila pegawai menyerahkannya (Lampiran I.2.2.2, Tuan D di PT AB). Yang lebih dipotong tempat lama tidak dikembalikan di sini.
     Hasil `pph21_masa_terakhir` negatif = lebih dipotong (dikembalikan ke pegawai)."""
     s, notes = withholding_status(status)
     n = int(bulan_bekerja)
@@ -144,23 +146,28 @@ def final_period(*, bruto_setahun, bulan_bekerja: int, status, pph21_dipotong_se
     bruto = _dec(bruto_setahun)
     bj = biaya_jabatan(bruto, n)
     iuran, zk = _dec(iuran_pensiun), _dec(zakat)
-    neto = bruto - bj - iuran - zk
+    neto = bruto - bj - iuran - zk + _dec(neto_tempat_lama)
     neto_dasar = neto * 12 / n if disetahunkan else neto
     ptkp = Decimal(ptkp_amount(s))
     pkp = max(Decimal(0), neto_dasar - ptkp)
     pkp = (pkp / rules.PKP_PEMBULATAN).to_integral_value(rounding=ROUND_FLOOR) * rules.PKP_PEMBULATAN
     pajak_setahun = pasal17_tax(pkp)
     pajak = round_rupiah(pajak_setahun * n / 12) if disetahunkan else pajak_setahun
+    lama = {}
+    if _dec(neto_tempat_lama) or _dec(pph21_tempat_lama):
+        lama = {"neto_tempat_lama": _dec(neto_tempat_lama), "pph21_tempat_lama": _dec(pph21_tempat_lama)}
     factor = _surcharge(tax_id)
     if not tax_id:
         pajak = round_rupiah(pajak * factor)
         notes.append("Tanpa NPWP/NIK valid — tarif 20% lebih tinggi (UU PPh Pasal 21 ayat (5a))")
+    if lama:
+        pajak = max(pajak - lama["pph21_tempat_lama"], Decimal(0))
     dipotong = _dec(pph21_dipotong_sebelumnya)
     return {"metode": "masa_terakhir_pasal17", "status_ptkp": s, "bulan_bekerja": n, "disetahunkan": disetahunkan,
             "bruto_setahun": bruto, "biaya_jabatan": bj, "iuran_pensiun": iuran, "zakat": zk, "neto": neto,
             "neto_disetahunkan": neto_dasar if disetahunkan else None, "ptkp": ptkp, "pkp": pkp,
             "pph21_setahun_pasal17": pajak_setahun, "pph21_terutang": pajak, "faktor_tanpa_npwp": factor,
-            "pph21_dipotong_sebelumnya": dipotong, "pph21_masa_terakhir": pajak - dipotong, "catatan": notes}
+            "pph21_dipotong_sebelumnya": dipotong, "pph21_masa_terakhir": pajak - dipotong, "catatan": notes, **lama}
 
 
 def to_jsonable(d):

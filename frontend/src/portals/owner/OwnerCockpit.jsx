@@ -17,7 +17,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
 import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
 import OpnameNote from "@/components/shared/OpnameNote";
-import CashPositionWidget from "@/components/shared/CashPositionWidget";
+import CashPositionWidget, { BankSummary } from "@/components/shared/CashPositionWidget";
 import LoadingState from "@/components/shared/LoadingState";
 import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector";
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
@@ -262,7 +262,7 @@ export default function OwnerCockpit() {
             icon={Wallet}
             color={cash.health === "red" ? "aurora-6" : cash.health === "amber" ? "aurora-5" : "aurora-4"}
             tone={cash.health === "red" ? "danger" : cash.health === "amber" ? "warning" : "default"}
-            sub={cash.days_runway ? `Pembukuan · cukup ${cash.days_runway} hari tanpa penjualan` : "Menurut pembukuan"}
+            sub={cash.days_runway ? `Pembukuan · cukup ${fmtNumber(cash.days_runway, 1)} hari tanpa penjualan` : "Menurut pembukuan"}
             onClick={() => navigate("/owner/cash")}
           />
           <CompactStatCard
@@ -292,7 +292,8 @@ export default function OwnerCockpit() {
             onClick={anomalyPath ? () => navigate(anomalyPath) : undefined}
           />
         </div>
-        {/* Uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {/* Pembanding bank & uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {!sections.cashWidget && <BankSummary summary={cash.bank_summary} className="mt-3" />}
         {!sections.cashWidget && <HeldMoneyAlert rows={cash.held_money?.rows} className="mt-3" />}
         <OpnameNote opname={digest.opname} className="mt-3" />
       </CollapsibleSection>

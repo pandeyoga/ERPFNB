@@ -14,8 +14,10 @@ from core.security import (
 )
 from models.money_in import AdvanceCreateIn, AdvanceDisburseIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
-    ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
-    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn, WorkdaysIn,
+    ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, IncentiveSchemePatchIn, JobApplicationUpdateIn,
+    JobListingIn, NoteIn,
+    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, StaffPayPostIn, WorkdaysIn,
+    WorkdaysReturnIn,
 )
 from services import approval_service, hr_service
 from services._hr import workdays
@@ -213,6 +215,13 @@ async def save_workdays(body: WorkdaysIn,
         by_hr="*" in held or workdays.REVIEW_PERM in held))
 
 
+@router.post("/workdays/return")
+async def return_workdays(body: WorkdaysReturnIn, user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    """HR mengembalikan hari kerja ke manajer toko untuk dibetulkan."""
+    enforce_outlet_scope(user, body.outlet_id)
+    return ok_envelope(await workdays.return_sheet(body.period, body.outlet_id, body.reason, user=user))
+
+
 # ============================================================
 # SERVICE CHARGE — HR menghitung, manajer keuangan (orang lain) menyetujui & membukukan
 # ============================================================
@@ -270,7 +279,7 @@ async def reject_service_charge(sc_id: str, body: ReasonIn = Body(default=Reason
 
 
 @router.post("/service-charges/{sc_id}/post")
-async def post_service_charge(sc_id: str, body: ServiceChargePostIn = Body(default=ServiceChargePostIn()),
+async def post_service_charge(sc_id: str, body: StaffPayPostIn = Body(default=StaffPayPostIn()),
                                user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.post_service_charge(sc_id, user=user, confirm_incomplete=body.confirm_incomplete))
@@ -300,6 +309,12 @@ async def list_schemes(
 async def create_scheme(body: IncentiveSchemeIn,
                          user: dict = Depends(require_perm("hr.incentive.calculate"))):
     return ok_envelope(await hr_service.create_scheme(body.to_payload(), user=user))
+
+
+@router.patch("/incentive-schemes/{scheme_id}")
+async def update_scheme(scheme_id: str, body: IncentiveSchemePatchIn,
+                        user: dict = Depends(require_perm("hr.incentive.calculate"))):
+    return ok_envelope(await hr_service.update_scheme(scheme_id, body.to_payload(), user=user))
 
 
 @router.get("/incentive-runs")
@@ -344,10 +359,10 @@ async def reject_incentive(run_id: str, body: ReasonIn = Body(default=ReasonIn()
 
 
 @router.post("/incentive-runs/{run_id}/post")
-async def post_incentive(run_id: str,
+async def post_incentive(run_id: str, body: StaffPayPostIn = Body(default=StaffPayPostIn()),
                           user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _incentive_run(run_id, user)
-    return ok_envelope(await hr_service.post_incentive(run_id, user=user))
+    return ok_envelope(await hr_service.post_incentive(run_id, user=user, confirm_incomplete=body.confirm_incomplete))
 
 
 @router.post("/incentive-runs/{run_id}/cancel")
@@ -461,7 +476,7 @@ async def export_payroll_xlsx(
 async def get_payroll(p_id: str,
                        user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve"))):
     await _payroll(p_id, user)
-    return ok_envelope(await hr_service.get_payroll(p_id))
+    return ok_envelope(await hr_service.get_payroll(p_id, user=user))
 
 
 @router.post("/payroll")
@@ -507,7 +522,7 @@ async def list_salary_masters(
 ):
     """List all employees with their salary master (or defaults)."""
     return ok_envelope(await hr_service.list_salary_masters(outlet_id=outlet_id, per_page=per_page,
-                                                            outlet_ids=scoped_outlet_ids(user)))
+                                                            outlet_ids=scoped_outlet_ids(user), user=user))
 
 
 @router.get("/salary-master/{employee_id}")

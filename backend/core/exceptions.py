@@ -42,6 +42,16 @@ class ConflictError(AuroraException):
     code = "CONFLICT"
 
 
+class TooManyRequestsError(AuroraException):
+    status_code = 429
+    code = "RATE_LIMIT_EXCEEDED"
+
+
+def wait_label(seconds: int) -> str:
+    """Lama menunggu yang enak dibaca: "40 detik", "12 menit"."""
+    return f"{seconds} detik" if seconds < 90 else f"{-(-seconds // 60)} menit"
+
+
 def require_fields(payload: Any, *fields: str) -> None:
     """Field wajib di body dict → 400 dengan pesan jelas (bukan KeyError → 500). Dipakai juga oleh Asisten AI untuk
     memperbaiki usulannya sendiri."""

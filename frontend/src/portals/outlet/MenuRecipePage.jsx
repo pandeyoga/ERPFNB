@@ -22,7 +22,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useAuth } from "@/lib/auth";
 import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { isoDateJakarta } from "@/lib/format";
+import { isoDateJakarta, fmtPct } from "@/lib/format";
 
 const rp = (v) => (v == null ? "—" : `Rp ${Number(v).toLocaleString("id-ID", { maximumFractionDigits: 0 })}`);
 const UNITS = ["g", "kg", "ml", "l", "pcs"].map((u) => ({ value: u, label: u }));
@@ -141,7 +141,7 @@ function RecipeDialog({ menuId, onClose, onSaved, canManage, canAI }) {
           <div className="space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <CompactStatCard label="HPP / porsi" value={rp(cost?.hpp_per_porsi)} />
-              <CompactStatCard label="Food cost" value={cost?.food_cost_pct != null ? `${cost.food_cost_pct}%` : "—"}
+              <CompactStatCard label="Food cost" value={cost?.food_cost_pct != null ? fmtPct(cost.food_cost_pct, 2) : "—"}
                 tone={cost?.food_cost_pct > 35 ? "danger" : cost?.food_cost_pct > 30 ? "warning" : "success"} />
               <CompactStatCard label="Margin / porsi" value={rp(cost?.margin_per_porsi)} />
               <CompactStatCard label="Total bahan" value={rp(cost?.total_bahan)} />
@@ -231,7 +231,7 @@ function MenuEngineering({ brandId }) {
           <SimpleSelect value={days} onValueChange={setDays} ariaLabel="Rentang" className="w-36"
             options={[{ value: "30", label: "30 hari" }, { value: "60", label: "60 hari" }, { value: "90", label: "90 hari" }]} />
           {data?.ringkasan?.rata2_margin_per_porsi != null && (
-            <span className="text-xs text-muted-foreground">Rata-rata margin {rp(data.ringkasan.rata2_margin_per_porsi)}/porsi · populer bila ≥ {data.ringkasan.batas_populer_pct}% porsi</span>
+            <span className="text-xs text-muted-foreground">Rata-rata margin {rp(data.ringkasan.rata2_margin_per_porsi)}/porsi · populer bila ≥ {fmtPct(data.ringkasan.batas_populer_pct, 2)} porsi</span>
           )}
         </div>
         {data?.catatan && <p className="text-sm text-amber-800 dark:text-amber-400">{data.catatan}</p>}
@@ -239,7 +239,7 @@ function MenuEngineering({ brandId }) {
           renderExpanded={(r) => <p className="text-sm">{r.saran}</p>}
           columns={[
             { key: "menu", label: "Menu", primary: true, render: (r) => <span className="font-medium">{r.menu}</span> },
-            { key: "terjual", label: "Terjual", numeric: true, render: (r) => `${r.terjual} (${r.porsi_pct}%)` },
+            { key: "terjual", label: "Terjual", numeric: true, render: (r) => `${r.terjual} (${fmtPct(r.porsi_pct, 2)})` },
             { key: "omzet", label: "Omzet", numeric: true, hideOnMobile: true, render: (r) => rp(r.omzet) },
             { key: "margin_per_porsi", label: "Margin/porsi", numeric: true, render: (r) => rp(r.margin_per_porsi) },
             { key: "kelas", label: "Kelas", render: (r) => (ME_PILL[r.kelas] ? <StatusPill status={ME_PILL[r.kelas][0]} label={ME_PILL[r.kelas][1]} />
@@ -278,7 +278,7 @@ export default function MenuRecipePage() {
     { key: "category", label: "Kategori", hideOnMobile: true, render: (r) => r.category || "—" },
     { key: "price", label: "Harga", numeric: true, render: (r) => rp(r.price) },
     { key: "hpp", label: "HPP / porsi", numeric: true, render: (r) => rp(r.hpp) },
-    { key: "food_cost_pct", label: "Food cost", numeric: true, render: (r) => <span className={cn("font-medium", fcTone(r.food_cost_pct))}>{r.food_cost_pct != null ? `${r.food_cost_pct}%` : "—"}</span> },
+    { key: "food_cost_pct", label: "Food cost", numeric: true, render: (r) => <span className={cn("font-medium", fcTone(r.food_cost_pct))}>{r.food_cost_pct != null ? fmtPct(r.food_cost_pct, 2) : "—"}</span> },
     { key: "has_recipe", label: "Resep", render: (r) => <StatusPill status={r.has_recipe ? (r.lengkap ? "active" : "pending") : "draft"}
       label={r.has_recipe ? (r.lengkap ? "Lengkap" : "Belum lengkap") : "Belum ada"} /> },
     { key: "needs_review", label: "Status", hideOnMobile: true, render: (r) => (r.needs_review ? <StatusPill status="pending" label="Perlu ditinjau" /> : "—") },
@@ -299,7 +299,7 @@ export default function MenuRecipePage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="menu-kpi">
         <CompactStatCard label="Menu" value={s.menu ?? "…"} sub={`${s.perlu_ditinjau ?? 0} perlu ditinjau`} />
         <CompactStatCard label="Dengan resep" value={s.dengan_resep ?? "…"} />
-        <CompactStatCard label="Food cost rata-rata" value={s.food_cost_rata2 != null ? `${s.food_cost_rata2}%` : "—"} />
+        <CompactStatCard label="Food cost rata-rata" value={s.food_cost_rata2 != null ? fmtPct(s.food_cost_rata2) : "—"} />
         <CompactStatCard label="Food cost > 35%" value={s.di_atas_batas ?? 0} tone={s.di_atas_batas ? "danger" : "default"} />
       </div>
       <Card className="p-4 space-y-3" data-testid="menu-table-card">

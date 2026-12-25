@@ -14,9 +14,10 @@ from typing import Optional
 
 from core.clock import date_label, period_label, today_str
 from core.db import get_db
-from core.money import require_cents
+from core.money import cents_to_float, require_cents
 from services._finance.reports import _pl_net, pl_section, profit_loss_between
 from services._finance.scope import LedgerScope, coerce_scope
+from utils.rupiah import rp
 
 BADGE = "Belum opname: laba belum final"
 
@@ -52,6 +53,24 @@ async def pl_rows(date_from: Optional[str] = None, date_to: Optional[str] = None
 async def revenue_sen(date_from: str, date_to: str, *, scope: Optional[LedgerScope] = None) -> int:
     """Revenue (sen) rentang tanggal = total pendapatan di Laba Rugi untuk cakupan yang sama."""
     return (await profit_loss_between(date_from, date_to, scope=scope))["revenue"]
+
+
+async def outside_daily_sales(date_from: Optional[str], date_to: Optional[str], *, reported_sen: int,
+                              amounts: bool = True) -> Optional[str]:
+    """Penjelasan untuk laporan penjualan harian SEMUA toko (`reported_sen` = Σ Revenue-nya): pendapatan di Laba Rugi rentang
+    yang sama yang tidak termasuk (M-042). None = tidak ada selisih. `amounts=False` = pembaca tanpa izin angka Laba Rugi."""
+    rows = await pl_rows(date_from, date_to, sections=("revenue",))
+    central = sum(r["amount"] for r in rows if not r["outlet_id"])
+    other = sum(r["amount"] for r in rows if r["outlet_id"]) - reported_sen
+    if not central and not other:
+        return None
+    if not amounts:
+        return "Pendapatan yang dicatat tanpa toko (Pusat) tidak termasuk di laporan ini."
+    parts = [f"{rp(cents_to_float(central))} pendapatan tanpa toko (Pusat)"] if central else []
+    if other:
+        parts.append(f"{rp(cents_to_float(other))} pendapatan toko dari jurnal, bukan penjualan harian")
+    return f"Revenue di Laba Rugi {rp(cents_to_float(reported_sen + central + other))}. Tidak termasuk di laporan ini: " \
+           f"{' dan '.join(parts)}."
 
 
 def outlets_scope(outlet_ids: Optional[list[str]]) -> LedgerScope:

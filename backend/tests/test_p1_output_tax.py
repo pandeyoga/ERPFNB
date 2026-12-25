@@ -443,6 +443,8 @@ def test_ebupot_covers_pph23_and_pph42_with_validated_identity_and_persistent_re
         j2 = await eb.export_ebupot("2026-12", FM["id"])
         assert j1["bukti_potong_refs"] == j2["bukti_potong_refs"] and len(j1["bukti_potong_refs"]) == 2
         assert len(j1["skipped"]) == 1 and "28-403-02" in j1["csv"] and "24-100-02" in j1["csv"]
+        await db.users.update_one({"id": FM["id"]}, {"$set": {"full_name": "Rina"}}, upsert=True)
+        assert {j["created_by_name"] for j in await eb.list_ebupot_jobs("2026-12")} == {"Rina"}      # nama, bukan kode pengguna
         only42 = await eb.export_ebupot("2026-12", FM["id"], "pph42")
         assert only42["row_count"] == 1 and only42["wh_types"] == ["pph42"]
         with pytest.raises(ValidationError):

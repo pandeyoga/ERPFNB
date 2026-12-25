@@ -227,8 +227,8 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
 _SESUDAH = {"pl": "78:64423734.35:9de59b3b13bd35b7",
             # M-030: toko yang punya jurnal HPP lain tetapi belum opname → dua margin dikosongkan (−31,0)
             "walk": "64:24324869.54:782d5f97c284a11d",
-            # Keputusan pemilik 2026-12-25 (paket F): saldo kas = pembukuan, bukan angka ketikan (M-005)
-            "cash_pos": "32:-59374906.82:c6f031009b681fbe"}
+            # Keputusan pemilik 2026-12-25 (paket F): saldo kas = pembukuan, bukan angka ketikan, + ringkasan bank (M-005)
+            "cash_pos": "34:-59374905.82:9bfeb64ff55730ba"}
 
 
 async def _f1_consistent(db) -> None:

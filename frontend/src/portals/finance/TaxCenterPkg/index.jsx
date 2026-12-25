@@ -8,7 +8,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Receipt, Calculator, AlertTriangle, Info, RefreshCw, FileDown, Users, UserCheck, Wallet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, periodJakarta } from "@/lib/format";
+import { fmtRp, periodJakarta, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -133,7 +133,7 @@ export default function TaxCenter({ embedded = false, section }) {
     setSaving(true);
     try {
       const saveRateRes = await api.put("/tax/config", { [keyName]: String(value) }); unwrap(saveRateRes);
-      toast.success(`Tarif diperbarui → ${(value*100).toFixed(1)}%`);
+      toast.success(`Tarif diperbarui → ${fmtPct(value*100)}`);
       await load();
     } catch(e) {
       toast.error("Gagal menyimpan tarif: " + (e.message || ""));
@@ -212,7 +212,7 @@ export default function TaxCenter({ embedded = false, section }) {
                   label="Tarif PPN pembelian (estimasi RFQ)" keyName="TAX_PPN_RATE"
                   value={localRates.TAX_PPN_RATE}
                   onChange={(k, v) => { setLocalRates(p => ({...p, [k]: v})); saveRate(k, v); }}
-                  pctDisplay={`${(parseFloat(localRates.TAX_PPN_RATE||0.12)*100).toFixed(0)}%`}
+                  pctDisplay={fmtPct(parseFloat(localRates.TAX_PPN_RATE||0.12)*100, 0)}
                   disabled={!config.ppn.enabled || saving}
                   hint="Dipakai untuk PO dari RFQ vendor PKP. 12% dihitung atas DPP 11/12 (efektif 11%). PPN keluaran memakai Profil Pajak di atas."
                 />

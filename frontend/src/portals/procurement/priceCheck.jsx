@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPctChange } from "@/lib/format";
 
 const PERMS = ["procurement.sourcing.read", "procurement.po.create", "procurement.po.approve"];
 
@@ -54,7 +54,7 @@ export function PriceCheckNote({ check, alertPct, unitCost, testId, alignEnd = f
           <span className="text-muted-foreground">Acuan {benchmark.label}{benchmark.stale ? " (periode lalu)" : ""}:</span>
           <span className="tabular-nums">{fmtRp(benchmark.price)}</span>
           {d != null && Number(unitCost) > 0 && (
-            <span className={`font-semibold tabular-nums ${tone}`}>({d > 0 ? "+" : ""}{d}%)</span>
+            <span className={`font-semibold tabular-nums ${tone}`}>({fmtPctChange(d, 2)})</span>
           )}
         </div>
       )}

@@ -76,6 +76,13 @@ class WorkdaysIn(BodyIn):
     submit: bool = False
 
 
+class WorkdaysReturnIn(BodyIn):
+    """POST /api/hr/workdays/return — HR mengembalikan lembar ke toko; alasan (≥ 5 huruf) diperiksa service."""
+    period: Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    outlet_id: Id
+    reason: Optional[Text] = None
+
+
 class ServiceChargeCalcIn(BodyIn):
     """POST /api/hr/service-charges/calculate — `lb_pct`/`ld_pct` pecahan 0–1 (batas 0,5 dicek service). Hari kerjanya dari
     lembar hari kerja toko (M-362), bukan dari body ini."""
@@ -86,8 +93,8 @@ class ServiceChargeCalcIn(BodyIn):
     notes: Optional[Text] = None
 
 
-class ServiceChargePostIn(BodyIn):
-    """Posting service charge: `confirm_incomplete` = pengguna sadar bulannya belum lengkap (M-363)."""
+class StaffPayPostIn(BodyIn):
+    """Posting service charge & insentif: `confirm_incomplete` = pengguna sadar bulannya belum lengkap (M-363)."""
     confirm_incomplete: bool = False
 
 
@@ -117,6 +124,15 @@ class IncentiveSchemeIn(BodyIn):
     rule_data: Optional[IncentiveRuleDataIn] = None
     employee_ids: Optional[list[Id]] = Field(None, max_length=1000)
     notes: Optional[Text] = None
+
+
+class IncentiveSchemePatchIn(BodyIn):
+    """PATCH /api/hr/incentive-schemes/{id} — kode, cakupan, dan jenis skema tidak bisa diganti."""
+    name: Optional[Short] = None
+    rule_data: Optional[IncentiveRuleDataIn] = None
+    employee_ids: Optional[list[Id]] = Field(None, max_length=1000)
+    notes: Optional[Text] = None
+    active: Optional[bool] = None
 
 
 class IncentiveCalcIn(BodyIn):
@@ -185,6 +201,10 @@ class SalaryMasterIn(BodyIn):
     bpjs_end_period: Optional[MonthOrBlank] = None
     ptkp_status: Optional[Short] = None       # dicek terhadap PTKP_BY_STATUS di service
     npwp: Optional[Short] = None
+    prior_income: Optional[Literal["", "none", "slip", "no_slip"]] = None     # penghasilan di tempat lama tahun ia masuk
+    prior_income_net: Optional[Money] = None
+    prior_income_tax: Optional[Money] = None
+    prior_income_slip_no: Optional[Short] = None
     notes: Optional[Text] = None
 
 

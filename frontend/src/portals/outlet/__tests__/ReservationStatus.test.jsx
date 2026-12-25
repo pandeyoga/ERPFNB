@@ -1,9 +1,11 @@
 /** Reservasi staf (uji lapangan IJ no. 9 dan 10): Tidak Hadir bertanya dulu dan baru bisa pada harinya; pembatalan
  * menyebut nasib DP apa adanya. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import ReservationList from "../ReservationListPkg";
 
 const mockPost = jest.fn();
+const mockDelete = jest.fn();
 let mockRow;
 let mockWaActive;
 jest.mock("@/lib/api", () => ({
@@ -11,7 +13,7 @@ jest.mock("@/lib/api", () => ({
   default: {
     get: (url) => Promise.resolve({ data: { success: true, data: url === "/reservations"
       ? { items: [mockRow], meta: { total: 1, status_counts: {}, whatsapp_active: mockWaActive } } : mockRow } }),
-    post: (...a) => mockPost(...a),
+    post: (...a) => mockPost(...a), delete: (...a) => mockDelete(...a),
   },
 }));
 jest.mock("react-router-dom", () => ({
@@ -102,4 +104,31 @@ test("Buat dan Edit hanya tampil bagi yang berhak membukanya", async () => {
   render(<ReservationList />);
   expect(await screen.findByTestId("btn-edit-reservation")).toBeInTheDocument();
   expect(screen.getByTestId("btn-new-reservation", { hidden: true })).toBeInTheDocument();
+});
+
+test("daftar memberi tanda bila tamu belum dikabari (S2); reservasi yang sudah lewat tidak", async () => {
+  const failed = { id: "m-1", event: "changed", status: "failed", error: "Kuota pesan WhatsApp habis.", at: "2026-12-25T03:00:00+00:00" };
+  mockRow.guest_message = failed;
+  const { unmount } = render(<ReservationList />);
+  expect((await screen.findAllByTestId("guest-message-flag-r-1"))[0]).toHaveTextContent("Tamu belum dikabari");
+  unmount();
+  mockRow.reservation_date = "2026-12-24";
+  render(<ReservationList />);
+  await screen.findByTestId("detail-no-show");
+  expect(screen.queryAllByTestId("guest-message-flag-r-1")).toHaveLength(0);
+});
+
+test("hapus reservasi: dialog menyebut tamunya dikabari, dan kabar yang gagal menjadi peringatan (R3)", async () => {
+  const warn = jest.spyOn(toast, "warning").mockImplementation(() => {});
+  mockConfirm.mockResolvedValue(true);
+  mockDelete.mockResolvedValue({ data: { success: true, data: { guest_message: {
+    id: "m-9", event: "cancelled", status: "failed", error: "Kuota pesan WhatsApp habis." } } } });
+  render(<ReservationList />);
+  fireEvent.click(await screen.findByTestId("btn-delete-reservation"));
+  await waitFor(() => expect(warn).toHaveBeenCalled());
+  expect(mockConfirm.mock.calls[0][0].description).toMatch(/Sari akan dikabari lewat WhatsApp bahwa reservasinya dibatalkan/);
+  expect(mockDelete).toHaveBeenCalledWith("/reservations/r-1");
+  expect(warn.mock.calls[0]).toEqual(["Reservasi dihapus", expect.objectContaining({
+    description: "Kabar pembatalan gagal terkirim. Kuota pesan WhatsApp habis. Hubungi tamunya langsung. Nomornya 0812." })]);
+  warn.mockRestore();
 });

@@ -825,6 +825,8 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 
 7. **Angka batas** — periksa di Admin › Business Rules › Control limits: opname Rp 500.000, barang kurang Rp 500.000, insentif 5%,
    kasbon 1 kali gaji, dan lama uang tertahan (tunai 2 hari, kartu/QRIS 3 hari).
+   Pemilik (peran OWNER) bisa menggantinya sendiri, dan menyetujui kasbon manajer HR di Pusat Persetujuan. Izinnya sengaja sempit
+   (`admin.control_limits.manage`, `executive.advance.approve`): aturan bisnis lain, payroll, dan kasbon karyawan lain tidak ikut terbuka.
 8. **Kategori kas kecil** — minta keuangan memeriksa akun tiap kategori. ATK dan Lain-lain sementara masuk akun 5301.
 9. **Service charge** yang dihitung dengan 22 hari dan belum dibukukan harus dihitung ulang, sesudah manajer toko mengirim hari
    kerja dan HR memeriksanya. **Skema insentif** tanpa penerima harus dibuat baru.
@@ -837,6 +839,17 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
     - Uji dengan reservasi bernomor sendiri sebelum dipakai tamu.
 12. **Payroll Januari 2027** ditahan bila data pajak karyawan tahun itu belum lengkap. Lengkapi status pajak karyawan sebelum akhir
     Januari. Payroll Desember 2026 masih memakai cara lama.
+    Untuk karyawan yang masuk di tengah tahun, HR harus menjawab dulu apakah ada penghasilan dari tempat lama; siapkan bukti
+    potongnya bila ada.
+13. **Opname bulan lalu** bisa dibuat selama buku bulan itu masih terbuka dan dibukukan di hari terakhir bulan itu. Bulan yang lebih
+    lama ditolak. Jadi hitung dan sahkan opname Desember dulu, baru tutup bukunya. Opname lama yang telanjur masuk bulan yang salah
+    tidak dipindahkan otomatis.
+14. **Payroll yang tertahan** kini menyebut sebabnya: gaji bersih di bawah nol, gaji penyetuju sendiri yang baru berubah, service
+    charge atau insentif yang penjualannya berubah. Payroll lama yang sudah dibukukan tidak dibetulkan otomatis. Sisa kasbon
+    karyawan yang keluar dan tidak tertutup gaji terakhir ditagih HR, lalu dicatat lewat *Catat Lunas*.
+15. **Jumlah "1.500"** di kotak jumlah barang ditanyakan dulu: 1500 atau 1,5. Beri tahu staf supaya tidak kaget.
+16. **Formulir situs** dibatasi per alamat internet (10 kali per menit, 60 kali per jam) dan per nomor atau email (5 kali per jam). Bila
+    Wi-Fi toko ramai, naikkan lewat `RATE_LIMIT_PUBLIC_FORM` dan `RATE_LIMIT_PUBLIC_FORM_HOUR` di `.env`.
 
 ## 5. Backup
 

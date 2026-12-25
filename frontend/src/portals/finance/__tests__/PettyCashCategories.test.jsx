@@ -67,6 +67,8 @@ test("akun bermasalah disebut; tanpa izin mengatur hanya bisa melihat", async ()
   mockPerms = [];
   await buka();
   expect(screen.getAllByText(/Akun tidak ditemukan\. Staf belum bisa memilihnya/).length).toBeGreaterThan(0);
+  expect(screen.getByTestId("glmap-kpi-invalid")).toHaveTextContent("1");
+  expect(screen.getByTestId("glmap-kpi-invalid")).toHaveTextContent("Termasuk 1 kategori kas kecil");
   expect(screen.queryByTestId("pccat-add")).toBeNull();
   expect(screen.queryByTestId("pccat-name-bahan")).toBeNull();
 });

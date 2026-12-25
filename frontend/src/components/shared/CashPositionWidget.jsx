@@ -14,6 +14,16 @@ import { cn } from "@/lib/utils";
 
 const TYPES = [["bank", "Bank"], ["cash", "Kas"], ["petty_cash", "Petty"], ["ewallet", "E-Wallet"]];
 
+/** Saldo menurut bank di samping pembukuan, satu kalimat dari server (M-005); kuning bila ada selisih. */
+export function BankSummary({ summary, className }) {
+  if (!summary?.text) return null;
+  return (
+    <p data-testid="bank-summary" className={cn("text-xs", summary.differs ? "text-amber-800 dark:text-amber-400" : "text-muted-foreground", className)}>
+      {summary.text}
+    </p>
+  );
+}
+
 const HEALTH_PILL = {
   green: { tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300", icon: CheckCircle2, label: "Sehat" },
   amber: { tone: "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300", icon: AlertCircle, label: "Watch" },
@@ -63,12 +73,13 @@ export default function CashPositionWidget({ to = "/finance/cash-bank?tab=cash-p
         <span title="Lama kas cukup bila tidak ada penjualan" className={cn("px-2 py-1 rounded-full text-xs font-semibold flex items-center gap-1", health.tone)}>
           <HealthIcon className="h-3 w-3" />
           {health.label}
-          {position.days_runway && ` • ${position.days_runway} hari`}
+          {position.days_runway && ` • ${fmtNumber(position.days_runway, 1)} hari`}
         </span>
       </div>
-      <div className="text-2xl font-bold tracking-tight mb-4">
+      <div className="text-2xl font-bold tracking-tight">
         {fmtRp(position.net_liquid_cash)}
       </div>
+      <BankSummary summary={position.bank_summary} className="mt-1 mb-4" />
       <div className="grid grid-cols-2 gap-2 text-center">
         {TYPES.map(([t, label]) => (
           <div key={t} className="rounded-lg bg-muted/40 p-2">

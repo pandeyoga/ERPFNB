@@ -128,7 +128,7 @@ def test_inventory_petty_transfers(db):
              "deleted_at": None, "lines": [{"item_id": "i1", "item_name": "Bawang", "qty": 3, "qty_received": 2.5}]}])
         tr = await rc.transfers(USER)
         by = {r["transfer"]: r for r in tr["rows"]}
-        assert "belum diterima" in by["TR-1"]["keterangan"] and "kirim 3, terima 2.5" in by["TR-2"]["keterangan"]
+        assert "belum diterima" in by["TR-1"]["keterangan"] and "kirim 3, terima 2,5" in by["TR-2"]["keterangan"]
         inv = await rc.inventory_vs_gl(USER)
         assert inv["ringkasan"]["dalam_perjalanan_buku"] == 20_000
     run(go())

@@ -422,7 +422,19 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
           columns={[
             {
               key: "close_date", label: "Tanggal", primary: true,
-              render: r => fmtDate(r.close_date),
+              render: r => (
+                <div>
+                  <span>{fmtDate(r.close_date)}</span>
+                  {r.status === "reopened" && (
+                    <div className="mt-1" data-testid={`dc-history-reopened-${r.id}`}>
+                      <StatusPill status="reopened" />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {[r.reopened_reason, r.reopened_at && fmtDateTime(r.reopened_at)].filter(Boolean).join(", ")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ),
             },
             {
               key: "outlet", label: "Outlet",

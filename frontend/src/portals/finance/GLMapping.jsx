@@ -131,6 +131,8 @@ export default function GLMapping() {
 
   if (!data) return <LoadingState />;
   const s = data.summary;
+  const brokenCategories = (data.petty_cash_categories || []).filter((c) => c.active && c.problem).length;
+  const invalid = s.invalid + brokenCategories;
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="gl-mapping-page">
       <PageHeader
@@ -152,8 +154,8 @@ export default function GLMapping() {
         <CompactStatCard label="Terpetakan" icon={CheckCircle2} tone="success" value={`${s.ok} / ${s.total}`} testId="glmap-kpi-ok" />
         <CompactStatCard label="Wajib belum diisi" icon={CircleDashed} tone={s.missing_required ? "warning" : "default"}
           value={s.missing_required} testId="glmap-kpi-missing" />
-        <CompactStatCard label="Bermasalah" icon={AlertTriangle} tone={s.invalid ? "danger" : "default"}
-          value={s.invalid} sub="Akun hilang, header, nonaktif, atau jenis salah" testId="glmap-kpi-invalid" />
+        <CompactStatCard label="Bermasalah" icon={AlertTriangle} tone={invalid ? "danger" : "default"}
+          value={invalid} sub={brokenCategories ? `Termasuk ${brokenCategories} kategori kas kecil` : "Akun hilang, header, nonaktif, atau jenis salah"} testId="glmap-kpi-invalid" />
       </div>
       {data.groups.map((g) => (
         <div key={g} className="glass-card p-3 md:p-4 space-y-3" data-testid={`glmap-group-${g.replace(/[^a-z]+/gi, "-").toLowerCase()}`}>

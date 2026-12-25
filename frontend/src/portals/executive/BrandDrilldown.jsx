@@ -142,7 +142,7 @@ export default function BrandDrilldown() {
                     <div className="h-full grad-aurora" style={{ width: `${Math.min(100, o.share_pct).toFixed(1)}%` }} />
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">
-                    {(o.share_pct ?? 0).toFixed(1)}% penjualan brand · klik untuk detail outlet
+                    {fmtPct(o.share_pct ?? 0)} penjualan brand · klik untuk detail outlet
                   </div>
                 </button>
               ))}

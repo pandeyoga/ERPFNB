@@ -27,6 +27,7 @@ from core.db import get_db, serialize
 from core.enums import GrStatus  # L-40 (E-64): GR batal = reversing/reversed/rejected (bukan cancelled/void/draft)
 from core.exceptions import NotFoundError, ValidationError
 from core.clock import now_iso as _now
+from utils.rupiah import angka, persen
 
 logger = logging.getLogger("aurora.sourcing")
 
@@ -803,7 +804,7 @@ async def item_detail(item_id: str, *, region_id: Optional[str] = None, outlet_i
     elif bm.get("stale"):
         insights.append({"tone": "warning", "text": f"Harga acuan masih dari periode {bm.get('period_label')}; perbarui untuk periode berjalan."})
     if total["last_price"] and bm_price and _pct(total["last_price"], bm_price) > s["alert_pct"]:
-        insights.append({"tone": "danger", "text": f"Harga terakhir {_pct(total['last_price'], bm_price)}% di atas acuan."})
+        insights.append({"tone": "danger", "text": f"Harga terakhir {persen(_pct(total['last_price'], bm_price), 2)} di atas acuan."})
     if best_offer and saving > 0:
         insights.append({"tone": "success", "text": f"Membeli di penawaran termurah menghemat Rp {saving:,.0f} dalam {s['analysis_days']} hari terakhir.".replace(",", ".")})
     if len([v for v in suppliers if v["availability"] == "available"]) <= 1:
@@ -814,7 +815,7 @@ async def item_detail(item_id: str, *, region_id: Optional[str] = None, outlet_i
         from services.procurement_service import GR_REJECT_REASONS
         top = next(iter(total["reject_reasons"]), None)
         insights.append({"tone": "warning" if (total["reject_rate_pct"] or 0) >= 5 else "info",
-                         "text": f"Ditolak saat diterima: {total['qty_rejected']:g} {unit or ''} ({total['reject_rate_pct']}%)"
+                         "text": f"Ditolak saat diterima: {angka(total['qty_rejected'], 3)} {unit or ''} ({persen(total['reject_rate_pct'], 2)})"
                                  + (f", terbanyak karena {GR_REJECT_REASONS.get(top, top).lower()}." if top else ".")})
     if other_units:
         insights.append({"tone": "info", "text": f"Ada pembelian dalam satuan lain ({', '.join(other_units)}) yang tidak dibandingkan."})

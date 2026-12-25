@@ -155,8 +155,9 @@ async def get_all_instagram(limit: int = Query(24, ge=1, le=100)):
 @router.get("/contact-channels")
 async def contact_channels():
     """M-258/M-289: situs hanya menjanjikan pesan WhatsApp (konfirmasi reservasi, tautan sandi) bila layanannya aktif."""
-    from services import whatsapp_service
-    return ok_envelope({"whatsapp_active": await whatsapp_service.is_configured()})
+    from services import member_password, whatsapp_service
+    return ok_envelope({"whatsapp_active": await whatsapp_service.is_configured(),
+                        "password_link_active": await member_password.ready()})
 
 
 @router.post("/contact")

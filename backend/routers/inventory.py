@@ -12,12 +12,12 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from models.inventory_in import AdjustmentIn, OpnameCancelIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn, WasteIn  # G9 (P3)
+from models.inventory_in import AdjustmentIn, OpnameCancelIn, OpnameLinesIn, OpnamePeriodIn, OpnameStartIn, OpnameSubmitIn, WasteIn  # G9 (P3)
 from models.money_in import ShortageFixIn, StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
 from services._inventory import batches as inv_batches
-from services._inventory import opname_approval, store_waste, transfer_shortage
+from services._inventory import opname_approval, opname_booking, store_waste, transfer_shortage
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -292,6 +292,13 @@ async def list_o(
     return ok_envelope(items, meta)
 
 
+@router.get("/opname/periods")
+async def opname_periods(user: dict = Depends(require_any_perm(*_COUNTERS))):
+    """Periode opname yang bisa dipilih (bulan ini, bulan lalu) dan per tanggal berapa selisihnya dicatat; `closed` = buku
+    bulan itu sudah ditutup."""
+    return ok_envelope(await opname_booking.choices())
+
+
 @router.get("/opname/{id_}")
 async def get_o(id_: str, user: dict = Depends(approval_service.require_reader_or_approver(
         "stock_opname", "inventory.balance.read"))):
@@ -303,9 +310,18 @@ async def get_o(id_: str, user: dict = Depends(approval_service.require_reader_o
 @router.post("/opname/start")
 async def start_o(body: OpnameStartIn,
                    user: dict = Depends(require_any_perm(*_COUNTERS))):
+    """Mulai opname untuk bulan ini (bawaan) atau bulan lalu yang belum ditutup (`period`: YYYY-MM). Selisih bulan lalu
+    dicatat per hari terakhir bulan itu."""
     payload = body.to_payload()
     enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.start_opname(payload, user=user))
+
+
+@router.patch("/opname/{id_}/period")
+async def period_o(id_: str, body: OpnamePeriodIn, user: dict = Depends(require_any_perm(*_COUNTERS))):
+    """Ganti periode sesi yang masih dihitung (bulan ini atau bulan lalu). Hitungannya tetap."""
+    await _opname(id_, user)
+    return ok_envelope(await inventory_service.set_opname_period(id_, body.period, user=user))
 
 
 @router.patch("/opname/{id_}/lines")

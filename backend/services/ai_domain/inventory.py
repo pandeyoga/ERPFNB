@@ -19,6 +19,7 @@ from core.db import get_db
 from core.enums import OpnameStatus
 from core.security import scoped_outlet_ids
 from services._inventory import movement_types as MT
+from utils.rupiah import angka
 
 WIB = timezone(timedelta(hours=7))
 # L-40: kosakata kanonis + alias data lama yang belum termigrasi (dulu mencari `sale/wastage/purchase_receive` yang tak
@@ -59,6 +60,18 @@ async def _outlet_filter(user: dict, outlet_id: Optional[str]) -> Optional[list[
             raise ForbiddenError("Toko di luar akses Anda")
         return [outlet_id]
     return ids
+
+
+async def _stock_at(sess: dict) -> dict[str, float]:
+    """Stok fisik per barang per tanggal opname dibukukan. Opname bulan lalu dihitung sesudah akhir bulannya: hitungannya
+    sudah berisi barang yang masuk sesudah itu, jadi dipakai stok per tanggal pembukuannya."""
+    lines = sess.get("lines") or []
+    if str(sess.get("counted_on") or "") <= sess["opname_date"]:
+        return {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in lines}
+    from services._inventory.valuation import stock_rows
+    counted = [ln["item_id"] for ln in lines if ln.get("counted_qty") is not None]
+    return {r["item_id"]: float(r["qty"]) for r in await stock_rows(
+        outlet_id=sess["outlet_id"], item_ids=counted, as_of=sess["opname_date"])}
 
 
 async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: Optional[str] = None,
@@ -119,8 +132,7 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
             continue
         first, last = ss[0], ss[-1]
         method = "opname awal & akhir + penerimaan"
-        open_q = {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in first.get("lines") or []}
-        close_q = {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in last.get("lines") or []}
+        open_q, close_q = await _stock_at(first), await _stock_at(last)
         ins: dict[str, float] = defaultdict(float)
         async for m in db.inventory_movements.find({"deleted_at": None, "outlet_id": oid, "movement_date": {"$gt": first["opname_date"], "$lte": last["opname_date"]},
                                                     "qty": {"$gt": 0},
@@ -207,7 +219,7 @@ async def transfer_suggestions(user: dict, *, excess_factor: float = 2.0) -> dic
                 sugg.append({"item": row["item_name"], "item_id": row["item_id"], "satuan": row.get("unit"), "dari": names.get(e["outlet_id"]),
                              "from_outlet_id": e["outlet_id"], "ke": names.get(s["outlet_id"]), "to_outlet_id": s["outlet_id"], "qty": qty,
                              "nilai": round(qty * (e.get("last_unit_cost") or 0), 0),
-                             "alasan": f"{names.get(s['outlet_id'])} {s['qty']:g}/{s['par_level']:g} (par); {names.get(e['outlet_id'])} {e['qty']:g}/{e['par_level']:g}"})
+                             "alasan": f"{names.get(s['outlet_id'])} {angka(s['qty'], 3)}/{angka(s['par_level'], 3)} (par); {names.get(e['outlet_id'])} {angka(e['qty'], 3)}/{angka(e['par_level'], 3)}"})
                 e["qty"] -= qty
                 need -= qty
     by_pair: dict[tuple, dict] = {}

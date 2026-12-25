@@ -203,25 +203,26 @@ async def list_audit_log(
 
 
 # ---------- BUSINESS RULES — APPROVAL WORKFLOWS + SELF-SERVICE CONFIG ----------
-def _rule_perm(rule_type: Optional[str]) -> str:
-    """approval_workflow continues using `admin.workflow.manage`.
-    All other rule types use `admin.business_rules.manage`.
-    """
-    return "admin.workflow.manage" if (rule_type == "approval_workflow") else "admin.business_rules.manage"
+def _rule_perms(rule_type: Optional[str]) -> tuple[str, ...]:
+    """Salah satu izin ini cukup untuk jenis aturan itu; pemilik hanya memegang Control limits (keputusan 2026-12-25)."""
+    if rule_type == "approval_workflow":
+        return ("admin.workflow.manage",)
+    return ("admin.business_rules.manage", *(["admin.control_limits.manage"] if rule_type == "control_limits_policy" else []))
 
 
 # G3 / S-33 (audit data 2026-12-12): gerbang izin di route (salah satu izin aturan); izin per rule_type tetap dicek di
 # handler. Dulu cukup login — pengguna tanpa peran mencapai handler & memuat dokumen sebelum 403.
-_RULES_DEP = require_any_perm("admin.workflow.manage", "admin.business_rules.manage")
+_RULES_DEP = require_any_perm("admin.workflow.manage", "admin.business_rules.manage", "admin.control_limits.manage")
 
 
-async def _require_rule_perm(user: dict, rule_type: Optional[str]) -> None:
-    """Dispatch izin per rule_type (satu endpoint, dua izin)."""
+async def _require_rule_perm(user: dict, *rule_types: Optional[str]) -> None:
+    """Dispatch izin per rule_type (satu endpoint, beberapa izin). Mengubah/menyalin: jenis asal DAN jenis tujuannya."""
     perms = await _user_perms(user)
-    needed = _rule_perm(rule_type)
-    if "*" not in perms and needed not in perms:
-        from core.exceptions import ForbiddenError
-        raise ForbiddenError(f"Missing permission: {needed}")
+    for rule_type in rule_types:
+        needed = _rule_perms(rule_type)
+        if "*" not in perms and not perms & set(needed):
+            from core.exceptions import ForbiddenError
+            raise ForbiddenError(f"Missing permission: {needed[0]}")
 
 
 async def _existing_rule_type(rule_id: str) -> Optional[str]:
@@ -263,6 +264,17 @@ async def business_rules_timeline(
     return ok_envelope(rows)
 
 
+@router.get("/business-rules/effective")
+async def effective_business_rules(
+    rule_type: str, scope_type: str = Query("group", pattern="^(group|brand|outlet)$"), scope_id: str = "*",
+    on_date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    user: dict = Depends(_RULES_DEP),
+):
+    """Nilai yang berlaku di lingkup ini per isian, asalnya, dan aturan toko/brand di bawahnya yang lebih longgar."""
+    await _require_rule_perm(user, rule_type)
+    return ok_envelope(await business_rules_service.overview(rule_type, scope_type, scope_id, on_date))
+
+
 @router.get("/business-rules/{rule_id}")
 async def get_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     doc = await business_rules_service.get_rule(rule_id)
@@ -270,25 +282,29 @@ async def get_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     return ok_envelope(doc)
 
 
+_REPLACE = Query(False, description="true = akhiri aturan aktif yang bentrok; tanpa ini jawabannya 409 RULE_OVERLAP berisi akibatnya")
+
+
 @router.post("/business-rules")
-async def create_business_rule(payload: BusinessRuleIn, user: dict = Depends(_RULES_DEP)):
+async def create_business_rule(payload: BusinessRuleIn, replace: bool = _REPLACE, user: dict = Depends(_RULES_DEP)):
     body = payload.sent()
     rt = body.get("rule_type", "approval_workflow")
     await _require_rule_perm(user, rt)
 
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.create_workflow(body, user=user))
-    return ok_envelope(await business_rules_service.create_rule(body, user=user))
+    return ok_envelope(await business_rules_service.create_rule(body, user=user, replace=replace))
 
 
 @router.patch("/business-rules/{rule_id}")
-async def update_business_rule(rule_id: str, payload: BusinessRuleIn, user: dict = Depends(_RULES_DEP)):
+async def update_business_rule(rule_id: str, payload: BusinessRuleIn, replace: bool = _REPLACE,
+                               user: dict = Depends(_RULES_DEP)):
     rt = await _existing_rule_type(rule_id)
-    await _require_rule_perm(user, rt)
+    await _require_rule_perm(user, rt, payload.sent().get("rule_type", rt))
 
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.update_workflow(rule_id, payload.sent(), user=user))
-    return ok_envelope(await business_rules_service.update_rule(rule_id, payload.sent(), user=user))
+    return ok_envelope(await business_rules_service.update_rule(rule_id, payload.sent(), user=user, replace=replace))
 
 
 @router.post("/business-rules/{rule_id}/duplicate")
@@ -296,7 +312,7 @@ async def duplicate_business_rule(rule_id: str, payload: Optional[BusinessRuleIn
                                    user: dict = Depends(_RULES_DEP)):
     """Salin aturan sebagai draf; body opsional = override (scope, tanggal berlaku, rule_data, nama)."""
     rt = await _existing_rule_type(rule_id)
-    await _require_rule_perm(user, rt)
+    await _require_rule_perm(user, rt, payload.sent().get("rule_type", rt) if payload else rt)
     if rt == "approval_workflow":
         raise ValidationError("Duplicate workflow saat ini didukung lewat halaman Workflow")
     return ok_envelope(await business_rules_service.duplicate_rule(rule_id, payload.sent() if payload else {},
@@ -314,12 +330,12 @@ async def archive_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
 
 
 @router.post("/business-rules/{rule_id}/activate")
-async def activate_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
+async def activate_business_rule(rule_id: str, replace: bool = _REPLACE, user: dict = Depends(_RULES_DEP)):
     rt = await _existing_rule_type(rule_id)
     await _require_rule_perm(user, rt)
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.update_workflow(rule_id, {"active": True}, user=user))
-    return ok_envelope(await business_rules_service.activate_rule(rule_id, user=user))
+    return ok_envelope(await business_rules_service.activate_rule(rule_id, user=user, replace=replace))
 
 
 @router.delete("/business-rules/{rule_id}")

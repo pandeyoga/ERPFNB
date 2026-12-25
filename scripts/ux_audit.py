@@ -168,6 +168,38 @@ def _inline_color_findings(text: str):
         yield text.count("\n", 0, m.start()) + 1
 
 
+# ds.decimal-point: angka pecahan di layar memakai koma ("88,6 hari", "+6,57%"), lewat satu pembantu di lib/format.
+_CSS_VALUE = re.compile(r"\b(?:width|height|left|right|top|bottom|inset|flex\w*|transform|translate\w*|background\w*|grid\w*)\b\s*[:(]\s*"
+                        r"(?:`[^`\n]*|[^,;}\n]*)$", re.I)
+_RAW_PCT = re.compile(r"\{([^{}\n]*?(?:pct|percent|persen|margin|mape|_rate|growth|deviation)\w*)\}%", re.I)
+_RAW_DAYS = re.compile(r"\{([^{}\n]*?(?:runway|\bavg_\w+|_avg|\.hours|\.jam)\w*)\}(?: ?(?:hari|jam)\b|d\b)")
+
+
+def _rounds_only(before: str) -> bool:
+    """`Number(x.toFixed(2))`/`parseFloat(…)`: hasilnya angka lagi, bukan teks di layar."""
+    for m in re.finditer(r"\b(?:Number|parseFloat)\(", before):
+        rest = before[m.end():]
+        if rest.count("(") - rest.count(")") >= 0:
+            return True
+    return False
+
+
+def decimal_findings(text: str):
+    """Angka pecahan yang tampil dengan titik desimal: `.toFixed()` untuk teks, atau persen/hari mentah dari server."""
+    def ok(pos: int) -> bool:
+        line = text.rfind("\n", 0, pos) + 1
+        return "ds-ok" in text[max(0, line - 160):pos]
+    for m in re.finditer(r"\.toFixed\??\.?\(", text):
+        before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        if not (_CSS_VALUE.search(before) or _rounds_only(before) or ok(m.start())):
+            yield f"L{text.count(chr(10), 0, m.start()) + 1}: toFixed memakai titik desimal, pakai fmtPct/fmtPctChange/fmtNumber (lib/format)"
+    for rx in (_RAW_PCT, _RAW_DAYS):
+        for m in rx.finditer(text):
+            before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+            if not ("fmt" in m.group(1) or _CSS_VALUE.search(before) or ok(m.start())):
+                yield f"L{text.count(chr(10), 0, m.start()) + 1}: {{{m.group(1)[:40]}}} tampil apa adanya (titik desimal), pakai lib/format"
+
+
 def design_rules(rel: str, text: str) -> list[tuple[str, str, str]]:
     out = []
     if any(x in rel for x in _DS_EXEMPT):
@@ -191,6 +223,8 @@ def design_rules(rel: str, text: str) -> list[tuple[str, str, str]]:
             add("WARN", "ds.token-color", f"L{ln}: warna netral hard-coded — pakai token (text-muted-foreground, bg-muted, border-border)")
         if re.search(r"\bglass-card(?:-hover)?\b", s) and re.search(r"(?<![\w:-])p-(?:5|6|8|10|12)\b", s):
             add("WARN", "ds.card-padding", f"L{ln}: padding kartu di luar p-3/p-4")
+    for msg in decimal_findings(text):
+        add("ERROR", "ds.decimal-point", msg)
     for ln in _inline_color_findings(text):
         add("ERROR", "ds.inline-color", f"L{ln}: style color pada teks (warna data/brand < 4.5:1) — teks text-foreground + titik warna style={{{{ backgroundColor }}}}")
     for m in re.finditer(r"<Button\b[^>]*?className=\"([^\"]*)\"", text):

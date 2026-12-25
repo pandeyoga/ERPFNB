@@ -12,6 +12,7 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import dual, from_cents, read_cents
+from services._finance import cash_balances
 from services._money.spec import mark as money_mark
 from utils.rupiah import rp
 
@@ -294,6 +295,7 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
             if existing:
                 return {**serialize(existing), "replayed": True}
         raise
+    await cash_balances.refresh_screens()
     learn = payload.get("learn") or {}
     if learn.get("pattern") and learn.get("coa_id"):
         # Belajar: vendor/kata kunci → akun beban yang akhirnya dipakai (setelah dicek/diubah pengguna)
@@ -380,6 +382,7 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
     # L-42 / A1-16: jejak siapa membalik & alasannya (dulu hanya di deskripsi jurnal pembalik)
     await audit_log(user_id=user["id"], entity_type="journal_entry", entity_id=je_id, action="reverse", reason=reason,
                     after={"reversal_je_id": rev_id, "reversal_doc_no": je_no, "entry_date": entry_date})
+    await cash_balances.refresh_screens()
     return serialize(rev_je)
 
 

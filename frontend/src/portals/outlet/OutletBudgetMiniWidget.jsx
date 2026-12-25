@@ -11,7 +11,7 @@ import { Wallet, ArrowRight, AlertCircle, Globe2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import {
   BUCKETS, BUCKET_COLORS, fetchMyCurrent, paceColor, usableRemaining,
 } from "@/lib/outletBudgetApi";
@@ -94,7 +94,7 @@ export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
                       {bk}
                     </span>
                     <span className={`text-xs font-semibold ${paceColor(cell.status)}`}>
-                      {(cell.pct_used || 0).toFixed(0)}%
+                      {fmtPct(cell.pct_used || 0, 0)}
                     </span>
                   </div>
                   <Progress
@@ -130,7 +130,7 @@ function CombinedGauge({ current }) {
           Semua pembelian toko
         </span>
         <span className={`text-sm font-semibold ${paceColor(cell.status)}`}>
-          {(cell.pct_used || 0).toFixed(0)}%
+          {fmtPct(cell.pct_used || 0, 0)}
         </span>
       </div>
       <Progress value={Math.min(100, cell.pct_used || 0)} className="h-2.5" />

@@ -1,5 +1,5 @@
 /** M-289: lupa sandi & buat sandi dari tautan WhatsApp; kasir hanya melihat hasil kirimnya. */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axios from "axios";
 import LoyaltyPassword from "../LoyaltyPassword";
 import LoyaltyPointsEntry from "@/portals/outlet/LoyaltyPointsEntry";
@@ -7,7 +7,7 @@ import LoyaltyPointsEntry from "@/portals/outlet/LoyaltyPointsEntry";
 jest.mock("react-router-dom", () => ({
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>, useNavigate: () => jest.fn(), useLocation: () => ({}),
 }), { virtual: true });
-jest.mock("axios", () => ({ __esModule: true, default: { post: jest.fn() } }));
+jest.mock("axios", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
 const mockApi = { get: jest.fn(), post: jest.fn() };
 jest.mock("@/lib/api", () => ({
   __esModule: true, default: { get: (...a) => mockApi.get(...a), post: (...a) => mockApi.post(...a) },
@@ -20,7 +20,9 @@ global.ResizeObserver = global.ResizeObserver || class { observe() {} unobserve(
 const type = (id, value) => fireEvent.change(screen.getByTestId(id), { target: { value } });
 const submit = () => fireEvent.click(screen.getByTestId("loyalty-password-submit"));
 
-beforeEach(() => { axios.post.mockReset(); mockApi.get.mockReset(); mockApi.post.mockReset(); window.location.hash = ""; });
+const channels = (active) => axios.get.mockResolvedValue({ data: { data: { whatsapp_active: active, password_link_active: active } } });
+
+beforeEach(() => { channels(true); axios.post.mockReset(); mockApi.get.mockReset(); mockApi.post.mockReset(); window.location.hash = ""; });
 
 test("lupa sandi: jawaban server ditampilkan apa adanya", async () => {
   axios.post.mockResolvedValue({ data: { data: { whatsapp_active: false, message: "Hubungi toko tempat Anda mendaftar." } } });
@@ -65,4 +67,31 @@ test("kasir: tautan yang gagal terlihat dan bisa dikirim lagi", async () => {
   await waitFor(() => expect(screen.getByTestId("cashier-password-link")).toHaveTextContent("sudah dikirim"));
   expect(mockApi.post).toHaveBeenLastCalledWith("/outlet/loyalty/cashier/password-link", { customer_id: "m-1" });
   expect(screen.queryByTestId("cashier-send-password-link")).toBeNull();
+});
+
+test("WhatsApp belum aktif: tidak menjanjikan kiriman, langsung menunjukkan jalan lain (S3)", async () => {
+  channels(false);
+  render(<LoyaltyPassword />);
+  expect(screen.queryByText(/kami kirim ke WhatsApp/)).toBeNull();                 // sebelum jawabannya diketahui
+  expect(await screen.findByTestId("loyalty-forgot-off")).toHaveTextContent("hubungi toko tempat Anda mendaftar");
+  expect(screen.queryByText(/kami kirim ke WhatsApp|Kirim tautan ke WhatsApp/)).toBeNull();
+  expect(screen.queryByTestId("loyalty-forgot-phone")).toBeNull();
+});
+
+test("WhatsApp mati saat dikirim: janji di atas jawabannya ikut hilang (S3)", async () => {
+  axios.post.mockResolvedValue({ data: { data: { whatsapp_active: false, message: "Hubungi toko tempat Anda mendaftar." } } });
+  render(<LoyaltyPassword />);
+  expect(await screen.findByText(/kami kirim ke WhatsApp/)).toBeInTheDocument();
+  type("loyalty-forgot-phone", "081234567890");
+  submit();
+  await screen.findByTestId("loyalty-forgot-answer");
+  expect(screen.queryByText(/kami kirim ke WhatsApp/)).toBeNull();
+});
+
+test("tautan ditempel di tab yang sudah membuka halaman ini: terbaca dan hilang dari alamat (R7)", async () => {
+  render(<LoyaltyPassword />);
+  expect(screen.getByTestId("loyalty-forgot-phone")).toBeInTheDocument();
+  act(() => { window.location.hash = "#m-1.rahasia"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(await screen.findByTestId("loyalty-new-password")).toBeInTheDocument();
+  expect(window.location.hash).toBe("");
 });

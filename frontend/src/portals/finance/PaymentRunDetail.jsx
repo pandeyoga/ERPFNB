@@ -23,6 +23,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import KeyFacts from "@/components/shared/KeyFacts";
+import { isStale } from "@/components/shared/approvalDecision";
 import { postMoneyOut } from "@/components/shared/lowFunds";
 
 const BACK_PATH = "/finance/ap?tab=payment-runs";
@@ -51,6 +52,8 @@ export default function PaymentRunDetail() {
 
   useEffect(() => { load(); }, [load]);
 
+  const closeDialogs = () => { setShowConfirm(false); setShowPost(false); setShowCancel(false); };
+
   async function doAction(endpoint, body = {}) {
     setActing(true);
     try {
@@ -59,11 +62,10 @@ export default function PaymentRunDetail() {
       const updated = unwrap(res);
       setRun(updated);
       toast.success({ confirm: "Payment run dikonfirmasi", post: "Payment run dieksekusi & dijurnal", cancel: "Payment run dibatalkan" }[endpoint] || "Berhasil");
-      setShowConfirm(false);
-      setShowPost(false);
-      setShowCancel(false);
+      closeDialogs();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || `Gagal: ${endpoint}`);
+      if (isStale(e)) { closeDialogs(); await load(); }      // keduluan orang lain: tampilkan keadaan terbarunya
     } finally { setActing(false); }
   }
 
@@ -80,6 +82,8 @@ export default function PaymentRunDetail() {
   const canConfirm = run.status === "draft";
   const canPost = run.status === "confirmed" && canDecideOwn(user, run);   // SoD P2-5: pembuat run ≠ eksekutor
   const canCancel = ["draft", "confirmed"].includes(run.status);
+  const cancelled = (run.payments || []).filter((p) => p.status === "cancelled");
+  const cancelledTotal = cancelled.reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="payment-run-detail-page">
@@ -168,6 +172,13 @@ export default function PaymentRunDetail() {
             </div>
           </div>
         </div>
+      )}
+
+      {cancelled.length > 0 && (
+        <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="prn-cancelled-members">
+          {cancelled.length} dari {run.payments.length} Payment di run ini sudah dibatalkan, senilai {fmtRp(cancelledTotal)}.
+          Yang masih berlaku {fmtRp((run.total_amount || 0) - cancelledTotal)}. Angka di bawah adalah nilai saat run dibuat.
+        </p>
       )}
 
       {/* Summary cards */}
@@ -346,7 +357,7 @@ export default function PaymentRunDetail() {
             <DialogTitle>Batalkan Payment Run</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">Payment run akan dibatalkan. Payments yang terpilih kembali ke status approved.</p>
+            <p className="text-sm text-muted-foreground">Payment run akan dibatalkan. Payment di dalamnya kembali berstatus Disetujui.</p>
             <div className="space-y-1.5">
               <Label htmlFor="prn-cancel-reason">Alasan pembatalan (opsional)</Label>
               <Input id="prn-cancel-reason" value={cancelReason} onChange={e => setCancelReason(e.target.value)}

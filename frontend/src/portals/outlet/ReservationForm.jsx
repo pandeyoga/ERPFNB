@@ -21,6 +21,7 @@ import { todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText } from "./ReservationListPkg/constants";
+import { toastWithGuestMessage } from "./ReservationListPkg/GuestMessage";
 
 const SPECIAL_TYPES = [
   { id: "anniversary", label: "Anniversari" },
@@ -73,6 +74,7 @@ export default function ReservationForm() {
   const [outlets, setOutlets] = useState([]); // outlets list for the selector
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [savedMessageId, setSavedMessageId] = useState();
   const [savedDate, setSavedDate] = useState(""); // tanggal tersimpan: reservasi lama tetap bisa dilengkapi catatannya
 
   useEffect(() => {
@@ -96,6 +98,7 @@ export default function ReservationForm() {
       if (res.data.success) {
         const r = res.data.data;
         setSavedDate(r.reservation_date || "");
+        setSavedMessageId(r.guest_message?.id);
         setForm({
           outlet_id: r.outlet_id || "",
           reservation_date: r.reservation_date || "",
@@ -148,11 +151,12 @@ export default function ReservationForm() {
     setSubmitting(true);
     try {
       if (isEdit) {
-        await api.put(`/reservations/${id}`, { ...form, pax: parseInt(form.pax) });
-        toast.success("Reservasi diperbarui");
+        const { data } = await api.put(`/reservations/${id}`, { ...form, pax: parseInt(form.pax) });
+        const saved = data?.data;      // hanya perubahan yang dikabarkan ke tamu yang membawa pesan baru
+        toastWithGuestMessage("Reservasi diperbarui", saved?.guest_message?.id !== savedMessageId ? saved : null);
       } else {
-        await api.post("/reservations", { ...form, pax: parseInt(form.pax) });
-        toast.success("Reservasi dibuat");
+        const { data } = await api.post("/reservations", { ...form, pax: parseInt(form.pax) });
+        toastWithGuestMessage("Reservasi dibuat", data?.data);
       }
       navigate("/outlet/reservations");
     } catch (err) {

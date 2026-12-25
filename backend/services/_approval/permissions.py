@@ -85,6 +85,9 @@ async def may_approve_type(user: dict, entity_type: str) -> bool:
     defaults = default_required_perms(entity_type)
     if defaults and holds_required(entity_type, perms, defaults):
         return True
+    from services._approval.authority import APPROVER_ADVANCE_PERM
+    if entity_type == "employee_advance" and APPROVER_ADVANCE_PERM in perms:      # kasbon yang mana: `authority.decide`
+        return True
     if defaults and entity_type in ENTITY_COLLECTIONS:      # delegasi hanya untuk jenis di mesin persetujuan
         steps.append({"any_of_perms": defaults})
     for step in steps:

@@ -44,7 +44,8 @@ async def generate_stock_balance_excel(
     # L-15 (E-21): satu fungsi valuasi (rata-rata tertimbang bergerak) — nilai = Σ total_cost buku besar stok, sama
     # dengan /inventory/valuation & matrix; qty dalam satuan dasar item (L-16), bukan dikelompokkan per satuan mutasi.
     from services._inventory.valuation import stock_rows
-    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date) if abs(r["qty"]) > 1e-9]
+    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date)
+                if abs(r["qty"]) > 1e-9 or r["value_sen"]]      # 0 kg yang masih bernilai tetap ikut: total = buku besar
 
     # Load lookups
     item_map = {}
@@ -105,7 +106,7 @@ async def generate_stock_balance_excel(
         outlet_name = outlet_map.get(outlet_id, outlet_id or "")
         # money-ok: harga rata-rata per satuan (ADR-0004), bukan nominal
         unit_cost = float(bal["avg_cost"] or 0)
-        total_value = float(bal["value"]) if qty > 0 else 0.0  # stok minus tidak bernilai (sama dengan valuasi)
+        total_value = float(bal["value"]) if qty > -1e-9 else 0.0  # stok minus tidak bernilai (sama dengan valuasi)
         
         row_data = [
             item_code,
@@ -265,7 +266,8 @@ async def generate_inventory_valuation_excel(
     
     # L-15 (E-21): satu fungsi valuasi (lihat generate_stock_balance_excel)
     from services._inventory.valuation import stock_rows
-    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date) if abs(r["qty"]) > 1e-9]
+    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date)
+                if abs(r["qty"]) > 1e-9 or r["value_sen"]]      # 0 kg yang masih bernilai tetap ikut: total = buku besar
 
     # Load lookups
     item_map = {}
@@ -290,7 +292,7 @@ async def generate_inventory_valuation_excel(
         if category_ids and cat_id not in category_ids:
             continue
         
-        value = float(bal["value"]) if qty > 0 else 0.0
+        value = float(bal["value"]) if qty > -1e-9 else 0.0
         
         if cat_id not in category_totals:
             category_totals[cat_id] = {"qty": 0, "value": 0, "items_count": 0}

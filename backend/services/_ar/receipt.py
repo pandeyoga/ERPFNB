@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 from core.db import get_db, serialize
 from core.money import MoneyError, cents_to_float, inc_pipeline, read_cents, sen_ready, to_cents
+from core.status_labels import moved_on
 from core.tx import run_in_transaction, tx_active
 from utils.rupiah import rp
 from models.ar import make_ar_receipt
@@ -148,7 +149,7 @@ async def _record_receipt(
 
     if invoice.get("status") not in ("sent", "partial", "overdue"):
         from core.exceptions import ValidationError
-        raise ValidationError(f"Invoice berstatus {invoice.get('status')} tidak bisa menerima pembayaran",
+        raise ValidationError(moved_on("Invoice ini", invoice.get("status"), "tidak bisa menerima pembayaran"),
                               code="INVOICE_STATUS")
 
     from services import journal_service

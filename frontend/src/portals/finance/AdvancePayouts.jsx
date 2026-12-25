@@ -132,7 +132,10 @@ export default function AdvancePayouts() {
 
   const columns = [
     { key: "employee_name", label: "Karyawan", primary: true, sortable: true,
-      render: (r) => <div>{r.employee_name || "-"}<div className="text-xs text-muted-foreground">{r.doc_no}</div></div> },
+      render: (r) => <div>{r.employee_name || "-"}<div className="text-xs text-muted-foreground">{r.doc_no}</div>
+        {(r.low_funds_notes || []).map((n) => (
+          <div key={n.at} className="text-xs text-muted-foreground whitespace-normal break-words">Saldo kurang, dilanjutkan {n.by_name}: {n.reason}</div>
+        ))}</div> },
     { key: "outlet_name", label: "Toko", sortable: true, render: (r) => r.outlet_name || "-" },
     { key: "principal", label: "Nominal", numeric: true, sortable: true, render: (r) => <span className="whitespace-nowrap">{fmtRp(r.principal)}</span> },
     { key: "terms_months", label: "Lama Cicilan", render: (r) => `${r.terms_months || 1} bulan`, hideOnMobile: true },

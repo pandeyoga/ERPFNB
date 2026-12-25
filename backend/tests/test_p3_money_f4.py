@@ -408,9 +408,9 @@ def test_c_po_dari_penawaran_vendor_non_pkp_tanpa_ppn(db):
         [True, True, False, False, False, False, False]
 
 
-def test_b_opname_per_batch_selisih_ke_batch_itu_vs_qty_saat_submit(db):
-    """F4-B (ADR-0013): selisih per batch dibukukan ke batch yang dihitung, terhadap qty sisa batch SAAT submit (mutasi
-    selama hitung sudah di stok); +/− pada item yang sama → dua mutasi & dua arah jurnal; validasi batch."""
+def test_b_opname_per_batch_selisih_ke_batch_itu_vs_qty_saat_dihitung(db):
+    """F4-B (ADR-0013): selisih per batch dibukukan ke batch yang dihitung, terhadap qty sisa batch SAAT DIHITUNG (barang
+    yang keluar sesudahnya bukan selisih); +/− pada item yang sama → dua mutasi & dua arah jurnal; validasi batch."""
     from core.exceptions import ValidationError
     from services import inventory_service as inv, procurement_service as ps
     from services._inventory import movement_types as MT
@@ -433,16 +433,16 @@ def test_b_opname_per_batch_selisih_ke_batch_itu_vs_qty_saat_submit(db):
         await inv.update_opname_lines(s["id"], [
             {"item_id": "susu", "batch_id": rows["A"]["batch_id"], "counted_qty": 12},
             {"item_id": "susu", "batch_id": rows["B"]["batch_id"], "counted_qty": 7}], user=A)
-        # selama hitung: 2 l keluar dari batch B (menunjuk batch) → qty sistem B saat submit 8, selisih B = −1
+        # sesudah dihitung 7 dari 10: 2 l keluar dari batch B → selisih B tetap −3, sisanya 5
         await record_movements([{"outlet_id": "o1", "item_id": "susu", "movement_type": MT.ISSUE, "qty": -2,
                                  "batch_id": rows["B"]["batch_id"], "movement_date": _d(), "ref_type": "test",
                                  "ref_id": "pakai"}])
         done = await inv.submit_opname(s["id"], user=A)
         got = {b["batch_no"]: b["qty_remaining"] async for b in db.inventory_batches.find({"item_id": "susu"})}
-        assert got == {"A": 12, "B": 7}
+        assert got == {"A": 12, "B": 5}
         movs = await db.inventory_movements.find({"ref_id": s["id"]}).to_list(None)
-        assert sorted((m["batches"][0]["batch_no"], m["qty"]) for m in movs) == [("A", 2), ("B", -1)]
-        assert (done["variance_gain_value"], done["variance_loss_value"]) == (36_000, 18_000)
+        assert sorted((m["batches"][0]["batch_no"], m["qty"]) for m in movs) == [("A", 2), ("B", -3)]
+        assert (done["variance_gain_value"], done["variance_loss_value"]) == (36_000, 54_000)
         ln = next(x for x in done["lines"] if x["item_id"] == "susu")
-        assert ln["variance"] == 1 and ln["variance_value"] == 18_000
+        assert ln["variance"] == -1 and ln["variance_value"] == -18_000
     run(go())

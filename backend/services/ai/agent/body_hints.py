@@ -119,7 +119,8 @@ BODY_HINTS: dict[str, str] = {
         ' total pembelian = jumlah items[].total.'),
     "POST /api/outlet/urgent-purchases/{id_}/approve": (
         '{"item_accounts": [{"index": 0, "gl_account_id": "<id akun>"}]} — opsional; hanya untuk barang yang `account`-nya kosong'
-        ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang).'),
+        ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang). Pilih dari `account_options` di sana;'
+        ' akun kas, bank, dan piutang ditolak.'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
         '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|expired|correction|other", "notes": "",'
@@ -133,7 +134,7 @@ BODY_HINTS: dict[str, str] = {
         ' tanyakan dulu ke pengguna; setelah jumlahnya dipastikan benar, kirim ulang dengan "confirmed_item_ids": ["<item_id>"].'),
     "POST /api/inventory/opname/{id_}/submit": (
         '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang atau keuangan (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
-        ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan.'),
+        ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan. Bila ada batch yang belum dihitung (OPNAME_PARTIAL_BATCHES), tanyakan juga hitungannya.'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),

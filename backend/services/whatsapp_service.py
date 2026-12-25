@@ -60,37 +60,49 @@ def _normalize_phone(phone: str) -> str:
     return "+" + digits
 
 
+# Penyedia → setting yang wajib terisi (labelnya dari katalog setting)
+_REQUIRED = {
+    "fonnte": ("FONNTE_API_TOKEN",),
+    "evolution": ("EVOLUTION_API_URL", "EVOLUTION_API_KEY", "EVOLUTION_INSTANCE"),
+    "twilio": ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM"),
+    "meta": ("META_WHATSAPP_TOKEN", "META_PHONE_NUMBER_ID"),
+}
+
+
+async def _provider() -> str:
+    return str(await get_setting("WHATSAPP_PROVIDER", default="") or "").strip().lower()
+
+
+async def _missing(provider: str) -> list[str]:
+    return [k for k in _REQUIRED[provider] if not await get_setting(k)]
+
+
 async def is_configured() -> bool:
     """Return True if any provider is fully configured."""
-    provider = (await get_setting("WHATSAPP_PROVIDER", default="")) or ""
-    provider = provider.strip().lower()
-    if not provider or provider == "disabled":
-        return False
-    if provider == "fonnte":
-        return bool(await get_setting("FONNTE_API_TOKEN"))
-    if provider == "twilio":
-        return bool(
-            await get_setting("TWILIO_ACCOUNT_SID")
-            and await get_setting("TWILIO_AUTH_TOKEN")
-            and await get_setting("TWILIO_WHATSAPP_FROM")
-        )
-    if provider == "meta":
-        return bool(
-            await get_setting("META_WHATSAPP_TOKEN")
-            and await get_setting("META_PHONE_NUMBER_ID")
-        )
-    if provider == "evolution":
-        return bool(await get_setting("EVOLUTION_API_URL") and await get_setting("EVOLUTION_API_KEY")
-                    and await get_setting("EVOLUTION_INSTANCE"))
-    return False
+    provider = await _provider()
+    return provider in _REQUIRED and not await _missing(provider)
+
+
+async def _hint(provider: str) -> Optional[str]:
+    """Apa yang kurang supaya WhatsApp aktif, untuk layar Integrations (R5). None = sudah lengkap."""
+    from services._system_settings.catalog import KNOWN_SETTINGS
+
+    def label(key: str) -> str:
+        return KNOWN_SETTINGS[key]["label"]
+    field = label("WHATSAPP_PROVIDER")
+    if provider in _REQUIRED:
+        missing = [label(k) for k in await _missing(provider)]
+        return f"Belum lengkap untuk {provider}. Isi: {', '.join(missing)}." if missing else None
+    ready = next(iter([p for p in _REQUIRED if not await _missing(p)]), None)
+    now = "masih kosong" if not provider else "diisi disabled (dimatikan)" if provider == "disabled" else f"berisi \"{provider}\" yang tidak dikenal"
+    if ready:
+        return f"Data {ready} sudah lengkap, tetapi {field} {now}. Isi {field} dengan {ready}."
+    return f"{field} {now}. Isi dengan salah satu: {', '.join(_REQUIRED)}."
 
 
 async def get_provider_info() -> dict:
-    provider = ((await get_setting("WHATSAPP_PROVIDER")) or "").strip().lower()
-    return {
-        "provider": provider or "unset",
-        "configured": await is_configured(),
-    }
+    provider = await _provider()
+    return {"provider": provider or "unset", "configured": await is_configured(), "hint": await _hint(provider)}
 
 
 _REASONS = (   # potongan jawaban penyedia → sebab & jalan keluarnya untuk staf

@@ -20,11 +20,12 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
-from services import outlet_reads, sales_days
-from services._finance import cash_balances, reads as finance_reads, store_results
+from services import cash_position_service, outlet_reads, sales_days
+from services._finance import reads as finance_reads, store_results
 from core.clock import month_bounds, period_now, today_local
 from core.clock import now_iso as _now
 from services.period_compare import compare_window
+from utils.rupiah import angka, persen
 
 logger = logging.getLogger("aurora.daily_briefing")
 
@@ -154,7 +155,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
               for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    cash_total = await cash_balances.total_cash_sen()      # M-005: saldo menurut pembukuan
+    cash_total, bank = await cash_position_service.group_cash()      # M-005: saldo menurut pembukuan, dibanding bank
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service
@@ -176,7 +177,8 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "mtd_delta_pct": mtd_delta_pct,
         "mtd_compare_label": window.label,
         "opname": await store_results.opname_note(*month_bounds(period_now())),      # M-030
-        "cash_total": cents_to_float(cash_total),
+        "cash_total": cash_total,
+        "bank_summary": bank,
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
         "top_ap_due": top_ap,
@@ -197,19 +199,19 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
     delta_phrase = ""
     if delta_pct is not None:
         if delta_pct > 5:
-            delta_phrase = f"naik {delta_pct:.1f}% dibanding minggu lalu"
+            delta_phrase = f"naik {persen(delta_pct)} dibanding minggu lalu"
         elif delta_pct < -5:
-            delta_phrase = f"turun {abs(delta_pct):.1f}% dibanding minggu lalu"
+            delta_phrase = f"turun {persen(abs(delta_pct))} dibanding minggu lalu"
         else:
-            delta_phrase = f"relatif stabil ({delta_pct:+.1f}%)"
+            delta_phrase = f"relatif stabil ({persen(delta_pct, sign=True)})"
 
     mtd_delta = data.get("mtd_delta_pct")
     mtd_delta_phrase = ""
     if mtd_delta is not None:
         if mtd_delta > 5:
-            mtd_delta_phrase = f", on track lebih baik {mtd_delta:.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
+            mtd_delta_phrase = f", on track lebih baik {persen(mtd_delta)} vs bulan lalu ({data.get('mtd_compare_label')})"
         elif mtd_delta < -5:
-            mtd_delta_phrase = f", lebih lambat {abs(mtd_delta):.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
+            mtd_delta_phrase = f", lebih lambat {persen(abs(mtd_delta))} vs bulan lalu ({data.get('mtd_compare_label')})"
 
     # Stock context
     ls = data.get("low_stock_critical", [])
@@ -236,7 +238,7 @@ DATA HARI INI ({time_of_day}):
 - Outlet yang perlu perhatian: {attn['outlet_name'] + ' (turun ' + str(round(abs(attn.get('delta_pct', 0)), 1)) + '%)' if attn else 'tidak ada'}
 - Revenue MTD: {_format_idr(data['mtd_revenue'])}{mtd_delta_phrase}
 - Laba bulan ini: {f"BELUM FINAL — {data['opname']['note']}" if not data["opname"]["final"] else "HPP sudah dibukukan"}
-- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}
+- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}. {data['bank_summary']['text']}
 - AP jatuh tempo 7 hari: {ap_phrase or 'tidak ada urgensi'}
 - Stock alert: {stock_phrase or 'tidak ada'}
 - Anomali: {ano_phrase or 'tidak ada'}
@@ -273,7 +275,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
         urgent_actions.append({
             "type": "outlet_drop",
             "severity": "high",
-            "title": f"{a['outlet_name']} turun {abs(a.get('delta_pct', 0)):.1f}%",
+            "title": f"{a['outlet_name']} turun {persen(abs(a.get('delta_pct', 0)))}",
             "description": f"Revenue kemarin {_format_idr(a['revenue'])} vs week-ago {_format_idr(a.get('vs_week_ago', 0))}",
             "action_label": "Drilldown Outlet",
             "action_link": f"/executive/outlet/{a['outlet_id']}",
@@ -283,7 +285,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             "type": "low_stock",
             "severity": "high" if ls["deficit_pct"] > 80 else "medium",
             "title": f"Stock kritis: {ls['item_name']} di {ls['outlet_name']}",
-            "description": f"Sisa {ls['balance']:g} dari par {ls['par']:g} (kurang {ls['deficit_pct']:.0f}%)",
+            "description": f"Sisa {angka(ls['balance'], 3)} dari par {angka(ls['par'], 3)} (kurang {ls['deficit_pct']:.0f}%)",
             "action_label": "Buat PR",
             "action_link": "/inventory/low-stock",
         })
@@ -334,7 +336,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
     if not briefing_text:
         # Deterministic fallback briefing
         delta = data.get("yesterday_delta_pct")
-        delta_str = f"({delta:+.1f}% vs minggu lalu)" if delta is not None else ""
+        delta_str = f"({persen(delta, sign=True)} vs minggu lalu)" if delta is not None else ""
         top = data.get("top_outlet") or {}
         attn = data.get("attention_outlet")
         sentences = [
@@ -344,7 +346,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
         if top:
             sentences.append(f"Top performer adalah {top['outlet_name']} dengan {_format_idr(top['revenue'])}.")
         if attn:
-            sentences.append(f"Yang perlu perhatian: {attn['outlet_name']} turun {abs(attn.get('delta_pct', 0)):.1f}%.")
+            sentences.append(f"Yang perlu perhatian: {attn['outlet_name']} turun {persen(abs(attn.get('delta_pct', 0)))}.")
         if data.get("low_stock_critical"):
             sentences.append(f"Ada {data['low_stock_critical_count']} item stock kritis yang perlu segera di-restock.")
         if data.get("ap_due_count", 0) > 0:

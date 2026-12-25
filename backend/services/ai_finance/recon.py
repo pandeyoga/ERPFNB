@@ -30,6 +30,7 @@ from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import AuroraException, NotFoundError, ValidationError
 from services.ai_finance import settlement
 from services.master_refs import bank_gl_account
+from utils.rupiah import persen
 
 logger = logging.getLogger("aurora.ai_recon")
 BUILTIN = [
@@ -150,7 +151,7 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
             elif booked and 0.65 <= amt / booked <= 0.95:
                 cand = (1, abs(amt / booked - 0.8), len(days), days, booked, 0.6,
                         f"Payout {platform} ≈ penjualan {date_label(days[-1])} s/d {date_label(days[0])} {_rp(booked)} dikurangi komisi "
-                        f"{(1 - amt / booked) * 100:.1f}%")
+                        f"{persen((1 - amt / booked) * 100)}")
             else:
                 continue
             if best is None or cand[:3] < best[:3]:

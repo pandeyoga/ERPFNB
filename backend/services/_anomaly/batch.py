@@ -21,6 +21,7 @@ from services._anomaly.detectors import (
 )
 from services._anomaly.live import check_sales_live, check_gr_live
 from services._anomaly.storage_notif import upsert_event, dispatch_event_notification
+from utils.rupiah import persen
 
 logger = logging.getLogger("aurora.anomaly")
 
@@ -60,13 +61,14 @@ async def scan_ap_cash(*, period: Optional[str] = None,
                        user_id: Optional[str] = None) -> list[dict]:
     """Scan AP/cash outflow spike for current month per-outlet + consolidated."""
     period = period or _biz_period()
+    rule_day = min(_today_iso(), f"{period}-31")      # aturan yang mulai di tengah bulan sudah berlaku
     db = get_db()
     events: list[dict] = []
 
     async def _scan_scope(outlet_id: Optional[str], brand_id: Optional[str],
                          label: str, src_id: str):
         thresholds = await resolve_thresholds(
-            outlet_id=outlet_id, brand_id=brand_id, on_date=period + "-01",
+            outlet_id=outlet_id, brand_id=brand_id, on_date=rule_day,
         )
         d = await detect_ap_cash_spike(
             outlet_id=outlet_id, brand_id=brand_id, period=period,
@@ -74,7 +76,7 @@ async def scan_ap_cash(*, period: Optional[str] = None,
         )
         if d.get("severity", "none") == "none":
             return
-        title = f"Kas/AP {label} — proyeksi +{d.get('deviation_pct', 0):.1f}% vs baseline"
+        title = f"Kas/AP {label} — proyeksi +{persen(d.get('deviation_pct', 0))} vs baseline"
         message = (
             f"Proyeksi bulan {period}: {_format_rp(d.get('observed', 0))} — "
             f"MTD: {_format_rp(d.get('mtd', 0))}, baseline 3-bulan: {_format_rp(d.get('baseline_mean', 0))}."

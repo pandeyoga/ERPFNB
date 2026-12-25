@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 import { fetchAll } from "@/lib/api";
+import patchMaster from "@/lib/patchMaster";
 import ListToolbar from "@/components/shared/ListToolbar";
 const TYPES = [
   { v: "",          l: "Semua tipe" },
@@ -51,7 +52,7 @@ function AccountDialog({ open, onOpenChange, initial, headers, onSaved }) {
     const body = { code: form.code.trim(), name: form.name.trim(), type: form.type, normal_balance: form.normal_balance,
       parent_id: form.parent_id || null, is_postable: form.is_postable !== false, active: form.active !== false };
     try {
-      if (isEdit) await api.patch(`/master/chart-of-accounts/${initial.id}`, body);
+      if (isEdit) { if (!(await patchMaster(`/master/chart-of-accounts/${initial.id}`, body))) return; }
       else await api.post("/master/chart-of-accounts", body);
       toast.success(isEdit ? "Akun diperbarui" : "Akun ditambahkan");
       onOpenChange(false); onSaved();

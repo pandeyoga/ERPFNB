@@ -218,3 +218,101 @@ test("batas 0: tidak menulis 'di atas batas Rp 0'", async () => {
   expect(panel).toHaveTextContent("manajer gudang atau keuangan, karena semua hasil opname harus disahkan");
   expect(panel).toHaveTextContent("Barang dihitung");
 });
+
+// ── bulan opname (M-030): bulan lalu dicatat per hari terakhir bulan itu ──
+const PILIHAN = [{ period: "2026-12", book_date: "2026-12-02", current: true, closed: false }, { period: "2026-11", book_date: "2026-11-30", current: false, closed: false }];
+const NOV = { ...SESS, period: "2026-11", opname_date: "2026-11-30", counted_on: "2026-12-02", booking: { date: "2026-11-30", problem: null, choices: PILIHAN } };
+const dengan = (sesi) => mockGet.mockImplementation((url) => Promise.resolve(bungkus(url.endsWith("/submit-preview") ? preview : sesi)));
+
+test("opname bulan lalu: tanggal dihitung dan tanggal dicatat tampil terpisah, juga di konfirmasi", async () => {
+  dengan(NOV);
+  preview = { ...preview, large: [], loss_value: 2200000, gain_value: 0, period: "2026-11", book_date: "2026-11-30", counted_on: "2026-12-02",
+    today: "2026-12-05", late_items: 1, late_value: 1200000, price_fix_value: -25000, needs_approval: false, pending_waste: ["Beras"] };
+  await buka();
+  const info = screen.getByTestId("opn-sess-info");
+  expect(info).toHaveTextContent("Dihitung02 Des 2026");
+  expect(screen.getByTestId("opn-book-date")).toHaveTextContent("30 Nov 2026");
+  expect(screen.getByTestId("opn-booking-note")).toHaveTextContent("dicatat per 30 Nov 2026, jadi masuk laba rugi November 2026");
+  await klik("opn-submit");
+  const dlg = await screen.findByTestId("opn-submit-booking");
+  expect(dlg).toHaveTextContent("Selisihnya dicatat per 30 Nov 2026 (periode November 2026, dihitung 02 Des 2026)");
+  expect(screen.getByTestId("opn-submit-late")).toHaveTextContent(/1\.200\.000 dari 1 barang, yang dicatat per 05 Des 2026/);
+  expect(screen.getByTestId("opn-submit-price-fix")).toHaveTextContent(/25\.000 mengurangi HPP, dicatat per 05 Des 2026/);
+  expect(screen.getByTestId("opn-submit-waste")).toHaveTextContent("Beras punya penyesuaian stok atau catatan barang terbuang yang belum disahkan");
+});
+
+test("barang yang bergerak sesudah dihitung disebut; 'Sudah ikut terhitung' mengirim ulang angkanya", async () => {
+  dengan(NOV);
+  preview = { ...preview, large: [], moved: [{ item_id: "Gula", item_name: "Gula", unit: "kg", qty: 20 }] };
+  await buka();
+  await klik("opn-submit");
+  expect(await screen.findByTestId("opn-submit-moved")).toHaveTextContent("Gula +20 kg");
+  mockPatch.mockResolvedValueOnce(bungkus(NOV));
+  preview = { ...preview, moved: [] };
+  await klik("opn-moved-Gula");
+  expect(mockPatch).toHaveBeenLastCalledWith("/inventory/opname/s1/lines", { lines: [{ item_id: "Gula", counted_qty: 0.125 }] });
+  expect(screen.queryByTestId("opn-submit-moved")).toBeNull();
+  expect(screen.getByTestId("opn-submit-dialog")).toBeInTheDocument();
+});
+
+test("bukunya keburu ditutup: sebabnya terlihat sebelum mengajukan", async () => {
+  dengan({ ...NOV, booking: { ...NOV.booking, problem: "Buku Nov 2026 sudah ditutup. Ganti periode opname ini ke Des 2026." } });
+  await buka();
+  expect(screen.getByTestId("opn-booking-problem")).toHaveTextContent("Ganti periode opname ini ke Des 2026");
+  expect(screen.getByTestId("opn-book-date")).toHaveTextContent("Belum bisa dicatat");
+});
+
+test("menunggu disahkan dan bukunya ditutup: Setujui mati dengan sebabnya, Tolak tetap bisa", async () => {
+  dengan({ ...NOV, status: "awaiting_approval", approval_limit_idr: 1000000, variance_abs_value: 2200000, viewer: { can_approve: true, can_reject: true },
+    booking: { date: "2026-11-30", problem: "Buku Nov 2026 sudah ditutup. Tolak opname ini supaya dipindahkan ke Des 2026." } });
+  await buka();
+  expect(screen.getByTestId("opn-approve")).toBeDisabled();
+  expect(screen.getByTestId("opn-reject")).toBeEnabled();
+  expect(screen.getByTestId("opn-approve-blocked")).toHaveTextContent("Buku Nov 2026 sudah ditutup");
+});
+
+test("sudah dibukukan: tanggal pembukuan dan sisa yang dicatat belakangan disebut", async () => {
+  dengan({ ...NOV, status: "posted", posted_at: "2026-12-05T03:00:00+00:00", late_booked_on: "2026-12-05", variance_abs_value: 2200000, booking: undefined });
+  await buka();
+  const ket = screen.getByTestId("opn-closed-note");
+  expect(ket).toHaveTextContent("dicatat per 30 Nov 2026");
+  expect(ket).toHaveTextContent("dicatat per 05 Des 2026");
+});
+
+test("ganti periode: isian yang belum disimpan tetap, hitungan orang lain yang ikut dimuat tidak ditimpa", async () => {
+  const asli = window.HTMLElement.prototype.scrollIntoView;
+  window.HTMLElement.prototype.scrollIntoView = () => {};                 // jsdom belum punya; dipakai daftar pilihan
+  dengan(NOV);
+  await buka();
+  isi("Beras", "19");
+  mockPatch.mockResolvedValue(bungkus({ ...NOV, period: "2026-12", lines: [line("Beras", 20.9), line("Gula", 0.125, 0.5), line("Minyak", 10)],
+    booking: { ...NOV.booking, date: "2026-12-02" } }));
+  fireEvent.keyDown(screen.getByTestId("opn-period"), { key: "ArrowDown" });
+  await act(async () => { fireEvent.click(await screen.findByRole("option", { name: "Desember 2026 (bulan ini)" })); });
+  expect(mockPatch).toHaveBeenLastCalledWith("/inventory/opname/s1/period", { period: "2026-12" });
+  expect(screen.getByTestId("opn-book-date")).toHaveTextContent("02 Des 2026");
+  expect(screen.getAllByTestId("opn-count-Beras")[0]).toHaveValue("19");
+  await klik("opn-save");
+  expect(mockPatch.mock.calls.at(-1)[1].lines).toEqual([{ item_id: "Beras", counted_qty: 19 }]);
+  window.HTMLElement.prototype.scrollIntoView = asli;
+});
+
+test("barang ber-batch yang baru sebagian diisi: terlihat di baris dan ditanyakan sebelum diajukan (S7-7)", async () => {
+  const susu = { ...line("Susu", 19), batches: [
+    { batch_id: "a", batch_no: "A", system_qty: 10, counted_qty: null }, { batch_id: "b", batch_no: "B", expiry_date: "2027-02-01", system_qty: 9, counted_qty: null },
+    { batch_id: "c", batch_no: "C", system_qty: 0, counted_qty: null }] };
+  dengan({ ...SESS, lines: [susu] });
+  mockPatch.mockResolvedValue(bungkus({ ...SESS, lines: [{ ...susu, counted_qty: 18, batches: [{ ...susu.batches[0], counted_qty: 9 }, susu.batches[1], susu.batches[2]] }] }));
+  preview = { counted_items: 0, total_items: 1, gain_value: 0, loss_value: 59000, net_value: -59000, large: [],
+    partial_batches: [{ item_id: "Susu", item_name: "Susu", unit: "liter", missing: 1, total: 2, batches: [{ batch_no: "B", expiry_date: "2027-02-01", system_qty: 9 }] }] };
+  render(<OpnameSession />);
+  fireEvent.change((await screen.findAllByTestId("opn-count-Susu-a"))[0], { target: { value: "9" } });
+  expect(screen.getAllByTestId("opn-batches-left-Susu")[0]).toHaveTextContent("1 dari 2 batch belum dihitung");   // C menurut catatan kosong
+  await klik("opn-submit");
+  expect(await screen.findByTestId("opn-submit-partial")).toHaveTextContent("B (exp 01 Feb 2027), catatan 9 liter");
+  expect(screen.queryByTestId("opn-submit-uncounted")).toBeNull();
+  expect(screen.getByTestId("opn-submit-confirm")).toBeDisabled();
+  await klik("opn-partial-Susu");
+  await klik("opn-submit-confirm");
+  expect(mockPost).toHaveBeenCalledWith("/inventory/opname/s1/submit", { confirmed_item_ids: ["Susu"] });
+});

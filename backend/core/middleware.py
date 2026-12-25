@@ -193,24 +193,27 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Buckets:
       - login:       10 req/min per (email-or-ip)
       - ai:          30 req/min per user_id       (heavy LLM calls)
-      - public_form:  5 req/min per ip             (anti-spam forms publik)
+      - public_form: 10 req/min dan 60 req/jam per FORMULIR per ip (anti-spam form publik); batas per nomor HP ada di
+                     services/public_form_limits.py
+      - page_view:  120 req/min per ip             (pencatat kunjungan halaman situs)
       - api:       1000 req/min per user_id        (general)
     Excluded routes: /api/health, /api/, OPTIONS preflight.
     """
 
     EXCLUDED = ("/api/health", "/api/")
 
-    # Route prefix yang termasuk bucket public_form (anti-spam)
+    # Route prefix yang termasuk bucket public_form (anti-spam). S6: tiap prefix = satu formulir dengan kuotanya sendiri.
     PUBLIC_FORM_PATHS = (
         "/api/public/reservations",
         "/api/public/jobs/apply",
         "/api/public/contact",              # M-309: formulir kontak situs
         "/api/loyalty/register",
-        "/api/loyalty/password/",           # M-289: lupa sandi & buat sandi dari tautan
-        "/api/public/analytics/track",
-        "/api/admin/cms/analytics/track",   # S-17 / R3-11: duplikat publik (tanpa login) — kuota sama dengan versi publik
+        "/api/loyalty/password/forgot",     # M-289
+        "/api/loyalty/password/set",
         "/api/errors/client",               # S-17: laporan galat klien tanpa login
     )
+    # S6: dulu berbagi kuota dengan formulir, jadi tamu yang membuka beberapa halaman tidak bisa mengirim formulir
+    PAGE_VIEW_PATHS = ("/api/public/analytics/track", "/api/admin/cms/analytics/track")     # S-17 / R3-11: keduanya tanpa login
     # S-18 / R3-12: webhook tanpa login (Telegram) tidak lagi dikecualikan dari limiter — bucket sendiri per IP.
     WEBHOOK_PATHS = ("/api/telegram/webhook",)
 
@@ -229,13 +232,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         bucket, key = self._classify(request)
         decision: RateLimitDecision = await self.limiter.check(bucket, key)
+        if bucket == "public_form" and decision.allowed:
+            hourly = await self.limiter.check("public_form_hour", key)
+            decision = decision if hourly.allowed else hourly
         if not decision.allowed:
-            from core.exceptions import error_envelope
+            from core.exceptions import error_envelope, wait_label
+            what = "kiriman dari jaringan ini" if bucket == "public_form" else "request"
             resp = JSONResponse(
                 status_code=429,
                 content=error_envelope(
                     "RATE_LIMIT_EXCEEDED",
-                    f"Terlalu banyak request. Coba lagi dalam {decision.retry_after_sec} detik.",
+                    f"Terlalu banyak {what}. Coba lagi dalam {wait_label(decision.retry_after_sec)}.",
                 ),
             )
             self._apply_headers(resp, decision)
@@ -264,8 +271,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if any(path.startswith(p) for p in self.WEBHOOK_PATHS):
             return "webhook", client_ip(request)
         # Anti-spam untuk public form endpoints (POST only)
-        if method == "POST" and any(path.startswith(p) for p in self.PUBLIC_FORM_PATHS):
-            return "public_form", client_ip(request)
+        if method == "POST":
+            if path.startswith(self.PAGE_VIEW_PATHS):
+                return "page_view", client_ip(request)
+            form = next((p for p in self.PUBLIC_FORM_PATHS if path.startswith(p)), None)
+            if form:
+                return "public_form", f"{form}:{client_ip(request)}"
         return "api", self._user_key(request)
 
     @staticmethod

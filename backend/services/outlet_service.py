@@ -9,7 +9,8 @@ from core import idempotency, outbox
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
-from core.money import HALF_UP, apply_rate, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
+from core.money import HALF_UP, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
+from core.status_labels import moved_on
 from core.tx import run_in_transaction, tx_active
 from services._money.spec import mark as money_mark
 from pymongo.errors import DuplicateKeyError
@@ -18,6 +19,7 @@ from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
 from services import journal_service, outlet_reads, petty_cash_rules, upload_service, urgent_purchase_accounts
+from services._finance import cash_balances
 from utils.rupiah import rp
 from core.clock import now_iso as _now
 
@@ -195,23 +197,13 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
     # FIN-03: voucher discount is computed server-side (never trusted from client)
     payload["voucher_discount_amount"] = await _server_voucher_discount(payload, outlet_id, sales_date,
                                                                         exclude_id=(existing or {}).get("id"))
-    # P3/F3 (ADR-0012): semua nominal → sen dulu; grand total & selisih SC dihitung dalam sen, cermin rupiah = turunan
+    # P3/F3 (ADR-0012): semua nominal → sen dulu; grand total dihitung dalam sen, cermin rupiah = turunan
     sc_c, tax_c, vd_c = _c(payload.get("service_charge")), _c(payload.get("tax_amount")), \
         _c(payload.get("voucher_discount_amount"))
     buckets = [{**b, **dual("amount", _c(b.get("amount")))} for b in payload.get("revenue_buckets") or []]
     net_rev_c = sum(b["amount_sen"] for b in buckets)
     grand_c = net_rev_c + sc_c + tax_c - vd_c
-    # SSOT-22: SC policy (business rule) is the reference; manual SC input is kept but its variance is recorded
-    from services import business_rules_service
-    pol = await business_rules_service.resolve_rule(rule_type="service_charge_policy", outlet_id=outlet_id,
-                                                    brand_id=outlet.get("brand_id"), on_date=sales_date)
-    sc_pct = ((pol or {}).get("rule_data") or {}).get("service_charge_pct") or 0
-    exp_c = apply_rate(net_rev_c, sc_pct) if sc_pct else None
     common = {
-        **(dual("service_charge_expected", exp_c) if exp_c is not None else
-           {"service_charge_expected": None, "service_charge_expected_sen": None}),
-        **(dual("service_charge_variance", sc_c - exp_c) if exp_c is not None else
-           {"service_charge_variance": None, "service_charge_variance_sen": None}),
         # POS-26: brand comes from the outlet master, never from the client
         "outlet_id": outlet_id, "brand_id": outlet.get("brand_id"),
         "tax_type": _sales_tax_type(outlet),
@@ -342,7 +334,7 @@ async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[floa
     db = get_db()
     s = await load_sales_in_scope(id_, user)
     if s["status"] not in ("draft", "rejected"):
-        raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa submit")
+        raise ValidationError(moved_on("Penjualan ini", s["status"], "tidak bisa diajukan lagi"))
     from services.daily_close_service import assert_day_open
     await assert_day_open(s["outlet_id"], s["sales_date"])
     reason = (no_sales_reason or "").strip()
@@ -369,7 +361,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     if s["status"] == "validated":
         raise ConflictError("Daily sales sudah divalidasi")
     if s["status"] not in ("submitted", "validating"):
-        raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa validate")
+        raise ValidationError(moved_on("Penjualan ini", s["status"], "tidak bisa disahkan"))
     if user["id"] in (s.get("submitted_by"), s.get("created_by")) and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Pembuat/pengirim daily sales tidak boleh memvalidasi sendiri (SoD)",
                              code="APPROVAL_SOD_VIOLATION")
@@ -428,6 +420,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
         "journal_entry_id": je["id"]}, extra_filter={"validating_at": s["validating_at"]},
         message="Daily sales sedang divalidasi proses lain (klaim diambil alih) — muat ulang lalu periksa")
     await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="validate")
+    await cash_balances.refresh_screens()
     # Phase 7D — Real-time sales anomaly check (best-effort, non-blocking)
     try:
         from services import anomaly_service
@@ -834,9 +827,9 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Petty cash")
     if doc.get("status") in ("approving", "posted"):
-        raise ConflictError(f"Transaksi sudah/sedang disetujui (status {doc.get('status')})")
+        raise ConflictError("Transaksi ini sudah atau sedang disetujui. Muat ulang halaman.")
     if doc.get("status") != "pending_approval":
-        raise ValidationError(f"Status saat ini: {doc.get('status')}")
+        raise ValidationError(moved_on("Transaksi ini", doc.get("status"), "tidak bisa disetujui"))
     from services._approval.permissions import enforce_sod
     await enforce_sod("petty_cash", doc, user)          # P2-5: pengecualian hanya izin eksplisit finance.sod.override
     cash_out = doc["type"] == "purchase" or (doc["type"] == "adjustment" and doc.get("direction") == "out")
@@ -1053,7 +1046,7 @@ async def approve_urgent_purchase(id_: str, *, user: dict, item_accounts: Option
     if not up:
         raise NotFoundError("Urgent purchase")
     if up["status"] != "submitted":
-        raise ConflictError(f"Urgent purchase sudah diproses (status saat ini: {up['status']})")
+        raise ConflictError(moved_on("Urgent purchase ini", up["status"], "tidak bisa disetujui"))
     # FIN-06: SoD, full GL coverage, and petty-cash subledger kept in sync
     from services._approval.permissions import enforce_sod
     await enforce_sod("urgent_purchase", up, user)      # P2-5: pengecualian hanya izin eksplisit finance.sod.override

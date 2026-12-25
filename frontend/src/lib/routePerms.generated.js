@@ -2,6 +2,9 @@
 // Route → permissions of its guard g(need, …) in the portal shell (any-of). Used by lib/unifiedNav.js so a
 // menu item is visible only when its route guard would let the user in.
 export const ROUTE_PERMS = {
+  "/admin/anomaly-thresholds": [
+    "admin.business_rules"
+  ],
   "/admin/approvals": [
     "admin.business_rules"
   ],
@@ -33,6 +36,10 @@ export const ROUTE_PERMS = {
     "admin.cms"
   ],
   "/admin/configuration": [
+    "admin.business_rules",
+    "admin.control_limits"
+  ],
+  "/admin/effective-dating": [
     "admin.business_rules"
   ],
   "/admin/integrations": [
@@ -52,6 +59,12 @@ export const ROUTE_PERMS = {
   ],
   "/admin/operations/*": [
     "admin.audit_log"
+  ],
+  "/admin/petty-cash-policies": [
+    "admin.business_rules"
+  ],
+  "/admin/service-charge-policies": [
+    "admin.business_rules"
   ],
   "/admin/settings": [
     "admin.system_settings"

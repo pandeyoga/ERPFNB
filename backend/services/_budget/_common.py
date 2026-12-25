@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, legacy_to_cents, to_cents
+from core.status_labels import status_label
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 # ─────────────────────────────────────────────────────────────
@@ -140,6 +141,6 @@ async def _check_editable(budget_id: str) -> dict:
         raise ValueError("Budget not found")
     if doc.get("approval_status") in ("locked", "approved"):
         raise PermissionError(
-            f"Budget berstatus '{doc['approval_status']}' tidak dapat diedit. Hubungi Executive untuk unlock."
+            f"Budget ini berstatus {status_label(doc['approval_status'])}, jadi tidak bisa diubah. Hubungi Executive untuk membuka kuncinya."
         )
     return doc

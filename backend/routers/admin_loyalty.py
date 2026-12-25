@@ -30,8 +30,8 @@ from services.customer_service import (
     EDIT_IDENTITY_PERM,
     create_customer,
     get_customer_by_id,
-    update_customer,
 )
+from services import member_password
 from services.loyalty_service import get_customer_transactions
 from services.reward_service import (
     create_reward,
@@ -209,22 +209,26 @@ async def get_loyalty_customer(
     )
 
 
-@router.put("/customers/{customer_id}", response_model=CustomerResponse)
+class CustomerUpdateResponse(CustomerResponse):
+    password_link: Optional[dict] = None       # hasil kirim tautan sandi ke nomor yang dibetulkan (tanpa tautannya)
+
+
+@router.put("/customers/{customer_id}", response_model=CustomerUpdateResponse)
 async def update_loyalty_customer(
     customer_id: str,
     payload: CustomerUpdate,
     user: dict = Depends(require_any_perm("admin.loyalty.manage_customers", EDIT_IDENTITY_PERM)),
 ):
-    """Ubah profil member. Nama & nomor HP (identitas akun) hanya dengan `admin.loyalty.edit_identity` (SEC-5)."""
-    db = get_db()
+    """Ubah profil member. Nama & nomor HP (identitas akun) hanya dengan `admin.loyalty.edit_identity` (SEC-5). Nomor yang
+    dibetulkan mengakhiri sesi lama dan mengirim tautan sandi ke nomor yang benar (M-289)."""
     perms = await get_user_permissions(user)
-    updated = await update_customer(db, customer_id, payload, actor=user["id"],
-                                    may_edit_identity="*" in perms or EDIT_IDENTITY_PERM in perms)
+    updated, link = await member_password.update_by_staff(customer_id, payload, actor=user["id"],
+                                                          may_edit_identity="*" in perms or EDIT_IDENTITY_PERM in perms)
     if not updated:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
         )
-    return CustomerResponse(**updated.dict())
+    return CustomerUpdateResponse(**updated.dict(), password_link=link)
 
 
 @router.post("/customers/{customer_id}/disable", response_model=CustomerResponse)

@@ -29,6 +29,7 @@ from core.exceptions import ValidationError
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark
 from services import forecasting_service
+from utils.rupiah import persen
 
 
 def _current_period() -> str:
@@ -185,12 +186,12 @@ def _build_message(
     if severity == "mild":
         return (
             f"Pengeluaran ini akan membawa total {kind} {period} ke "
-            f"{_format_rp(projected)} — sekitar {abs(deviation_pct):.1f}% {direction} forecast "
+            f"{_format_rp(projected)} — sekitar {persen(abs(deviation_pct))} {direction} forecast "
             f"({_format_rp(forecast_value)}). Harap konfirmasi alasan kenaikan."
         )
     return (
         f"Pengeluaran ini akan membuat total {kind} {period} mencapai "
-        f"{_format_rp(projected)} — {abs(deviation_pct):.1f}% {direction} forecast "
+        f"{_format_rp(projected)} — {persen(abs(deviation_pct))} {direction} forecast "
         f"({_format_rp(forecast_value)}). Sangat di luar pola normal — review wajib sebelum approve."
     )
 

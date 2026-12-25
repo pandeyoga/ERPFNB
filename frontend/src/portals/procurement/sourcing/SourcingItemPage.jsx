@@ -9,7 +9,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import api, { unwrap } from "@/lib/api";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, fmtNumber, fmtPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import PageHeader from "@/components/shared/PageHeader";
@@ -33,7 +33,7 @@ const INSIGHT_TONE = {
 };
 
 function pct(v) {
-  return v === null || v === undefined ? "—" : `${Number(v).toFixed(0)}%`;
+  return v === null || v === undefined ? "—" : fmtPct(v, 0);
 }
 
 function ScorePill({ score }) {
@@ -107,7 +107,7 @@ export default function SourcingItemPage() {
         <div className="text-xs leading-5 whitespace-nowrap">
           <div><span className="font-medium tabular-nums">{pct(r.fill_rate_pct)}</span> lengkap · <span className="font-medium tabular-nums">{pct(r.on_time_pct)}</span> tepat waktu</div>
           <div className="text-muted-foreground">
-            Lead time {r.avg_lead_days != null ? `${r.avg_lead_days} hari` : (r.offer_lead_days ? `${r.offer_lead_days} hari (penawaran)` : "—")}
+            Lead time {r.avg_lead_days != null ? `${fmtNumber(r.avg_lead_days, 1)} hari` : (r.offer_lead_days ? `${r.offer_lead_days} hari (penawaran)` : "—")}
             {r.reject_rate_pct != null && (
               <span className={r.reject_rate_pct > 0 ? "text-amber-800 dark:text-amber-400" : undefined}> · {pct(r.reject_rate_pct)} ditolak</span>
             )}

@@ -15,7 +15,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
@@ -496,7 +496,7 @@ function BankReconDetail({ sessionId, onBack }) {
       {/* Sprint F v2: KPI summary (nominal dari /summary digabung sebagai sub-teks) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="br-kpi-strip">
         <CompactStatCard label="Total baris" icon={Rows3} color="aurora-1" value={total} testId="br-kpi-total" />
-        <CompactStatCard label="Matched" icon={CheckCircle2} color="aurora-4" tone="success" value={`${matched} (${summary?.match_pct ?? pct}%)`}
+        <CompactStatCard label="Matched" icon={CheckCircle2} color="aurora-4" tone="success" value={`${matched} (${fmtPct(summary?.match_pct ?? pct, 2)})`}
           sub={summary ? fmtRp(summary.matched_amount) : undefined} testId="br-kpi-matched" />
         <CompactStatCard label="Belum match" icon={ListChecks} color="aurora-5" tone={total - matched - exceptional > 0 ? "warning" : "default"} value={total - matched - exceptional}
           sub={summary ? fmtRp(summary.unmatched_amount) : undefined} testId="br-kpi-unmatched" />

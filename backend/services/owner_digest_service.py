@@ -16,8 +16,8 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float, read_cents, sum_cents
-from services import outlet_reads, sales_days, telegram_service, whatsapp_service, email_service
-from services._finance import cash_balances, reads as finance_reads, store_results
+from services import cash_position_service, outlet_reads, sales_days, telegram_service, whatsapp_service, email_service
+from services._finance import reads as finance_reads, store_results
 from services.cache_service import cache_or_compute
 from core.clock import date_label, month_bounds, now_iso as _now
 
@@ -178,7 +178,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     pending_count = await approval_service.pending_count(user if user and user.get("id") else None)
 
     # 6) Cash position snapshot
-    cash_total = cents_to_float(await cash_balances.total_cash_sen())      # M-005: saldo menurut pembukuan
+    cash_total, bank = await cash_position_service.group_cash()      # M-005: saldo menurut pembukuan, dibanding bank
 
     return {
         "date": today.isoformat(),
@@ -196,6 +196,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         "anomalies": anomalies_24h["items"],
         "pending_approvals": pending_count,
         "cash_total": cash_total,
+        "bank_summary": bank,
         "computed_at": _now(),
     }
 
@@ -213,6 +214,7 @@ def render_telegram_text(payload: dict) -> str:
     lines.append("*🌅 FnB Group — Daily Digest*")
     lines.append(f"_{date_label(payload['yesterday'])}_\n")
     lines.append(f"💵 *Saldo kas & bank (pembukuan):* {fmt_rp(payload['cash_total'])}")
+    lines.append(f"🏦 {payload['bank_summary']['text']}")
     lines.append(f"💰 *Revenue Kemarin:* {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("")
@@ -243,7 +245,7 @@ def render_inapp(payload: dict) -> dict:
     return {
         "title": f"\U0001f305 Daily Digest \u2014 {date_label(payload['yesterday'])}",
         "body": (
-            f"Kas & bank {fmt_rp(payload['cash_total'])} | "
+            f"Kas & bank {fmt_rp(payload['cash_total'])} ({payload['bank_summary']['text'].rstrip('.')}) | "
             f"Revenue kemarin {_yesterday_text(payload, fmt_rp)} | "
             f"Revenue bulan ini {fmt_rp(payload['mtd_revenue'])} | "
             f"AP 7d {fmt_rp(payload['ap_due_total'])} | "
@@ -262,6 +264,7 @@ def render_whatsapp_text(payload: dict) -> str:
     lines = []
     lines.append(f"*FnB Group \u2014 Daily Digest*\n_{date_label(payload['yesterday'])}_\n")
     lines.append(f"\U0001f4b5 Saldo kas & bank (pembukuan): {fmt_rp(payload['cash_total'])}")
+    lines.append(f"\U0001f3e6 {payload['bank_summary']['text']}")
     lines.append(f"\U0001f4b0 Revenue Kemarin: {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("\n*Per Outlet:*")
@@ -291,6 +294,7 @@ def render_email_html(payload: dict) -> tuple[str, str]:
       <div style="color:#64748b;margin-bottom:16px">{date_label(payload['yesterday'])}</div>
       <table style="width:100%;border-collapse:collapse">
         <tr><td style="padding:6px 0">\U0001f4b5 Saldo kas &amp; bank (pembukuan)</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
+        <tr><td colspan="2" style="padding:0 0 6px;color:#64748b">{escape(payload['bank_summary']['text'])}</td></tr>
         <tr><td style="padding:6px 0">\U0001f4b0 Revenue Kemarin</td><td style="text-align:right"><b>{escape(_yesterday_text(payload, fmt_rp))}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4c8 Revenue bulan ini</td><td style="text-align:right"><b>{fmt_rp(payload['mtd_revenue'])}</b></td></tr>
         {opname_row}

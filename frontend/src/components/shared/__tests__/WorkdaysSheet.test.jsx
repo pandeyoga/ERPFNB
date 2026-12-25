@@ -1,12 +1,14 @@
 /** Hari kerja toko (M-362): kosong ≠ 0, batas hari tiap orang, kirim ke HR sekali, sesudah itu hanya HR yang membetulkan. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
+import { periodJakarta } from "@/lib/format";
 import WorkdaysSheet from "../WorkdaysSheet";
 
 const mockGet = jest.fn();
 const mockPut = jest.fn();
+const mockPost = jest.fn();
 jest.mock("@/lib/api", () => ({
-  __esModule: true, default: { get: (...a) => mockGet(...a), put: (...a) => mockPut(...a) },
+  __esModule: true, default: { get: (...a) => mockGet(...a), put: (...a) => mockPut(...a), post: (...a) => mockPost(...a) },
   unwrap: (r) => r.data.data, unwrapError: (e) => e?.message || "galat",
 }));
 jest.mock("react-router-dom", () => ({ useLocation: () => ({}), useNavigate: () => () => {} }), { virtual: true });
@@ -60,6 +62,33 @@ test("HR membuka lembar terkirim: bisa membetulkan, tidak bisa mengosongkan; yan
   type("e1", "11");
   fireEvent.click(screen.getByTestId("workdays-save"));
   await waitFor(() => expect(mockPut.mock.calls[0][1]).toMatchObject({ submit: false, rows: [{ employee_id: "e1", days: 11 }] }));
+});
+
+test("HR mengembalikan lembar ke toko dengan alasan; toko melihat alasannya dan bisa mengirim lagi", async () => {
+  const filled = { ...SHEET, rows: SHEET.rows.map((r) => ({ ...r, days: 12 })) };
+  const back = { ...filled, status: "draft", return_reason: "Hari Satu keliru", returned_by_name: "Orang HR", returned_at: "2026-12-02T03:00:00+00:00" };
+  mockPost.mockResolvedValue({ data: { data: back } });
+  await show({ ...filled, status: "submitted" }, { review: true });
+  fireEvent.click(screen.getByTestId("workdays-return"));
+  fireEvent.change(await screen.findByTestId("workdays-return-dialog-input"), { target: { value: "Hari Satu keliru" } });
+  fireEvent.click(screen.getByTestId("workdays-return-dialog-confirm"));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/hr/workdays/return", { period: "2026-11", outlet_id: "o1", reason: "Hari Satu keliru" }));
+  expect(await screen.findByText("Dikembalikan ke toko")).toBeInTheDocument();
+  expect(screen.queryByTestId("workdays-return")).toBeNull();
+});
+
+test("lembar yang dikembalikan: alasannya tampil di toko dan bisa dikirim lagi", async () => {
+  await show({ ...SHEET, rows: SHEET.rows.map((r) => ({ ...r, days: 12 })), return_reason: "Hari Satu keliru", returned_by_name: "Orang HR" });
+  expect(screen.getByTestId("workdays-returned")).toHaveTextContent("Hari Satu keliru");
+  expect(screen.getByTestId("workdays-send")).toBeEnabled();
+  expect(screen.queryByTestId("workdays-return")).toBeNull();
+});
+
+test("bulan yang belum selesai: ditanya dulu sebelum dikirim", async () => {
+  const month = periodJakarta();
+  await show({ ...SHEET, rows: SHEET.rows.map((r) => ({ ...r, days: 12 })) }, { period: month });
+  fireEvent.click(screen.getByTestId("workdays-send"));
+  expect(await screen.findByTestId("workdays-send-confirm")).toHaveTextContent("belum selesai");
 });
 
 test("toko tanpa karyawan menjelaskan apa yang harus dilakukan", async () => {

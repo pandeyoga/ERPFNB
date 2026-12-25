@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import io
 from core.db import get_db, serialize
-from utils.rupiah import rp
+from utils.rupiah import persen, rp
 
 
 def _ppn_label(invoice: dict) -> str:
@@ -11,7 +11,7 @@ def _ppn_label(invoice: dict) -> str:
     t = invoice.get("ppn_terms") or {}
     if not t.get("rate"):
         return "PPN"
-    pct = f"{float(t['rate']) * 100:g}%"
+    pct = persen(float(t['rate']) * 100, 2)
     return f"PPN {pct} × DPP 11/12" if t.get("dpp_method") == "nilai_lain_11_12" else f"PPN {pct}"
 
 

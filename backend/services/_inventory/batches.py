@@ -34,6 +34,7 @@ from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.tx import tx_active
 from core.clock import now_iso as _now
+from utils.rupiah import angka
 
 logger = logging.getLogger("aurora.inventory.batches")
 
@@ -184,7 +185,7 @@ async def check_lines(outlet_id: str, lines: list[dict], *, qty_field: str = "qt
         q = _f(ln.get(qty_field))
         if q < 0 and -q > _f(b.get("qty_remaining")) + EPS:
             raise ValidationError(f"Baris {i}: batch {b.get('batch_no') or '(tanpa nomor)'} tersisa "
-                                  f"{_f(b.get('qty_remaining')):g}", field=qty_field, code=SHORT_CODE)
+                                  f"{angka(_f(b.get('qty_remaining')), 3)}", field=qty_field, code=SHORT_CODE)
 
 
 # ───────────────────────────── tulis (dipanggil valuation) ─────────────────────────────
@@ -266,8 +267,8 @@ async def _take(db, outlet_id: str, item_id: str, need: float, *, item_name: str
             if avail >= left - EPS:
                 raise ConflictError("Stok batch sedang diubah transaksi lain — coba lagi")
             have = round(need - left + avail, 6)
-            raise ValidationError(f"Stok batch {item_name or item_id} tidak mencukupi: butuh {need:g}, tersedia "
-                                  f"{have:g}", field="batch_id" if only else "qty", code=SHORT_CODE)
+            raise ValidationError(f"Stok batch {item_name or item_id} tidak mencukupi: butuh {angka(need, 3)}, tersedia "
+                                  f"{angka(have, 3)}", field="batch_id" if only else "qty", code=SHORT_CODE)
     except BaseException:
         if taken and not tx_active():
             await _undo(db, [{"batch_id": b["id"], "qty": -t} for b, t in taken])
@@ -300,7 +301,9 @@ async def apply_movement(m: dict, item: Optional[dict], qty: float, kind: str) -
     if not is_tracked(item) or abs(qty) <= EPS:
         return []
     db = get_db()
-    outlet_id, on_date = m["outlet_id"], str(m.get("movement_date") or _today())[:10]
+    # opname bulan lalu bertanggal mundur; batch-nya tetap memakai hari menghitung (`counted_on`) supaya tidak tampak masuk
+    # sebelum diterima
+    outlet_id, on_date = m["outlet_id"], str(m.get("counted_on") or m.get("movement_date") or _today())[:10]
     ref = {"ref_type": m.get("ref_type"), "ref_id": m.get("ref_id")}
     name = item.get("name") or item.get("id")
     if qty < 0:
@@ -439,6 +442,29 @@ async def opname_current(outlet_id: str, item_id: str, row: dict) -> tuple[Optio
     return (b["id"], _f(b.get("qty_remaining"))) if b else (None, 0.0)
 
 
+async def lowest_since(outlet_id: str, batch_ids: Iterable[str], day: str) -> dict[str, float]:
+    """{batch_id: sisa terendah} dari akhir `day` sampai sekarang, menurut tanggal mutasi. Dihitung mundur dari sisa SEKARANG,
+    karena batch dari sebelum pelacakan dinyalakan (`sync_item`) tidak punya mutasi masuk."""
+    ids = set(batch_ids)
+    if not ids:
+        return {}
+    db = get_db()
+    left = {b["id"]: _f(b.get("qty_remaining")) async for b in db[COLL].find({"id": {"$in": list(ids)}}, {"_id": 0, "id": 1, "qty_remaining": 1})}
+    days: dict[str, dict[str, float]] = {}
+    async for m in db.inventory_movements.find(
+            {"deleted_at": None, "outlet_id": outlet_id, "movement_date": {"$gt": day + "\uffff"}, "batches.batch_id": {"$in": list(ids)}},
+            {"_id": 0, "movement_date": 1, "batches": 1}):
+        by = days.setdefault(m["movement_date"][:10], {})
+        for a in m["batches"]:
+            by[a["batch_id"]] = by.get(a["batch_id"], 0.0) + _f(a.get("qty"))
+    low = dict(left)
+    for d in sorted(days, reverse=True):
+        for b in left:
+            left[b] = round(left[b] - days[d].get(b, 0.0), 6)
+            low[b] = min(low[b], left[b])
+    return {b: max(q, 0.0) for b, q in low.items()}
+
+
 # ───────────────────────────── baca ─────────────────────────────
 
 async def warn_days() -> int:
@@ -537,7 +563,7 @@ async def _recipients(outlet_id: str) -> list[str]:
 
 def _summary(rows: list[dict], n: int = 5) -> str:
     parts = [f"{r.get('item_name') or r.get('item_id')} {r.get('batch_no') or '(tanpa nomor)'} "
-             f"exp {r.get('expiry_date')} sisa {_f(r.get('qty_remaining')):g} {r.get('unit') or ''}".strip()
+             f"exp {r.get('expiry_date')} sisa {angka(_f(r.get('qty_remaining')), 3)} {r.get('unit') or ''}".strip()
              for r in rows[:n]]
     more = len(rows) - n
     return "; ".join(parts) + (f"; +{more} batch lain" if more > 0 else "")

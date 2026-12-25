@@ -6,7 +6,7 @@
  *                  bulat: `decimals={0}`.
  *  - <QtyInput>    jumlah barang: titik yang DIKETIK dianggap koma desimal (papan ketik HP sering hanya punya titik),
  *                  jadi 2.5 → 2,5 dan tidak pernah menjadi 25. "1.500" bisa 1500 atau 1,5 → ditanyakan di bawah kotaknya;
- *                  sampai dipilih nilainya dianggap kosong, supaya tidak tersimpan salah 1.000 kali lipat.
+ *                  sampai dipilih nilainya kosong dan tombol lain (Simpan) ditahan — `useAnswerFirst`.
  *
  *  Pengganti langsung <Input type="number">: `value` angka atau teks angka, `onValueChange(teks)` memberi teks angka
  *  baku ("3500000", "2.5", "" bila kosong) — sama dengan `e.target.value` dulu. Minus tidak dibuang diam-diam; layar yang
@@ -16,6 +16,7 @@ import { forwardRef, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { QUESTION, useAnswerFirst } from "@/hooks/useAnswerFirst";
 import { cn } from "@/lib/utils";
 
 const DIGIT = /[\d,-]/;
@@ -73,6 +74,7 @@ const NumberInput = forwardRef(function NumberInput(
   const fresh = useRef(false);                      // baru diketuk: blok seluruh isi
   const ask = draft?.ask && !Number(value) ? draft.ask : null;
   const shown = draft && (ask || sameNumber(draft.raw, value)) ? draft.text : formatNumberText(value, decimals);
+  useAnswerFirst(ask ? shown : null, ref);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -149,7 +151,7 @@ const NumberInput = forwardRef(function NumberInput(
     <Popover open={!!ask}>
       <PopoverAnchor asChild>{input}</PopoverAnchor>
       {ask && (
-        <PopoverContent align="end" className="w-auto p-3 space-y-2" aria-label="Pastikan jumlahnya"
+        <PopoverContent align="end" className="w-auto p-3 space-y-2" aria-label="Pastikan jumlahnya" {...QUESTION}
           onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
           <p className="text-xs" role="alert">&ldquo;{shown}&rdquo; bisa dibaca dua cara. Maksudnya:</p>
           <div className="flex gap-2">

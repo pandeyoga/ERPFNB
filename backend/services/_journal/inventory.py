@@ -52,10 +52,12 @@ async def post_for_adjustment(adj: dict, *, user_id: str) -> Optional[dict]:
     )
 
 
-async def post_for_opname(session: dict, *, user_id: str) -> Optional[dict]:
+async def post_for_opname(session: dict, *, user_id: str, late_date: Optional[str] = None) -> Optional[dict]:
     """Opname variance per arah (nilai rata-rata tertimbang, L-15):
        kurang (`variance_loss_value`) → Dr COGS, Cr Inventory
        lebih  (`variance_gain_value`) → Dr Inventory, Cr COGS (contra, RPT-09)
+    `late_date` = bagian yang baru terjadi sesudah `opname_date` (opname bulan lalu, `_inventory/opname_booking.place`:
+    kekurangan yang melebihi stok waktu itu, dan koreksi harga): jurnal terpisah bertanggal itu.
     Dokumen lama tanpa rincian arah → dari `total_variance_value` bertanda."""
     gain, loss = _dir(session, "variance_gain_value", "variance_loss_value", "total_variance_value")
     if gain <= 0 and loss <= 0:
@@ -74,10 +76,11 @@ async def post_for_opname(session: dict, *, user_id: str) -> Optional[dict]:
             {"coa_id": cogs_acc, "dr_sen": 0, "cr_sen": gain, "memo": "Opname variance (more) — contra HPP"},
         ]
     return await _post_journal(
-        entry_date=session["opname_date"],
-        description=f"Opname {session.get('doc_no','')} period {session['period']}",
+        entry_date=late_date or session["opname_date"],
+        description=f"Opname {session.get('doc_no','')} periode {session['period']}"
+                    + (f", bagian sesudah {session['opname_date']}" if late_date else ""),
         source_type="opname",
-        source_id=session["id"],
+        source_id=f"{session['id']}:sesudah" if late_date else session["id"],
         lines=lines,
         user_id=user_id,
         dim_outlet=session["outlet_id"],

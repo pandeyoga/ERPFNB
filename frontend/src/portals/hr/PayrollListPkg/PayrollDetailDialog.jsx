@@ -25,7 +25,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
-import { payrollOutletName, runPayrollAction } from "./payrollActions";
+import { payChangeText, payrollOutletName, runPayrollAction } from "./payrollActions";
 import { SalaryMasterDialog } from "./SalaryDialogs";
 
 // Slip hanya untuk payroll yang sudah disetujui (sama dengan yang dilihat karyawan di Pengajuan Saya)
@@ -147,7 +147,7 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
                   {data.negative_pay.map((r) => (
                     <div key={r.employee_id} className="flex flex-wrap items-center gap-2">
                       <span className="flex-1 min-w-60">{r.message}</span>
-                      {canManage && ["draft", "approved"].includes(data.status) && (
+                      {canManage && r.employee_id !== data.own_employee_id && ["draft", "approved"].includes(data.status) && (
                         <Button size="sm" variant="outline" data-testid={`hr-payroll-fix-${r.employee_id}`}
                           onClick={() => setFixSalary((data.employees || []).find((e) => e.employee_id === r.employee_id))}>
                           Buka Salary Master
@@ -158,14 +158,26 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
                 </AlertDescription>
               </Alert>
             )}
+            {data.pay_changes?.length > 0 && (
+              <Alert data-testid="hr-payroll-pay-changes">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription className="text-xs space-y-0.5">
+                  <div className="font-medium">Gaji sebulan yang berubah sejak payroll terakhir</div>
+                  {data.pay_changes.map((c) => <div key={c.employee_id}>{payChangeText(c)}</div>)}
+                </AlertDescription>
+              </Alert>
+            )}
+            {canApprove && data.status === "draft" && data.approve_blocked && (
+              <p className="text-xs text-muted-foreground" data-testid="hr-payroll-approve-blocked">{data.approve_blocked}</p>
+            )}
             {(data.unposted_variable || []).length > 0 && (
               <Alert variant="destructive" data-testid="hr-payroll-unposted">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription className="text-xs space-y-1">
                   {data.unposted_variable.map((r) => <div key={r.message}>{r.message}</div>)}
                   <div>
-                    Agar ikut dibayar: batalkan payroll ini, posting nilainya di tab Service Charge atau Incentive, lalu buat
-                    ulang payroll-nya. Sesudah payroll disetujui, nilainya tidak bisa diposting lagi dan tidak pindah
+                    Agar ikut dibayar: batalkan payroll ini, minta manajer keuangan menyetujui dan memposting nilainya di
+                    Keuangan › Uang Karyawan, lalu buat ulang payroll-nya. Sesudah payroll disetujui, nilainya tidak bisa diposting lagi dan tidak pindah
                     sendiri ke bulan berikutnya.
                   </div>
                 </AlertDescription>
@@ -288,7 +300,7 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, can
               </Button>
             )
           )}
-          {cancelReason === null && canApprove && data?.status === "draft" && (
+          {cancelReason === null && canApprove && data?.status === "draft" && !data.approve_blocked && (
             <Button onClick={handleApprove} disabled={busy || data.negative_pay?.length > 0}
                     data-testid="hr-payroll-detail-approve">
               <CheckCircle2 />Setujui

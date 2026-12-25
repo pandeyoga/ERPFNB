@@ -16,7 +16,8 @@ async def upsert_threshold_rule(*, scope_type: Optional[str], scope_id: Optional
                                 name: Optional[str], user: dict) -> dict:
     """Ubah aturan aktif untuk lingkup ini bila ada (tercatat di Riwayat Aturan lewat `update_rule`), bila tidak buat baru."""
     from services import business_rules_service
-    existing = await get_db().business_rules.find_one({
+    existing = await business_rules_service.get_active_rule(
+        rule_type=RULE_TYPE, scope_type=scope_type, scope_id=scope_id) or await get_db().business_rules.find_one({
         "rule_type": RULE_TYPE, "scope_type": scope_type, "scope_id": scope_id, "active": True, "deleted_at": None,
     }, {"_id": 0, "id": 1})
     if existing:

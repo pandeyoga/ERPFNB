@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  Plus, Trophy, Calculator,
+  Calculator, Pencil, Plus, Power, Trophy,
 } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -26,13 +26,26 @@ import DataTable from "@/components/shared/DataTable";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, periodJakarta, periodLabel } from "@/lib/format";
+import RowActions from "@/components/shared/RowActions";
+import { confirmDialog } from "@/components/shared/confirmDialog";
+import { fmtQty, fmtRp, periodJakarta, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-import { StaffPayActions, StaffPayCancel, StaffPayStatus, WorkflowButton } from "./ServiceChargeList";
+import { StaffPayActions, StaffPayCancel, StaffPayNotes, StaffPayStatus, WorkflowButton, tellCalculated } from "./ServiceChargeList";
 
 import { fetchAll } from "@/lib/api";
+
+/** Pecahan server (0.025) ↔ persen di layar (2,5). */
+const toPercent = (rate) => Number((Number(rate || 0) * 100).toFixed(4));
+const toRate = (percent) => Number((Number(percent || 0) / 100).toFixed(6));
+
+/** Cara menghitung skema dalam satu kalimat. */
+function ruleText({ rule_type: type, rule_data: d = {} }) {
+  if (type === "pct_of_sales") return `${fmtQty(toPercent(d.pct))}% dari penjualan`;
+  if (type === "flat_per_target") return `${fmtRp(d.flat_amount)} bila penjualan mencapai ${fmtRp(d.target_sales)}`;
+  return `Bertingkat, ${d.tiers?.length || 0} jenjang`;
+}
 
 export default function IncentiveList() {
   const { can } = useAuth();
@@ -42,7 +55,7 @@ export default function IncentiveList() {
   const [runs, setRuns] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showSchemeForm, setShowSchemeForm] = useState(false);
+  const [schemeForm, setSchemeForm] = useState(null);          // null = tertutup; {} = skema baru; skema = ubah
   const [showCalc, setShowCalc] = useState(false);
   const [detailRunId, setDetailRunId] = useState(null);
   // Bug fix 2026-05-26: useOutletScope was imported but never invoked.
@@ -83,8 +96,20 @@ export default function IncentiveList() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- sekali saat dibuka; izin tidak berubah selama halaman terbuka
   }, []);
 
+  const toggleScheme = async (s) => {
+    if (s.active && !(await confirmDialog({
+      title: `Matikan ${s.name}?`, destructive: false, confirmText: "Matikan", testId: "hr-inc-scheme-off",
+      description: "Skema ini tidak bisa dipakai menghitung lagi. Hitungan yang sudah ada tetap berjalan, dan skemanya bisa dihidupkan kembali.",
+    }))) return;
+    try {
+      await api.patch(`/hr/incentive-schemes/${s.id}`, { active: !s.active });
+      toast.success(s.active ? "Skema dimatikan" : "Skema dihidupkan");
+      await load();
+    } catch (e) { toast.error(unwrapError(e)); }
+  };
+
   const primaryAction = !canCalc ? undefined : tab === "schemes" ? (
-    <Button onClick={() => setShowSchemeForm(true)} data-testid="hr-inc-scheme-create">
+    <Button onClick={() => setSchemeForm({})} data-testid="hr-inc-scheme-create">
       <Plus /> Tambah Scheme
     </Button>
   ) : (
@@ -145,7 +170,7 @@ export default function IncentiveList() {
                     {s.scope_type}{s.scope_id ? `: ${(outlets.find(o => o.id === s.scope_id)?.name || s.scope_id.slice(0,8))}` : ""}
                   </span>
                 ) },
-                { key: "rule_type", label: "Rule Type", sortable: true, render: s => <span className="text-xs">{s.rule_type}</span> },
+                { key: "rule_type", label: "Perhitungan", sortable: true, render: s => <span className="text-xs">{ruleText(s)}</span> },
                 { key: "employees", label: "Employees", align: "center", sortable: true, sortAccessor: s => s.employee_ids?.length || 0, render: s => s.employee_ids?.length || 0 },
                 { key: "active", label: "Aktif", align: "center", render: s => <StatusPill status={s.active ? "active" : "disabled"} /> },
               ]}
@@ -153,18 +178,25 @@ export default function IncentiveList() {
               loading={loading}
               empty={<EmptyState icon={Trophy} title="Belum ada incentive scheme"
                 description="Buat scheme dengan rule % of sales atau flat per target."
-                action={<Button size="sm" onClick={() => setShowSchemeForm(true)}><Plus /> Tambah Scheme</Button>} />}
+                action={<Button size="sm" onClick={() => setSchemeForm({})}><Plus /> Tambah Scheme</Button>} />}
+              rowAction={(s) => (
+                <RowActions testId={`hr-inc-scheme-actions-${s.id}`}
+                  primary={s.rule_type === "tiered_sales" ? null : { label: "Ubah", icon: Pencil, onClick: () => setSchemeForm(s), testId: `hr-inc-scheme-edit-${s.id}` }}
+                  items={[{ label: s.active ? "Matikan" : "Hidupkan", icon: Power, onSelect: () => toggleScheme(s), testId: `hr-inc-scheme-toggle-${s.id}` }]} />
+              )}
               rowTestIdPrefix="hr-inc-scheme"
             />
           </div>
         </TabsContent>
       </Tabs>
 
-      <SchemeFormDialog open={showSchemeForm} onOpenChange={setShowSchemeForm}
-        employees={employees} outlets={outlets}
-        onCreated={async () => { setShowSchemeForm(false); await load(); }} />
+      {schemeForm && (
+        <SchemeFormDialog scheme={schemeForm.id ? schemeForm : null} onClose={() => setSchemeForm(null)}
+          employees={employees} outlets={outlets}
+          onSaved={async () => { setSchemeForm(null); await load(); }} />
+      )}
       <RunCalcDialog open={showCalc} onOpenChange={setShowCalc}
-        schemes={schemes}
+        schemes={schemes.filter((s) => s.active)}
         onCalculated={async () => { setShowCalc(false); await load(); }} />
       <RunDetailDialog runId={detailRunId} open={!!detailRunId}
         onOpenChange={(v) => !v && setDetailRunId(null)}
@@ -173,27 +205,32 @@ export default function IncentiveList() {
   );
 }
 
-function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated }) {
-  const [form, setForm] = useState({
-    code: "", name: "", scope_type: "global", scope_id: "",
-    rule_type: "pct_of_sales", pct: 0.01, target_sales: 0, flat_amount: 0,
-    employee_ids: [],
-  });
+/** `scheme` = skema yang diubah (kode, cakupan, dan jenisnya tetap); null = skema baru. */
+function SchemeFormDialog({ scheme, onClose, employees, outlets, onSaved }) {
+  const [form, setForm] = useState(() => ({
+    code: scheme?.code || "", name: scheme?.name || "", scope_type: scheme?.scope_type || "global", scope_id: scheme?.scope_id || "",
+    rule_type: scheme?.rule_type || "pct_of_sales", pct: scheme ? toPercent(scheme.rule_data?.pct) : 1,
+    target_sales: scheme?.rule_data?.target_sales || 0, flat_amount: scheme?.rule_data?.flat_amount || 0,
+    employee_ids: scheme?.employee_ids || [],
+  }));
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
     if (!form.code || !form.name) return toast.error("Isi kode dan nama skema");
     if (form.scope_type === "outlet" && !form.scope_id) return toast.error("Pilih outlet");
     if (!form.employee_ids.length) return toast.error("Pilih paling sedikit satu karyawan penerima");
+    if (form.rule_type === "pct_of_sales" && toRate(form.pct) <= 0) return toast.error("Persen dari penjualan harus lebih dari 0, mis. 2,5");
+    if (form.rule_type === "flat_per_target" && !(Number(form.flat_amount) > 0)) return toast.error("Nominal flat harus lebih dari Rp 0");
     let rule_data = {};
-    if (form.rule_type === "pct_of_sales") rule_data = { pct: Number(form.pct) || 0 };
+    if (form.rule_type === "pct_of_sales") rule_data = { pct: toRate(form.pct) };
     if (form.rule_type === "flat_per_target") rule_data = {
       target_sales: Number(form.target_sales) || 0,
       flat_amount: Number(form.flat_amount) || 0,
     };
     setSubmitting(true);
     try {
-      await api.post("/hr/incentive-schemes", {
+      if (scheme) await api.patch(`/hr/incentive-schemes/${scheme.id}`, { name: form.name, rule_data, employee_ids: form.employee_ids });
+      else await api.post("/hr/incentive-schemes", {
         code: form.code, name: form.name,
         scope_type: form.scope_type,
         scope_id: form.scope_id || undefined,
@@ -201,8 +238,8 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
         rule_data,
         employee_ids: form.employee_ids,
       });
-      toast.success("Scheme dibuat");
-      await onCreated();
+      toast.success(scheme ? "Skema disimpan. Hitungan yang sudah ada berubah sesudah dihitung ulang" : "Scheme dibuat");
+      await onSaved();
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -219,18 +256,20 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
     }));
   };
 
+  const unseen = employees.length ? form.employee_ids.filter((id) => !employees.some((e) => e.id === id)).length : 0;
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-xl flex flex-col gap-0 p-0 overflow-hidden" data-testid="hr-inc-scheme-dialog">
         <DialogHeader className="px-5 pt-5 pb-3">
-          <DialogTitle>Incentive Scheme Baru</DialogTitle>
+          <DialogTitle>{scheme ? "Ubah Incentive Scheme" : "Incentive Scheme Baru"}</DialogTitle>
           <DialogDescription>Tentukan cara menghitung dan karyawan penerimanya. Total insentif per bulan dibatasi persen dari penjualan yang diatur pemilik.</DialogDescription>
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-inc-scheme-code">Code *</Label>
-              <Input id="hr-inc-scheme-code" value={form.code} onChange={(e) => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))}
+              <Input id="hr-inc-scheme-code" value={form.code} disabled={!!scheme} onChange={(e) => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))}
                       placeholder="PCT-1" data-testid="hr-inc-scheme-code" />
             </div>
             <div className="space-y-1">
@@ -242,7 +281,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-inc-scheme-scope">Scope</Label>
-              <Select value={form.scope_type} onValueChange={(v) => setForm(f => ({ ...f, scope_type: v }))}>
+              <Select value={form.scope_type} disabled={!!scheme} onValueChange={(v) => setForm(f => ({ ...f, scope_type: v }))}>
                 <SelectTrigger id="hr-inc-scheme-scope" data-testid="hr-inc-scheme-scope"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="global">Global</SelectItem>
@@ -253,7 +292,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
             {form.scope_type === "outlet" && (
               <div className="space-y-1">
                 <Label htmlFor="hr-inc-scheme-outlet">Outlet</Label>
-                <Select value={form.scope_id} onValueChange={(v) => setForm(f => ({ ...f, scope_id: v }))}>
+                <Select value={form.scope_id} disabled={!!scheme} onValueChange={(v) => setForm(f => ({ ...f, scope_id: v }))}>
                   <SelectTrigger id="hr-inc-scheme-outlet" data-testid="hr-inc-scheme-outlet"><SelectValue placeholder="Pilih outlet" /></SelectTrigger>
                   <SelectContent>
                     {outlets.map(o => (<SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>))}
@@ -264,7 +303,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
           </div>
           <div className="space-y-1">
             <Label htmlFor="hr-inc-scheme-rule-type">Rule Type</Label>
-            <Select value={form.rule_type} onValueChange={(v) => setForm(f => ({ ...f, rule_type: v }))}>
+            <Select value={form.rule_type} disabled={!!scheme} onValueChange={(v) => setForm(f => ({ ...f, rule_type: v }))}>
               <SelectTrigger id="hr-inc-scheme-rule-type" data-testid="hr-inc-scheme-rule-type"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="pct_of_sales">% of sales</SelectItem>
@@ -274,7 +313,7 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
           </div>
           {form.rule_type === "pct_of_sales" && (
             <div className="space-y-1">
-              <Label htmlFor="hr-inc-scheme-pct">Persentase (desimal, mis. 0.01 = 1%)</Label>
+              <Label htmlFor="hr-inc-scheme-pct">Persen dari penjualan (%), mis. 2,5</Label>
               <QtyInput decimals={4} placeholder="0" id="hr-inc-scheme-pct" value={form.pct}
                       onValueChange={(v) => setForm(f => ({ ...f, pct: v }))}
                       data-testid="hr-inc-scheme-pct" />
@@ -309,10 +348,13 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
                 </label>
               ))}
             </div>
+            {unseen > 0 && (
+              <p className="text-xs text-muted-foreground">{unseen} penerima sedang cuti atau sudah keluar, jadi tidak ada di daftar ini. Yang sudah keluar tidak ikut dihitung.</p>
+            )}
           </div>
         </div>
         <DialogFooter className="px-5 py-3 border-t border-border/60">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>
+          <Button variant="outline" onClick={onClose}>Batal</Button>
           <Button onClick={handleSubmit} disabled={submitting}
                   data-testid="hr-inc-scheme-submit">
             {submitting ? "Menyimpan…" : "Simpan Scheme"}
@@ -331,11 +373,11 @@ function RunCalcDialog({ open, onOpenChange, schemes, onCalculated }) {
     if (!form.scheme_id) return toast.error("Pilih scheme");
     setSubmitting(true);
     try {
-      await api.post("/hr/incentive-runs/calculate", {
+      const res = await api.post("/hr/incentive-runs/calculate", {
         scheme_id: form.scheme_id, period: form.period,
       });
-      toast.success("Incentive dihitung");
       await onCalculated();
+      await tellCalculated(unwrap(res), "insentif");
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -402,21 +444,7 @@ function RunDetailDialog({ runId, open, onOpenChange, onChanged }) {
         <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {!data ? (<LoadingState rows={5} />) : (
           <div className="space-y-3">
-            {data.approve_blocked && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-held">
-                {data.approve_blocked}
-              </p>
-            )}
-            {data.cancel_reason && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-cancelled">
-                Dibatalkan sesudah diposting: {data.cancel_reason}
-              </p>
-            )}
-            {data.reject_reason && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-rejected">
-                Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.
-              </p>
-            )}
+            <StaffPayNotes data={data} testPrefix="hr-inc-detail" />
             <div className="grid grid-cols-2 gap-3">
               <CompactStatCard size="sm" label="Dasar penjualan" value={fmtRp(data.base_sales)} testId="hr-inc-detail-base" />
               <CompactStatCard size="sm" label="Total insentif" value={fmtRp(data.total_amount)} tone="success" testId="hr-inc-detail-total" />

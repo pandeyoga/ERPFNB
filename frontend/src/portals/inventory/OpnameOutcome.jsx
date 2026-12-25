@@ -2,7 +2,7 @@
 import { AlertTriangle, CheckCircle2, Clock } from "lucide-react";
 import KeyFacts from "@/components/shared/KeyFacts";
 import { viewerDecision } from "@/components/shared/approvalDecision";
-import { fmtDateTime, fmtRp } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Izin menghitung = izin server (`_COUNTERS`, routers/inventory.py). */
@@ -14,12 +14,13 @@ function outcome(sess) {
   switch (sess.status) {
     case "awaiting_approval":
       return { tone: "border-amber-500", icon: Clock, text: <>Menunggu disahkan manajer gudang atau keuangan, karena {Number(sess.approval_limit_idr) > 0
-        ? `selisihnya di atas batas ${limit}` : "semua hasil opname harus disahkan (batasnya Rp 0)"}. <b>Stok belum berubah.</b></> };
+        ? `selisihnya di atas batas ${limit}` : "semua hasil opname harus disahkan (batasnya Rp 0)"}. <b>Stok belum berubah.</b> Sesudah disahkan, selisihnya dicatat per {fmtDate(sess.booking?.date || sess.opname_date)}.</> };
     case "posting": case "submitting":
       return { tone: "border-sky-500", icon: Clock, text: "Selisihnya sedang dibukukan. Muat ulang halaman sebentar lagi." };
     case "posted":
       return { tone: "border-emerald-500", icon: CheckCircle2,
-        text: <>Stok sudah disesuaikan{sess.posted_at ? ` ${fmtDateTime(sess.posted_at)}` : ""}. {by ? `Disahkan ${by}.` : sess.variance_abs_value != null ? `Selisihnya tidak melewati batas ${limit}, jadi langsung dibukukan.` : ""}</> };
+        text: <>Stok sudah disesuaikan{sess.posted_at ? ` ${fmtDateTime(sess.posted_at)}` : ""}, dicatat per {fmtDate(sess.opname_date)}. {sess.late_booked_on
+          ? `Bagian yang terjadi sesudah tanggal itu dicatat per ${fmtDate(sess.late_booked_on)}. ` : ""}{by ? `Disahkan ${by}.` : sess.variance_abs_value != null ? `Selisihnya tidak melewati batas ${limit}, jadi langsung dibukukan.` : ""}</> };
     case "cancelled":
       return { tone: "border-muted-foreground", icon: AlertTriangle, text: `Sesi ini dibatalkan${sess.cancelled_reason ? ` (${sess.cancelled_reason})` : ""}. Hitungannya tidak dibukukan.` };
     default:
@@ -51,7 +52,7 @@ export default function OpnameOutcome({ sess }) {
         ]} />
       )}
       {(blocked || (sess.viewer && !sess.viewer.can_approve && sess.viewer.reason)) && (
-        <p className="text-xs text-muted-foreground" data-testid="opn-approve-blocked">{blocked || sess.viewer.reason}</p>
+        <p className={cn("text-xs", sess.booking?.problem ? "text-amber-800 dark:text-amber-400" : "text-muted-foreground")} data-testid="opn-approve-blocked">{blocked || sess.viewer.reason}</p>
       )}
     </div>
   );

@@ -19,12 +19,14 @@ from core.clock import date_label, period_label, shift_period
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
+from services._journal._common import MAX_FUTURE_MONTHS
 from services._hr_payroll import overtime as overtime_mod
-from services._hr_payroll import net_pay, pending_variable
+from services._hr_payroll import net_pay, own_pay, pending_variable
 from services._hr_payroll import pph21 as pph21_payroll
 from services._hr_payroll.proration import ActiveDays, active_days, employed_in, last_day, prorate_salary
 from services._pph21 import engine as pph_engine
@@ -111,20 +113,25 @@ async def list_payroll(*, period: Optional[str] = None, status: Optional[str] = 
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
-async def get_payroll(p_id: str) -> dict:
+async def get_payroll(p_id: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
-    return await _view(db, d)
+    return await _view(db, d, user)
 
 
-async def _view(db, d: dict) -> dict:
+async def _view(db, d: dict, user: Optional[dict] = None) -> dict:
     """Siklus untuk layar, dengan `negative_pay` = karyawan yang gaji bersihnya minus; yang belum diposting ditambah
-    `unposted_variable` = service charge/insentif yang tertinggal."""
+    `unposted_variable` = service charge/insentif yang tertinggal, `pay_changes` = yang gajinya berubah sejak payroll
+    terakhirnya, dan (bila ada pembacanya) `approve_blocked` = mengapa ia tidak boleh menyetujui."""
     out = {**serialize(d), "negative_pay": net_pay.negative_pay(d)}
     if d.get("status") in pending_variable.OPEN_CYCLE_STATUSES:
         out["unposted_variable"] = await pending_variable.unposted_variable(db, d)
+        out["pay_changes"] = await own_pay.pay_changes(d)
+        if user:
+            out["own_employee_id"] = await own_pay.own_employee_id(user)
+            out["approve_blocked"] = await own_pay.approve_blocked(d, user, out["pay_changes"])
     return out
 
 
@@ -240,7 +247,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     if dup:
         o = await db.outlets.find_one({"id": dup.get("outlet_id")}, {"_id": 0, "name": 1}) if dup.get("outlet_id") else None
         where = ((o or {}).get("name") or "toko ini") if dup.get("outlet_id") else "semua toko"
-        raise ConflictError(f"Payroll {period} untuk {where} sudah ada ({dup.get('doc_no')}, status {dup.get('status')}) — "
+        raise ConflictError(f"Payroll {period} untuk {where} sudah ada ({dup.get('doc_no')}, status {status_label(dup.get('status'))}) — "
                             "buka payroll itu, atau batalkan dulu bila ingin membuat ulang")
 
     pph21_method, pph21_warnings = await _pph21_settings(_get_val, period)
@@ -272,11 +279,13 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     sc_by_emp, inc_by_emp, sc_ids, inc_ids = await _variable_sources(db, period, outlet_id, set(emp_ids))
     # A3-14 / E-54: SEMUA cicilan jatuh tempo ≤ periode yang belum lunas (kasbon disetujui terlambat / bulan terlewat),
     # tertua dulu — dulu hanya baris `period == periode payroll`, sisanya menggantung selamanya.
+    # Gaji terakhir memotong semua sisa kasbon, juga cicilan yang belum jatuh tempo: sesudah ini tidak ada payroll lagi.
+    leaving = {e["id"] for e in emps if last_day(e) and str(last_day(e)) <= _period_end(period)}
     adv_by_emp: dict = {}
     async for a in db.employee_advances.find({"employee_id": {"$in": emp_ids}, "status": "repaying", "deleted_at": None}):
         for line in a.get("schedule", []):
             lp = str(line.get("period") or "")
-            if lp and lp <= period and not line.get("paid"):
+            if lp and (lp <= period or a["employee_id"] in leaving) and not line.get("paid"):
                 adv_by_emp.setdefault(a["employee_id"], []).append(
                     {"advance_id": a["id"], "doc_no": a.get("doc_no"), "period": lp, "amount_sen": read_cents(line, "amount")})
     for lines in adv_by_emp.values():
@@ -290,12 +299,17 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     if pph21_method == pph_rules.METHOD_TER:
         history = await pph21_payroll.year_history(db, emp_ids, period)
         pph21_payroll.assert_year_complete(period, emps, history, forced)                       # M-369
+        pph21_payroll.assert_prior_income_known(period, emps, sm_by_emp, forced)
 
     # P3/F5 (ADR-0012): semua nominal baris dalam integer sen; total = Σ komponen/baris (tanpa pembulatan ulang),
     # cermin rupiah diturunkan lewat `dual`. Rincian hitung pajak/BPJS (`pph21_detail`, `pph21_components`,
     # `bpjs_detail`) tetap snapshot rupiah (masukan & keluaran mesin `services/_pph21`, ekspor e-Bupot 21).
     employees: list[dict] = []
     warnings: list[str] = absent_notes + skipped_warnings + pph21_warnings
+    opens = shift_period(period, -MAX_FUTURE_MONTHS)
+    if opens > _period_now():
+        warnings.append(f"Payroll {period_label(period)} baru bisa diposting mulai {period_label(opens)}. Gaji, kasbon, dan lembur "
+                        "yang berubah sampai saat itu tidak ikut, jadi sebaiknya dibuat ulang nanti.")
     totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th", "ot"), 0)
     for e in emps:
         sm = sm_by_emp[e["id"]]
@@ -337,15 +351,17 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             if not tax_id:
                 warnings.append(f"{name}: NIK/NPWP belum valid di Master Karyawan — PPh 21 dipotong 20% lebih tinggi "
                                 "dan bukti potong e-Bupot 21 tidak bisa dibuat")
-            warnings.extend(f"{name}: {n}" for n in tax["pph21_detail"].get("catatan", []) if "K/I" in n or "berbeda" in n)
+            warnings.extend(f"{name}: {n}" for n in tax["pph21_detail"].get("catatan", [])
+                            if any(k in n for k in ("K/I", "berbeda", "tempat kerja lama")))
         pph21_amount = legacy_to_cents(tax["pph21"])            # rupiah penuh dari mesin (round_rupiah) → sen tepat
         bruto_sen = legacy_to_cents(tax["pph21_bruto"])
         deductions = bpjs_sen["employee_sen"] + pph21_amount
         net_before = gross_total - deductions
         advance_lines, repay_amount, unpaid = net_pay.cut_advances(adv_by_emp.get(e["id"], []), net_before)
-        short = net_pay.advance_note(repay_amount + unpaid, repay_amount, leaving=bool(days.left)) if unpaid else None
+        last_pay = e["id"] in leaving and bool(repay_amount or unpaid)
+        short = net_pay.advance_note(repay_amount + unpaid, repay_amount, leaving=last_pay) if unpaid or last_pay else None
         if short:
-            warnings.append(f"{name}: {short[0].lower()}{short[1:].rstrip('.')}")
+            warnings.append(f"{name}: {short[0].lower()}{short[1:].rstrip('.')}" + (net_pay.COLLECT if last_pay and unpaid else ""))
         late = [x for x in advance_lines if x["period"] < period]
         if late:
             warnings.append(f"{name}: {len(late)} cicilan kasbon jatuh tempo bulan sebelumnya ikut dipotong")
@@ -355,7 +371,10 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             "employment_status": e.get("status"), "position": e.get("position") or e.get("job_title"),
             "active_days": days.active, "month_days": days.total,
             **({"active_note": days.why()} if days.partial else {}), **({"advance_note": short} if short else {}),
+            **({"last_pay": True} if last_pay else {}),
             **dual("basic", basic), **dual("allowances_total", allowances_total), "allowances": allowances_list,
+            **dual("monthly_pay", monthly), "pay_changed_by": sm.get("pay_changed_by") or sm.get("updated_by"),
+            "pay_changed_at": sm.get("pay_changed_at") or sm.get("updated_at"),
             **dual("service_share", sc_share), **dual("incentive_share", inc_share),
             "overtime_hours": float(ot["hours"]) if ot else 0.0, **dual("overtime_pay", ot_pay),
             "overtime_ids": list(ot["request_ids"]) if ot else [], **dual("gross", gross_total),
@@ -424,7 +443,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         await _discard("Lembur sudah masuk payroll lain yang dibuat bersamaan")
         raise ConflictError("Sebagian lembur sudah masuk payroll lain yang dibuat bersamaan — muat ulang lalu generate ulang")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=doc["id"], action="create")
-    return await _view(db, doc)
+    return await _view(db, doc, user)
 
 
 async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool = False) -> dict:
@@ -433,9 +452,8 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
     if d["status"] != "draft":
-        raise ValidationError(f"Status saat ini: {d['status']}")
-    if d.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat payroll tidak boleh meng-approve sendiri (SoD)")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa disetujui lagi"))
+    await own_pay.assert_can_approve(d, user)
     from services._hr.staff_pay_approval import sales_basis_lock
     net_pay.assert_no_negative_pay(d)
     async with sales_basis_lock(d["period"]):       # service charge/insentif yang diposting atau dibatalkan bersamaan
@@ -450,7 +468,7 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
         raise ConflictError("Payroll sudah diproses oleh user lain")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="approve",
                     reason=pending_variable.audit_reason(sadar))
-    return await get_payroll(p_id)
+    return await get_payroll(p_id, user=user)
 
 
 async def _preflight_advances(db, d: dict) -> None:
@@ -467,7 +485,7 @@ async def _preflight_advances(db, d: dict) -> None:
                     "sudah dibayar di luar payroll. Batalkan payroll ini lalu generate ulang.")
 
 
-async def _settle_line(db, line: dict, *, p_id: str, period: str) -> None:
+async def _settle_line(db, line: dict, *, p_id: str, period: str, leaving: bool = False) -> None:
     """Satu cicilan dipotong payroll `period`. Yang dipotong sebagian: barisnya menjadi nominal yang dipotong dan sisanya
     pindah ke bulan sesudah payroll ini (digabung bila sudah ada cicilannya), jadi Σ jadwal tetap = pokok kasbon."""
     adv = await db.employee_advances.find_one({"id": line["advance_id"]}) or {}
@@ -479,11 +497,13 @@ async def _settle_line(db, line: dict, *, p_id: str, period: str) -> None:
     cut = read_cents(line, "amount") if "amount" in line else due
     paid = {**row, "paid": True, "paid_at": now, "paid_via": "payroll", "payroll_id": p_id}
     if cut < due:
-        to = shift_period(period, 1)
+        to = shift_period(max(period, line["period"]), 1)
         while any(s.get("period") == to and s.get("paid") for s in rows):
             to = shift_period(to, 1)
         moved = next((s for s in rows if s.get("period") == to), None)
-        paid.update(dual("amount", cut), note=f"Dipotong sebagian. Sisa {rp(from_cents(due - cut))} pindah ke {period_label(to)}")
+        rest_ = rp(from_cents(due - cut))
+        paid.update(dual("amount", cut), note=f"Dipotong sebagian di gaji terakhir. Sisa {rest_} ditagih HR ke karyawan" if leaving
+                    else f"Dipotong sebagian. Sisa {rest_} pindah ke {period_label(to)}")
         rest = {**(moved or {"period": to, "due_date": f"{to}-{str(row.get('due_date') or '')[8:10] or '01'}", "paid": False,
                              "paid_at": None}), **dual("amount", due - cut + (read_cents(moved, "amount") if moved else 0))}
         if rest["due_date"][8:10] > "28":
@@ -506,7 +526,7 @@ async def _settle_advances(db, d: dict, p_id: str) -> None:
             lines = [{"advance_id": a["id"], "period": period} async for a in db.employee_advances.find(
                 {"employee_id": emp["employee_id"], "status": "repaying", "deleted_at": None})]
         for line in lines or []:
-            await _settle_line(db, line, p_id=p_id, period=period)
+            await _settle_line(db, line, p_id=p_id, period=period, leaving=bool(emp.get("last_pay")))
             adv = await db.employee_advances.find_one({"id": line["advance_id"]})
             if adv and adv.get("status") == "repaying" and all(s.get("paid") for s in adv.get("schedule", [])):
                 await db.employee_advances.update_one(
@@ -523,9 +543,9 @@ async def post_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
     if d["status"] in ("posting", "posted"):
-        raise ConflictError(f"Payroll sedang/sudah di-post (status {d['status']})")
+        raise ConflictError(moved_on("Payroll ini", d["status"], "tidak bisa diposting lagi"))
     if d["status"] != "approved":
-        raise ValidationError(f"Payroll harus di-approve dulu. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa diposting"))
     if read_cents(d, "total_gross") <= 0:
         raise ValidationError("Total bruto payroll 0 — tidak ada yang dijurnal. Batalkan payroll ini.")
     net_pay.assert_no_negative_pay(d)       # Utang Gaji di jurnal = Σ take home yang ditransfer
@@ -593,7 +613,7 @@ async def cancel_payroll(p_id: str, reason: str, *, user: dict) -> dict:
             raise NotFoundError("Payroll cycle tidak ditemukan")
         if d["status"] == "cancelled":  # P3 / G12: batal ganda/bersamaan → 409 (dulu 400), efek tetap satu
             raise ConflictError("Payroll sudah dibatalkan (mungkin oleh pengguna lain) — muat ulang halaman")
-        raise ValidationError(f"Hanya payroll draft/approved yang bisa dibatalkan. Status saat ini: {d['status']}")
+        raise ValidationError(moved_on("Payroll ini", d["status"], "tidak bisa dibatalkan"))
     await _release_employees(db, p_id)  # karyawannya bisa masuk payroll lain periode ini (generate ulang)
     await self_service.release_overtime_for_payroll(p_id)  # S-08: lembur kembali bebas untuk payroll berikutnya
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="cancel", reason=reason)

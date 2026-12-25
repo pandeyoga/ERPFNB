@@ -5,17 +5,10 @@ import { useState } from "react";
 import { History, ArrowUpDown, Clock } from "lucide-react";
 import StatusPill from "@/components/shared/StatusPill";
 import { Button } from "@/components/ui/button";
-import { fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import { describeChange } from "./ruleChanges";
+import { effectiveText, ruleStatus } from "./ruleFields";
 import { cn } from "@/lib/utils";
-
-function statusOf(rule) {
-  if (!rule.active) return "disabled";
-  const today = todayJakartaISO();
-  if (rule.effective_from && rule.effective_from > today) return "draft";
-  if (rule.effective_to && rule.effective_to < today) return "closed";
-  return "active";
-}
 
 const SHOWN = 3;
 
@@ -28,17 +21,18 @@ function RuleChanges({ rule }) {
     <div className="px-3 py-2 space-y-2 border-l-2 border-border ml-3 mt-1" data-testid={`config-rule-changes-${rule.id}`}>
       {(all ? log : log.slice(0, SHOWN)).map((c, i) => (
         <div key={`${c.at}-${i}`} className="text-xs">
-          <p className="text-muted-foreground">{fmtDateTime(c.at)} · {c.by_name || "Pengguna yang sudah dihapus"}</p>
+          <p className="text-muted-foreground">{c.action === "create" ? "Dibuat " : ""}{fmtDateTime(c.at)} · {c.by_name || "Pengguna yang sudah dihapus"}</p>
+          {c.note && <p className="break-words font-medium">{c.note}</p>}
           {(c.changes || []).map((ch) => {
-            const { label, before, after } = describeChange(rule.rule_type, ch);
-            return <p key={ch.field} className="break-words">{label}: {before} → <span className="font-medium">{after}</span></p>;
+            const { label, before, after } = describeChange(rule, ch);
+            return <p key={ch.field} className="break-words">{label}: {c.action === "create" ? "" : `${before} → `}<span className="font-medium">{after}</span></p>;
           })}
         </div>
       ))}
       {log.length > SHOWN && (
         <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)} aria-expanded={all}
           data-testid={`config-rule-changes-toggle-${rule.id}`}>
-          {all ? "Ringkas" : `Lihat semua ${log.length} perubahan`}
+          {all ? "Ringkas" : `Lihat semua ${log.length} catatan`}
         </Button>
       )}
     </div>
@@ -46,7 +40,7 @@ function RuleChanges({ rule }) {
 }
 
 export default function RuleHistoryPanel({ items = [], onSelect, currentId, emptyHint }) {
-  const changeCount = items.reduce((n, r) => n + (r.change_log?.length || 0), 0);
+  const changeCount = items.reduce((n, r) => n + (r.change_log || []).filter((c) => c.action !== "create").length, 0);
   return (
     <div className="glass-card p-4 sticky top-4" data-testid="config-rule-history-panel">
       <div className="flex items-center justify-between mb-3">
@@ -64,7 +58,6 @@ export default function RuleHistoryPanel({ items = [], onSelect, currentId, empt
       ) : (
         <ul className="space-y-2" data-testid="config-rule-history-list">
           {items.map((r) => {
-            const status = statusOf(r);
             const isCurrent = r.id === currentId;
             return (
               <li key={r.id}>
@@ -82,12 +75,12 @@ export default function RuleHistoryPanel({ items = [], onSelect, currentId, empt
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-mono text-muted-foreground">v{r.version}</span>
-                        <StatusPill status={status} />
+                        <StatusPill status={ruleStatus(r)} />
                       </div>
                       <p className="text-sm font-medium truncate mt-1">{r.name || r.rule_type}</p>
                       <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                         <Clock className="h-3 w-3" />
-                        {r.effective_from ? fmtDate(r.effective_from) : "sejak awal"} — {r.effective_to ? fmtDate(r.effective_to) : "tanpa batas"}
+                        {effectiveText(r)}
                       </p>
                     </div>
                     {(r.overlaps_with?.length || 0) > 0 && (

@@ -21,6 +21,7 @@ COLL = "service_charge_workdays"
 REVIEW_PERM = "hr.service_charge.calculate"
 STORE_PAGE = "/outlet/workdays"
 _BOOKED = ("posting", "posted", "reversing")
+_RETURNED = dict.fromkeys(("returned_at", "returned_by", "return_reason"), "")       # dihapus saat toko mengirim lagi
 
 
 def lock(period: str, outlet_id: str):
@@ -72,7 +73,8 @@ def _sheet(doc: Optional[dict], staff: list[dict]) -> dict:
             "missing": sum(r["days"] is None for r in rows), "total_days": sum(r["days"] or 0 for r in rows),
             # pernah diisi, sekarang tidak tercatat di toko ini (pindah/keluar) → tidak ikut dibagi, jadi harus terlihat
             "gone": [r.get("employee_name") for k, r in given.items() if k not in here and r.get("days")],
-            "submitted_at": doc.get("submitted_at"), "changes": doc.get("changes") or []}
+            "submitted_at": doc.get("submitted_at"), "changes": doc.get("changes") or [],
+            "returned_at": doc.get("returned_at"), "return_reason": doc.get("return_reason")}
 
 
 async def _find(period: str, outlet_id: str) -> Optional[dict]:
@@ -82,12 +84,13 @@ async def _find(period: str, outlet_id: str) -> Optional[dict]:
 async def get_sheet(period: str, outlet_id: str) -> dict:
     outlet, doc = await _outlet(outlet_id), await _find(period, outlet_id)
     s = _sheet(doc, await _staff(period, [outlet_id]))
-    people = {(doc or {}).get("submitted_by"), *(c.get("by") for c in s["changes"])} - {None}
+    doc = doc or {}
+    people = {doc.get("submitted_by"), doc.get("returned_by"), *(c.get("by") for c in s["changes"])} - {None}
     who = {u["id"]: u.get("full_name") async for u in get_db().users.find(
         {"id": {"$in": list(people)}}, {"_id": 0, "id": 1, "full_name": 1})}
     s["changes"] = [{**c, "by_name": who.get(c.get("by"))} for c in s["changes"]]
     return serialize({"period": period, "outlet_id": outlet_id, "outlet_name": outlet.get("name"), **s,
-                      "submitted_by_name": who.get((doc or {}).get("submitted_by")),
+                      "submitted_by_name": who.get(doc.get("submitted_by")), "returned_by_name": who.get(doc.get("returned_by")),
                       "booked": await _booked(period, outlet_id)})
 
 
@@ -106,7 +109,7 @@ async def summary(period: str, *, outlet_ids: Optional[list[str]] = None) -> lis
     for o in outlets:
         s = _sheet(docs.get(o["id"]), staff.get(o["id"], []))
         out.append({"outlet_id": o["id"], "outlet_name": o.get("name"),
-                    **{k: s[k] for k in ("status", "staff", "missing", "total_days", "submitted_at")}})
+                    **{k: s[k] for k in ("status", "staff", "missing", "total_days", "submitted_at", "return_reason")}})
     return [serialize(r) for r in out]
 
 
@@ -170,6 +173,7 @@ async def save_sheet(period: str, outlet_id: str, rows: list[dict], *, submit: b
         await get_db()[COLL].update_one(
             {"period": period, "outlet_id": outlet_id, "deleted_at": None},
             {"$set": update, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now, "created_by": user["id"]},
+             **({"$unset": _RETURNED} if done and not sent else {}),
              # jejak hanya sesudah dikirim atau bila HR yang mengisi; ketikan toko sebelum mengirim bukan pembetulan
              **({"$push": {"changes": {"$each": changes}}} if changes and (sent or by_hr) else {})}, upsert=True)
     await audit_log(user_id=user["id"], entity_type=COLL, entity_id=f"{period}:{outlet_id}",
@@ -182,6 +186,31 @@ async def save_sheet(period: str, outlet_id: str, rows: list[dict], *, submit: b
                            source_type=COLL, source_id=f"{period}:{outlet_id}", outlet_id=outlet_id, skip={user["id"]})
     if sent and changes and doc.get("submitted_by") not in (None, user["id"]):
         await _tell_store(doc["submitted_by"], where, changes, period, outlet_id)
+    return await get_sheet(period, outlet_id)
+
+
+async def return_sheet(period: str, outlet_id: str, reason: Optional[str], *, user: dict) -> dict:
+    """HR mengembalikan lembar yang sudah dikirim supaya manajer toko membetulkannya. Isiannya tetap; service charge yang
+    memakai lembar ini ditahan sampai dikirim lagi dan dihitung ulang."""
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ValidationError("Alasan wajib diisi (minimal 5 huruf)", field="reason")
+    async with lock(period, outlet_id):
+        sheet = await get_sheet(period, outlet_id)
+        where = f"{period_label(period)} di {sheet['outlet_name']}"
+        if sheet["booked"]:
+            raise ConflictError(f"Service charge {where} sudah dibukukan, jadi hari kerjanya terkunci. Bila keliru, batalkan dulu "
+                                "service charge-nya.", code="WORKDAYS_LOCKED")
+        if sheet["status"] != "submitted":
+            raise ConflictError(f"Hari kerja {where} belum dikirim ke HR, jadi masih bisa diubah manajer toko.",
+                                code="WORKDAYS_NOT_READY")
+        now = _now()
+        await get_db()[COLL].update_one({"period": period, "outlet_id": outlet_id, "deleted_at": None}, {"$set": {
+            "status": "draft", "returned_at": now, "returned_by": user["id"], "return_reason": reason, "updated_at": now}})
+    await audit_log(user_id=user["id"], entity_type=COLL, entity_id=f"{period}:{outlet_id}", action="return", reason=reason)
+    await tell_holders("outlet.manager", title=f"Hari kerja {where} dikembalikan HR", body=f"{reason}. Betulkan, lalu kirim lagi.",
+                       link=f"{STORE_PAGE}?period={period}", source_type=COLL, source_id=f"{period}:{outlet_id}",
+                       outlet_id=outlet_id, skip={user["id"]})
     return await get_sheet(period, outlet_id)
 
 
@@ -218,6 +247,9 @@ async def ready_sheet(period: str, outlet_id: str) -> dict:
 async def recount_reason(sc: dict) -> Optional[str]:
     """Mengapa hitungan service charge ini tidak lagi sesuai hari kerja yang tercatat (None = masih sesuai)."""
     s = await get_sheet(sc["period"], sc["outlet_id"])
+    if s["return_reason"]:
+        return (f"Hari kerja {period_label(sc['period'])} di {s['outlet_name']} dikembalikan ke toko dan belum dikirim lagi. "
+                "Sesudah dikirim, minta HR hitung ulang.")
     now = {r["employee_id"]: r["days"] for r in s["rows"]}
     if s["status"] == "submitted" and now == {a["employee_id"]: a.get("days_worked") for a in sc.get("allocations") or []}:
         return None

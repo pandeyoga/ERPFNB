@@ -14,6 +14,7 @@ const mockRows = {
     account_summary: { user_id: "u2", email: "sari@contoh.com", active: true, via: "akun" } }],
   "/master/outlets": [{ id: "o1", code: "T1", name: "Toko Satu", brand_id: "b1", active: true },
     { id: "o9", code: "T9", name: "Toko Baru", active: true }],
+  "/master/chart-of-accounts": [{ id: "c1", code: "5301", name: "Beban Umum", type: "expense", normal_balance: "Dr", active: true, is_postable: true }],
   "/master/brands": [{ id: "b1", code: "B1", name: "Brand Satu", active: true }],
   "/hr/employee-accounts": [{ id: "u1", name: "Budi", email: "budi@contoh.com", employee: null },
     { id: "u2", name: "Sari", email: "sari@contoh.com", employee: { id: "e2", code: "E2", full_name: "Sari" } }],
@@ -74,6 +75,16 @@ test("karyawan berkasbon: 409 → konfirmasi berisi sisa kasbon, baru dikirim ul
   expect(mockPatch).toHaveBeenCalledTimes(1);                                    // batal → tidak ada yang dikirim lagi
   await simpan();
   expect(mockPatch).toHaveBeenLastCalledWith("/master/employees/e1", { status: "terminated", confirm_open_advance: true });
+});
+
+test("akun yang masih dipakai: pemakainya disebut dulu, baru dinonaktifkan (M-240)", async () => {
+  mockPatch.mockRejectedValueOnce({ response: { data: { errors: [{ code: "ACCOUNT_IN_USE", message: "dipakai: kategori kas kecil (ATK)" }] } } });
+  mockConfirm.mockResolvedValueOnce(true);
+  await buka("chart-of-accounts", "c1");
+  fireEvent.click(screen.getByTestId("master-field-active"));
+  await simpan();
+  expect(mockConfirm.mock.calls[0][0]).toMatchObject({ title: "Akun masih dipakai", description: "dipakai: kategori kas kecil (ATK)" });
+  expect(mockPatch).toHaveBeenLastCalledWith("/master/chart-of-accounts/c1", expect.objectContaining({ active: false, confirm_in_use: true }));
 });
 
 test("toko: tanpa brand ditandai, brand wajib dipilih, pemilih toko dimuat ulang sesudah simpan", async () => {

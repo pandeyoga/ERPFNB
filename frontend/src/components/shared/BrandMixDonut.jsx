@@ -7,7 +7,7 @@
  */
 import { useState } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_COLORS = [
@@ -77,7 +77,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
                     </div>
                     <div className="flex items-center justify-between gap-4">
                       <span className="text-muted-foreground">Share:</span>
-                      <span className="font-semibold tabular-nums">{(data.share_pct ?? 0).toFixed(1)}%</span>
+                      <span className="font-semibold tabular-nums">{fmtPct(data.share_pct ?? 0)}</span>
                     </div>
                   </div>
                 );
@@ -90,7 +90,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
             {focused ? focused.name : "Total"}
           </div>
           <div className="text-sm font-bold tabular-nums">
-            {focused ? `${focused.share_pct?.toFixed?.(1) ?? "0"}%` : fmtRp(grandTotal)}
+            {focused ? fmtPct(focused.share_pct ?? 0) : fmtRp(grandTotal)}
           </div>
           {focused && (
             <div className="text-xs text-muted-foreground tabular-nums">{fmtRp(focused.value)}</div>
@@ -116,7 +116,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
             />
             <span className="flex-1 min-w-0 break-words leading-tight font-medium">{s.name}</span>
             <span className="text-muted-foreground tabular-nums shrink-0">
-              {(s.share_pct ?? 0).toFixed(1)}%
+              {fmtPct(s.share_pct ?? 0)}
             </span>
           </button>
         ))}

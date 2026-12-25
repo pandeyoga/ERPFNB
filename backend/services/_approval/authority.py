@@ -31,6 +31,11 @@ PENDING_STATUSES = ("submitted", "awaiting_approval", "pending_approval")
 _AMOUNT_LIMITED = {"cash_voucher": "total", "fund_transfer": "amount", "credit_note": "total"}
 
 
+# Kasbon orang yang sendiri memutus kasbon (manajer HR) boleh diputus pemilik, dan hanya itu (keputusan pemilik 2026-12-25):
+# `hr.advance.approve` juga membuka payroll dan kasbon semua karyawan, jadi bukan izin itu yang diberikan.
+APPROVER_ADVANCE_PERM = "executive.advance.approve"
+
+
 def pending_statuses(entity_type: str) -> tuple[str, ...]:
     return ENTITY_PENDING.get(entity_type, PENDING_STATUSES)
 
@@ -129,6 +134,8 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
         denied = None if ok else {"code": "APPROVAL_PERM_MISSING", "reason": _step_message(step, base["step_label"])}
     else:
         denied = await _denied_by_type(entity_type, entity, user, ctx)
+    if denied and entity_type == "employee_advance" and APPROVER_ADVANCE_PERM in ctx["perms"] and await approver_borrows(entity):
+        denied = None
     if denied:
         return _verdict(**base, **denied)
 
@@ -154,6 +161,16 @@ async def _own_advance(entity: dict, user: dict) -> bool:
     """Kasbon milik pemutusnya sendiri, juga bila yang membuatkan pengajuannya orang lain (M-357)."""
     from services._hr.request_notices import account_of
     return await account_of(entity) == user["id"]
+
+
+async def approver_borrows(entity: dict) -> bool:
+    """Kasbon milik orang yang izinnya sendiri menyetujui kasbon karyawan lain."""
+    from services._approval.queue import default_required_perms, holds_required
+    from services._hr.request_notices import account_of
+    uid = await account_of(entity)
+    owner = uid and await get_db().users.find_one({"id": uid, "deleted_at": None}, {"_id": 0, "id": 1, "role_ids": 1})
+    return bool(owner) and holds_required("employee_advance", await get_user_permissions(owner),
+                                          default_required_perms("employee_advance"))
 
 
 def _step_message(step: dict, label: str) -> str:

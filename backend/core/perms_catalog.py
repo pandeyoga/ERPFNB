@@ -173,6 +173,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "admin.master_data.manage", "category": "Admin", "label": "Manage master data"},
     {"code": "admin.master_data.bulk_import", "category": "Admin", "label": "Bulk import"},
     {"code": "admin.business_rules.manage", "category": "Admin", "label": "Business rules"},
+    {"code": "admin.control_limits.manage", "category": "Admin", "label": "Control limits"},
     {"code": "admin.workflow.manage", "category": "Admin", "label": "Workflows"},
     {"code": "admin.number_series.manage", "category": "Admin", "label": "Number series"},
     {"code": "admin.audit_log.read", "category": "Admin", "label": "Audit log read"},
@@ -303,6 +304,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "executive.budget.approve", "category": "Executive", "label": "Approve executive-level budget"},
     {"code": "executive.document.approve", "category": "Executive", "label": "Setujui dokumen di tahap Executive / GM"},
     {"code": "executive.document.approve_owner", "category": "Executive", "label": "Setujui dokumen di tahap Owner"},
+    {"code": "executive.advance.approve", "category": "Executive", "label": "Setujui kasbon manajer HR"},
     {"code": "executive.view",           "category": "Executive", "label": "View executive portal"},
 
     # ── Missing HR permissions ──

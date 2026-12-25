@@ -559,7 +559,7 @@ async def _commit_opname(b: dict, rows: list[dict], user: dict) -> dict:
         sess = await inventory_service.start_opname({"outlet_id": oid, "notes": f"Impor hasil hitung ({b.get('filename')})"}, user=user)
         await inventory_service.update_opname_lines(sess["id"], [{"item_id": r["item_id"], "counted_qty": r["counted_qty"]} for r in ls], user=user)
         sessions.append({"id": sess["id"], "doc_no": sess.get("doc_no"), "outlet_id": oid, "item": len(ls)})
-    return {"sesi_opname": sessions, "catatan": "Sesi opname berstatus berjalan — periksa & submit di Stock Opname.",
+    return {"sesi_opname": sessions, "catatan": "Sesi opname berstatus berjalan untuk bulan ini. Periksa periode dan hitungannya, lalu ajukan di Stock Opname.",
             "created": {"opname_sessions": [s["id"] for s in sessions]}}
 
 

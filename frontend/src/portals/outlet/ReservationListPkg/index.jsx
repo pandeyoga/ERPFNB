@@ -32,7 +32,7 @@ import { STATUS_CONFIG, SOURCE_LABELS, DEPOSIT_CONFIG, cancelDescription, fmtRp,
 import StatusBadge from "./StatusBadge";
 import DepositPanel from "./DepositPanel";
 import RescheduleDialog from "./RescheduleDialog";
-import GuestMessage, { guestMessageToast } from "./GuestMessage";
+import GuestMessage, { GuestMessageFlag, toastStatusChanged, toastWithGuestMessage } from "./GuestMessage";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { todayJakartaISO } from "@/lib/format";
@@ -125,7 +125,7 @@ export default function ReservationList() {
     setStatusLoading(true);
     try {
       const { data } = await api.post(`/reservations/${id}/status`, { status, reason });
-      toast.success(`Status → ${STATUS_CONFIG[status]?.label}`, guestMessageToast(data?.data));
+      toastStatusChanged(`Status → ${STATUS_CONFIG[status]?.label}`, status, data?.data);
       load();
       if (selected?.id === id) {
         const r = await api.get(`/reservations/${id}`);
@@ -173,11 +173,19 @@ export default function ReservationList() {
     setReservations(rs => rs.map(r => r.id === updated.id ? updated : r));
   };
 
-  const handleDelete = async (id) => {
-    if (!(await confirmDialog("Hapus reservasi ini permanen? Reservasi dengan DP yang sudah dibayar tidak bisa dihapus: kembalikan DP-nya dulu, atau nyatakan hangus."))) return;
+  const handleDelete = async (r) => {
+    // Sama dengan aturan server: tamu yang reservasinya masih berjalan dikabari batal
+    const waiting = ["pending", "waitlist", "confirmed", "rescheduled"].includes(r.status) && r.reservation_date >= today;
+    const ok = await confirmDialog({
+      title: "Hapus reservasi ini permanen?",
+      description: `${!waiting ? "" : waOff ? `WhatsApp belum aktif, jadi hubungi ${r.customer_name || "tamunya"} langsung di ${r.customer_phone}. `
+        : `${r.customer_name || "Tamu"} akan dikabari lewat WhatsApp bahwa reservasinya dibatalkan. `}Reservasi dengan DP yang sudah dibayar tidak bisa dihapus: kembalikan DP-nya dulu, atau nyatakan hangus.`,
+      confirmText: "Ya, Hapus", cancelText: "Kembali", destructive: true,
+    });
+    if (!ok) return;
     try {
-      await api.delete(`/reservations/${id}`);
-      toast.success("Reservasi dihapus");
+      const { data } = await api.delete(`/reservations/${r.id}`);
+      toastWithGuestMessage("Reservasi dihapus", { customer_phone: r.customer_phone, guest_message: data?.data?.guest_message });
       setDetailOpen(false);
       load();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menghapus"); }
@@ -332,7 +340,7 @@ export default function ReservationList() {
                 ) : <span className="text-xs text-muted-foreground">—</span>;
               } },
             { key: "status", label: "Status",
-              render: (r) => <StatusBadge status={r.status} /> },
+              render: (r) => <div><StatusBadge status={r.status} /><GuestMessageFlag reservation={r} today={today} /></div> },
           ]}
           rowAction={(r) => (
             <DropdownMenu>
@@ -393,7 +401,7 @@ export default function ReservationList() {
                     <XCircle className="h-4 w-4 mr-2" /> Batalkan
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem className="text-destructive" onClick={() => handleDelete(r.id)}>
+                <DropdownMenuItem className="text-destructive" onClick={() => handleDelete(r)}>
                   <Trash2 className="h-4 w-4 mr-2" /> Hapus Permanen
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -533,7 +541,7 @@ export default function ReservationList() {
             <DepositPanel reservation={selected} onUpdated={handleDetailUpdate} />
 
             <DialogFooter className="gap-2 sm:justify-between">
-              <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={() => handleDelete(selected.id)} data-testid="btn-delete-reservation">
+              <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={() => handleDelete(selected)} data-testid="btn-delete-reservation">
                 <Trash2 className="h-4 w-4" /> Hapus
               </Button>
               <div className="flex gap-2">

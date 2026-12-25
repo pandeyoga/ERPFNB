@@ -183,7 +183,7 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
                     "rule_type": "pct_of_sales", "rule_data": {"pct": 0.02}, "employee_ids": [f"e-{toko}"]})
                 r = await kirim("/api/hr/incentive-runs/calculate", satu, {"scheme_id": skema["id"], "period": bulan})
                 await kirim(f"/api/hr/incentive-runs/{r['id']}/approve", dua)
-                return await kirim(f"/api/hr/incentive-runs/{r['id']}/post", tiga)
+                return await kirim(f"/api/hr/incentive-runs/{r['id']}/post", tiga, {"confirm_incomplete": True})
 
             # penjualan yang dibayar transfer, dengan service charge
             trf = await kirim("/api/master/payment-methods", satu, {"code": "TRF", "name": "Transfer", "type": "transfer"})
@@ -355,7 +355,7 @@ def test_m462_daftar_validasi_terbaru_dulu_dan_bisa_disaring(db):
         async with client() as c:
             for hari in ("2026-12-10", "2026-12-12", "2026-12-11"):
                 for h, outlet in ((o["toko"], "o-1"), (toko2, "o-2")):
-                    ds = await _draf(c, h, db, 50_000, day=hari, outlet=outlet)
+                    ds = await _draf(c, h, db, 90_000 if (hari, outlet) == ("2026-12-11", "o-2") else 50_000, day=hari, outlet=outlet)
                     await _ajukan(c, h, ds["id"])
                     if hari != "2026-12-10" or outlet == "o-1":
                         await _sah(c, o["fin"], ds["id"])
@@ -368,11 +368,15 @@ def test_m462_daftar_validasi_terbaru_dulu_dan_bisa_disaring(db):
                 return [(d["sales_date"][-2:], d["outlet_id"]) for d in r.json()["data"]], r.json()["meta"]["total"]
             return (await daftar(status="validated"), await daftar(status="submitted"),
                     await daftar(status="validated", date_from="2026-12-11", date_to="2026-12-11", outlet_id="o-2"),
+                    await daftar(status="validated", sort_by="sales_date", sort_dir="asc", per_page=2),
+                    await daftar(status="validated", sort_by="grand_total", sort_dir="desc", per_page=1),
                     (await c.get("/api/finance/validation-queue", headers=o["fin"], params={"date_from": "kemarin"})).status_code)
-    sah, tunggu, saring, salah = run(go())
+    sah, tunggu, saring, urut_tanggal, urut_nominal, salah = run(go())
     assert sah == ([("12", "o-1"), ("12", "o-2"), ("11", "o-1"), ("11", "o-2"), ("10", "o-1")], 5)
     assert tunggu == ([("10", "o-2"), ("13", "o-2")], 2)
     assert saring == ([("11", "o-2")], 1) and salah == 422
+    # uji C R12: urutan dari judul kolom berlaku untuk seluruh daftar, bukan hanya halaman yang sedang tampil
+    assert urut_tanggal == ([("10", "o-1"), ("11", "o-1")], 5) and urut_nominal == ([("11", "o-2")], 5)
 
 
 def test_m462_hari_tanpa_penjualan_bisa_dibuka_kembali(db):
