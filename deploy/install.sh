@@ -406,14 +406,27 @@ replset_upgrade_prepare() {
 step "Build & menjalankan aplikasi (pertama kali ±5–15 menit)"
 docker compose build --pull
 replset_upgrade_prepare
-docker compose up -d --remove-orphans
+docker compose up -d --remove-orphans backend      # mongo ikut; web menyusul sesudah backend benar-benar menjawab
 backend_ok() { docker compose exec -T backend python -c \
   "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=4).status == 200 else 1)" >/dev/null 2>&1; }
+# Sesudah naik versi, backend menyesuaikan data lama sebelum melayani (±3,5 menit di VPS 2 core, 25 Des 2026): ditunggu
+# sampai 30 menit. Backend yang mati berulang = galat sungguhan → berhenti segera dan tampilkan log-nya.
+backend_restarts() { docker inspect -f '{{.RestartCount}}' "$(docker compose ps -aq backend)" 2>/dev/null || echo 0; }
 wait_backend() {
-  for _ in $(seq 1 60); do backend_ok && return 0; sleep 5; done
-  docker compose logs --tail=60 backend; die "Backend tidak sehat dalam 5 menit"
+  local start=$SECONDS before next=1 min
+  before="$(backend_restarts)"
+  until backend_ok; do
+    if [ $(($(backend_restarts) - before)) -ge 2 ]; then
+      docker compose logs --tail=60 backend; die "Backend berhenti karena galat saat menyala (log di atas). Data tidak dihapus."
+    fi
+    min=$(((SECONDS - start) / 60))
+    [ "$min" -lt 30 ] || { docker compose logs --tail=60 backend; die "Backend belum menjawab dalam 30 menit"; }
+    if [ "$min" -ge "$next" ]; then info "Masih menyiapkan data ($min menit) — wajar sesudah naik versi, biarkan berjalan"; next=$((min + 1)); fi
+    sleep 5
+  done
 }
 wait_backend
+docker compose up -d --remove-orphans
 ok "MongoDB, backend & web berjalan"
 rs_state="$(mongo_admin 'const h = db.hello(); print((h.setName || "standalone") + " " + (h.isWritablePrimary ? "primary" : "bukan-primary"))' || true)"
 if [ "$rs_state" = "rs0 primary" ]; then

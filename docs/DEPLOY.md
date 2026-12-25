@@ -189,6 +189,8 @@ Sekali saja, otomatis saat update dengan `install.sh`:
    `/var/backups/fnb-erp/pre-replset-<waktu>.archive.gz` (gagal = berhenti, tidak ada yang diubah, backend jalan lagi) →
    container mongo dibuat ulang dengan `--replSet rs0` (data tetap di volume `mongo_data`) → healthcheck menjalankan
    `rs.initiate` → backend start. Akhir: "MongoDB replica set rs0 aktif … Upgrade ke replica set selesai — data tetap".
+   Sesudah lompatan beberapa versi, backend menyesuaikan data lama dulu sebelum menjawab. Script menunggu sampai 30 menit dan
+   menulis "Masih menyiapkan data"; biarkan berjalan. Bila backend mati karena galat, script berhenti dan menampilkan log-nya.
 3. Cek: `curl -s https://erp.contoh.com/api/health` → `"db_transactions": true`; login & buka beberapa transaksi.
 
 Tanpa `install.sh` (deploy manual §2/§4):
