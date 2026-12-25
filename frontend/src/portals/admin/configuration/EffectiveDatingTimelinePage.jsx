@@ -161,10 +161,11 @@ export default function EffectiveDatingTimelinePage() {
 function TimelineAxis({ axis }) {
   return (
     <div className="relative" aria-hidden>
-      <div className="grid pl-44 mb-1" style={{ gridTemplateColumns: `repeat(${axis.length}, 1fr)` }}>
-        {axis.map((m) => (
-          <div key={monthKey(m)} className="text-xs text-muted-foreground text-center border-l border-border/30 first:border-0 px-1">
-            {m.toLocaleDateString("id-ID", { month: "short", year: "2-digit" })}
+      {/* HP: label di atas batangnya dan nama bulan tiap tiga bulan, supaya kolomnya tetap sejajar dengan garis */}
+      <div className="grid sm:pl-[11.75rem] mb-1" style={{ gridTemplateColumns: `repeat(${axis.length}, minmax(0, 1fr))` }}>
+        {axis.map((m, i) => (
+          <div key={monthKey(m)} className="text-xs text-muted-foreground sm:text-center whitespace-nowrap border-l border-border/30 first:border-0 sm:px-1">
+            <span className={cn(i % 3 !== 0 && "hidden sm:inline")}>{m.toLocaleDateString("id-ID", { month: "short", year: "2-digit" })}</span>
           </div>
         ))}
       </div>
@@ -184,12 +185,12 @@ function TimelineRow({ ruleType, items, axis }) {
 
   return (
     <div className="py-3 border-t border-border/40 first:border-0">
-      <div className="flex items-center gap-3">
-        <div className="w-44 shrink-0">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <div className="sm:w-44 shrink-0">
           <p className="text-sm font-medium">{RULE_LABELS[ruleType] || ruleType}</p>
           <p className="text-xs text-muted-foreground">{items.length} versi</p>
         </div>
-        <div className="flex-1 relative h-12 rounded-md bg-foreground/[0.02] border border-border/30 overflow-hidden">
+        <div className="w-full sm:flex-1 relative h-12 rounded-md bg-foreground/[0.02] border border-border/30 overflow-hidden">
           <div
             className="absolute top-0 bottom-0 w-px bg-foreground/40 z-10"
             style={{ left: `${todayPos}%` }}

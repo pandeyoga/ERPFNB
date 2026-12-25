@@ -40,7 +40,7 @@ export default function EffectiveNow({ ruleType, now, noRuleText }) {
           <ul className="space-y-2 text-sm">
             {now.looser_below.map((b) => (
               <li key={`${b.scope_type}:${b.scope_id}`} data-testid={`looser-${b.scope_id}`}>
-                <Link className="font-medium underline underline-offset-2" to={`${pathname}?scope_type=${b.scope_type}&scope_id=${encodeURIComponent(b.scope_id)}`}>{b.scope_name}</Link>
+                <Link className="font-medium underline underline-offset-2" to={`${pathname}?scope_type=${b.scope_type}&scope_id=${encodeURIComponent(b.scope_id)}`}>{sourceName(b)}</Link>
                 {b.fields.map((f) => (
                   <p key={f.field} className="text-xs text-muted-foreground">
                     {label(f)}: <span className={`font-medium ${LOOSER}`}>{text(f, "value")}</span>, sedangkan {sourceName(f.above_source)} {text(f, "above")}

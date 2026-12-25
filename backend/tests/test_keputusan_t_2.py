@@ -664,3 +664,27 @@ def test_m382_kalimat_anomali_menyebut_jendela_hari_yang_dipakai(db):
                                        **dual("grand_total", 0)})
     event = run(go())
     assert "Rata-rata 7 hari sebelumnya" in event["message"] and "14" not in event["message"].split("Rata-rata")[1][:12]
+
+
+def test_m382_aturan_kas_ap_yang_mulai_di_tengah_bulan_berlaku_bulan_itu(db, monkeypatch):
+    """Uji layar S8: aturan mulai hari ini sudah dipakai pindai bulan berjalan; bulan lalu tetap memakai aturannya sendiri."""
+    from core.clock import period_now, shift_period, today_str
+    from services._anomaly import batch
+    dipakai = []
+
+    async def rekam(*, thresholds, **_):
+        dipakai.append(thresholds["enabled"])
+        return {"severity": "none"}
+    monkeypatch.setattr(batch, "detect_ap_cash_spike", rekam)
+    monkeypatch.setattr(batch, "_today_iso", lambda: today_str())
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            r = await _buat(c, a, {"ap_cash_spike": {"enabled": False}}, jenis="anomaly_threshold_policy", effective_from=today_str())
+            assert r.status_code == 200, r.text
+        await batch.scan_ap_cash()
+        await batch.scan_ap_cash(period=shift_period(period_now(), -1))
+    run(go())
+    n = len(dipakai) // 2
+    assert n and dipakai == [False] * n + [True] * n

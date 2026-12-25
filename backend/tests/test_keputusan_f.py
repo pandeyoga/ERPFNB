@@ -519,3 +519,13 @@ def test_held_money_goes_to_the_store_manager_and_finance_once_a_day(db, app):  
         r = await _get(app, "/api/finance/cash/position", _u("mgr1"))
         assert r.status_code == 403
     run(go())
+
+
+def test_m005_kas_kecil_yang_diketik_tidak_disebut_menurut_bank():
+    """Uji layar R2: "Menurut bank" hanya dari rekening bank; kas kecil toko angkanya ketikan."""
+    from services._finance.cash_balances import bank_summary
+    rows = [{"key": "bca", "name": "BCA", "type": "bank"}, {"key": "pc", "name": "Petty Cash", "type": "petty_cash"}]
+    banks = {"bca": {"balance": 650_000, "date": "2026-12-22", "difference": 0}, "pc": {"balance": 1_000_000, "date": None, "difference": 900_000}}
+    s = bank_summary(rows, banks)
+    assert (s["balance"], s["differs"], s["missing"]) == (650_000, 0, 0)
+    assert s["text"] == "Menurut bank Rp 650.000 per 22 Des 2026. Sama dengan pembukuan."
