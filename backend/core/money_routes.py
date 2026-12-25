@@ -80,6 +80,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     # ── penjualan → jurnal ──
     ("POST", "/api/outlet/daily-sales/{id_}/validate", "sales"),
     ("POST", "/api/outlet/daily-sales/{id_}/reopen", "sales"),
+    ("POST", "/api/outlet/daily-close/cash-count", "sales"),
     ("POST", "/api/imports/{batch_id}/commit", "sales"),
     ("POST", "/api/imports/{batch_id}/rollback", "sales"),
     # ── payroll, kasbon, reimbursement, service charge, insentif ──

@@ -6,6 +6,7 @@ Checklist:
   2. Petty Cash transactions for the day are decided (none awaiting approval); balance not negative
   3. KDO/BDO/FDO orders (if any) have been submitted or cancelled (no drafts left for the day)
   4. Deposit slip attachment present — kecuali hari yang penjualannya tervalidasi "tidak ada penjualan"
+  5. Uang tunai di laci sudah dihitung; selisihnya beralasan (`cash_count_service`, M-228)
 
 The service computes status idempotently from existing data + records the
 close event in `daily_close_records` with notification to finance.
@@ -20,7 +21,7 @@ from core.clock import date_label, local_date_str
 from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents, to_cents
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from services import notification_service, outlet_reads, outlet_service, procurement_reads, upload_service
+from services import cash_count_service, notification_service, outlet_reads, outlet_service, procurement_reads, upload_service
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now_iso
 from utils.rupiah import rp
@@ -133,11 +134,14 @@ async def get_status(outlet_id: str, date_str: str, *, user: dict,
     orders = await _daily_orders_check(outlet_id, date_str)
     deposit = await _deposit_slip_check(outlet_id, date_str, deposit_slip_attachment_id, no_sales=bool(sales.get("no_sales")))
 
+    laci = await cash_count_service.state(outlet_id, date_str, await outlet_reads.get_sales(outlet=outlet_id, on=date_str))
+
     items = [
         {"key": "sales", "title": "Daily Sales tervalidasi", **sales},
         {"key": "petty_cash", "title": "Petty Cash beres", **pc},
         {"key": "kdo_bdo", "title": "Pesanan dapur, bar, dan floor beres", **orders},
         {"key": "deposit_slip", "title": "Slip setoran bank terlampir" if deposit["required"] else "Slip setoran bank", **deposit},
+        {"key": "cash_count", "title": "Uang tunai di laci dihitung", **laci},
     ]
     overall_ok = all(it.get("ok") for it in items)
     rec = await db.daily_close_records.find_one({
@@ -177,6 +181,17 @@ async def close_summary(outlet_id: str, date_str: str) -> Optional[dict]:
         {"outlet_id": outlet_id, "close_date": date_str, "deleted_at": None, "status": {"$ne": "reopened"}},
         {"_id": 0, "status": 1, "closed_at": 1, "closed_by_name": 1, "notes": 1, "deposit_slip_url": 1, "deposit_slip_filename": 1})
     return serialize(rec) if rec else None
+
+
+async def cash_count_of(sales: dict) -> Optional[dict]:
+    """Hitungan uang laci untuk rincian penjualan: yang dibekukan saat hari ditutup, atau keadaan sekarang bila belum ditutup.
+    None = belum/tidak dihitung."""
+    where = {"outlet_id": sales.get("outlet_id"), "close_date": sales.get("sales_date"), "deleted_at": None, "status": {"$ne": "reopened"}}
+    rec = await get_db().daily_close_records.find_one(where)
+    if rec:
+        frozen = cash_count_service.view(rec)
+        return frozen and {**frozen, "history": sales.get("cash_count_history") or []}
+    return (await cash_count_service.state(sales.get("outlet_id"), sales.get("sales_date"), sales))["count"]
 
 
 async def list_records(
@@ -288,6 +303,7 @@ async def submit(
         "sales_id": status["items"][0].get("sales_id"),
         **dual("sales_total", to_cents(status["items"][0].get("grand_total", 0))),
         **dual("petty_cash_balance", to_cents(status["items"][1].get("balance", 0))),
+        **cash_count_service.snapshot(status["items"][-1].get("count")),
         **money_mark("daily_close_records"),
         "deposit_slip_attachment_id": deposit_slip_attachment_id or None,
         "deposit_slip_url": att.get("url"),
@@ -331,6 +347,7 @@ async def submit(
     try:
         finance_users = await _users_with_perm("finance.sales.validate")
         outlet_name = await _outlet_name(outlet_id)
+        cash_line = f" Uang laci {cash_count_service.difference_text(doc['cash_difference_sen'])}." if "cash_difference_sen" in doc else ""
         for fu in finance_users:
             await notification_service.push(
                 user_id=fu["id"],
@@ -338,7 +355,7 @@ async def submit(
                 title=f"Daily Close: {outlet_name} ({date_label(date_str)})",
                 body=(
                     f"Sales {rp(doc['sales_total'])} — PC {rp(doc['petty_cash_balance'])}."
-                    .replace(",", ".") +
+                    .replace(",", ".") + cash_line +
                     (" Slip setoran terlampir." if deposit_slip_attachment_id else f" {NO_SALES_SLIP}.")
                 ),
                 # Finance tidak punya menu Outlet: tautan ke rincian penjualan hari itu di Sales Validation (slip tampil di sana)

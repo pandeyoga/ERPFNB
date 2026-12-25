@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
+import { cashDiffNote } from "@/components/shared/CashCountSummary";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
 import { REOPEN_PERM, isReopened, reopenSales, salesPillStatus } from "@/components/shared/salesReopen";
@@ -161,6 +162,9 @@ export default function ValidationQueue() {
                   <div>{ds.outlet_name}</div>
                   {ds.status === "rejected" && ds.rejected_reason && (
                     <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>{isReopened(ds) ? "Dibuka kembali: " : "Alasan: "}{ds.rejected_reason}</div>
+                  )}
+                  {cashDiffNote(ds) && (
+                    <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-cash-${ds.id}`}>{cashDiffNote(ds)}</div>
                   )}
                   {ds.no_sales && (
                     <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-no-sales-${ds.id}`}>Tidak ada penjualan: {ds.no_sales_reason}</div>

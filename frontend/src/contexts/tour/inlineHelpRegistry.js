@@ -169,7 +169,7 @@ export const inlineHelpRegistry = {
   },
   "outlet-eod-submit": {
     title: "Tutup Hari",
-    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
+    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• **Uang tunai di laci** sudah dihitung. Angka pembandingnya tampil sesudah hitungan disimpan, dan selisih wajib diberi alasan\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
   },
   "petty-cash-purpose": {
     title: "Kategori Petty Cash",
@@ -181,7 +181,7 @@ export const inlineHelpRegistry = {
   },
   "end-of-day-flow": {
     title: "Alur End-of-Day",
-    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — submit laporan penutupan\n\nSemua langkah harus diisi sebelum submit.",
+    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — hitung uang laci, unggah slip setoran, lalu tutup hari\n\nSemua langkah harus diisi sebelum submit.",
   },
 
   // ===================== HR =====================

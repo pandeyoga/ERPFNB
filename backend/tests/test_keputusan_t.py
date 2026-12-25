@@ -9,7 +9,7 @@ import pytest
 from core.clock import today_str
 from tests.inprocess_api import client, fresh_db, make_user, run
 from tests.race import race, yield_db_ops
-from tests.test_uat_a import PNG, TOKO, _draf, _pesan
+from tests.test_uat_a import PNG, TOKO, _draf, _hitung, _pesan
 
 FM = ["finance.sales.validate", "finance.sales.reopen", "finance.journal_entry.read"]
 MANAJER = [*TOKO, "outlet.daily_close.execute"]
@@ -86,6 +86,7 @@ def test_m462_dibuka_dibalik_diisi_ulang_lalu_disahkan_orang_lain(db):
         penyetuju_toko = await make_user(db, [*MANAJER, "finance.sales.validate"], outlet_ids=["o-1"], uid="u-dobel")
         async with client() as c:
             sid = await _tervalidasi(c, db, o)
+            assert (await _hitung(c, o["toko"], 100_000, day=today_str())).status_code == 200
             r = await c.post("/api/outlet/daily-close/submit", headers=o["toko"], json={
                 "outlet_id": "o-1", "date": today_str(), "deposit_slip_attachment_id": await _slip(c, o["toko"])})
             assert r.status_code == 200, r.text
@@ -286,3 +287,202 @@ def test_m462_izin_sampai_ke_instalasi_baru_dan_lama(db):
     assert katalog and baru == ["FINANCE_MANAGER"]
     assert kode in lama["permissions"] and kode in lama["default_permissions"]
     assert kode not in dicabut["permissions"]
+
+
+# ───────────────────────────── M-228 ─────────────────────────────
+
+async def _laci(c, h, day=None) -> dict:
+    r = await c.get("/api/outlet/daily-close/status", headers=h, params={"outlet_id": "o-1", "date": day or today_str()})
+    assert r.status_code == 200, r.text
+    return next(i for i in r.json()["data"]["items"] if i["key"] == "cash_count")
+
+
+async def _tutup(c, h):
+    return await c.post("/api/outlet/daily-close/submit", headers=h, json={
+        "outlet_id": "o-1", "date": today_str(), "deposit_slip_attachment_id": await _slip(c, h)})
+
+
+def test_m228_cocok_lalu_hari_ditutup(db):
+    async def go():
+        o = await _orang(db)
+        async with client() as c:
+            belum = await _laci(c, o["toko"])                              # penjualan belum diajukan
+            dini = await _hitung(c, o["toko"], 100_000, day=today_str())
+            sid = await _tervalidasi(c, db, o)
+            siap = await _laci(c, o["toko"])
+            tanpa = await _tutup(c, o["toko"])                             # hari tidak bisa ditutup tanpa hitungan
+            r = await _hitung(c, o["toko"], 100_000, day=today_str())
+            tutup = await _tutup(c, o["toko"])
+            beku = await _hitung(c, o["toko"], 90_000, day=today_str(), alasan="Terlambat")
+            riwayat = (await c.get("/api/outlet/daily-close", headers=o["toko"], params={"outlet_id": "o-1"})).json()["data"]
+            rinci = (await c.get(f"/api/outlet/daily-sales/{sid}", headers=o["fin"])).json()["data"]
+        kabar = await db.notifications.count_documents({"user_id": "u-fin", "title": {"$regex": "Selisih"}})
+        return belum, dini, siap, tanpa, r, tutup, beku, riwayat, rinci, kabar, await db.daily_close_records.find_one({})
+    belum, dini, siap, tanpa, r, tutup, beku, riwayat, rinci, kabar, rec = run(go())
+    assert (belum["ok"], belum["status"], belum["count"]) == (False, "not_ready", None) and dini.status_code == 400
+    # pembanding tidak dikirim server sebelum hitungan diisi, supaya tidak disalin
+    assert (siap["ok"], siap["status"], siap["count"]) == (False, "not_counted", None) and "100.000" not in str(siap)
+    assert tanpa.status_code == 400 and "Uang tunai di laci" in _pesan(tanpa)
+    d = r.json()["data"]
+    assert d["ok"] is True and (d["count"]["counted"], d["count"]["expected"], d["count"]["difference"]) == (100_000, 100_000, 0)
+    assert tutup.status_code == 200, tutup.text
+    assert beku.status_code == 400                                         # hari yang sudah ditutup tidak bisa dihitung ulang
+    assert (rec["cash_counted_sen"], rec["cash_expected_sen"], rec["cash_difference_sen"]) == (10_000_000, 10_000_000, 0)
+    assert rec["cash_counts"][0]["counted_cash_sen"] == 10_000_000
+    assert riwayat[0]["cash_counted"] == 100_000 and riwayat[0]["cash_difference"] == 0
+    assert rinci["cash_count"]["counted"] == 100_000 and rinci["cash_count"]["difference"] == 0 and kabar == 0
+
+
+@pytest.mark.parametrize("nominal,kata", [(99_999, "kurang Rp 1"), (100_001, "lebih Rp 1")])
+def test_m228_selisih_sekecil_apa_pun_wajib_beralasan(db, nominal, kata):
+    async def go():
+        o = await _orang(db)
+        await make_user(db, ["finance.sales.validate"], outlet_ids=["o-2"], uid="u-fin2")
+        async with client() as c:
+            sid = await _tervalidasi(c, db, o)
+            tanpa = (await _hitung(c, o["toko"], nominal, day=today_str())).json()["data"]
+            ditolak = await _tutup(c, o["toko"])
+            sebelum = await db.notifications.count_documents({"title": {"$regex": "Selisih uang laci"}})
+            kosong = (await _hitung(c, o["toko"], nominal, day=today_str(), alasan="   ")).json()["data"]
+            isi = (await _hitung(c, o["toko"], nominal, day=today_str(), alasan="Kembalian salah")).json()["data"]
+            tutup = await _tutup(c, o["toko"])
+            rinci = (await c.get(f"/api/outlet/daily-sales/{sid}", headers=o["fin"])).json()["data"]
+        kabar = [n async for n in db.notifications.find({"title": {"$regex": "Selisih uang laci"}})]
+        je = await db.journal_entries.count_documents({})
+        return tanpa, ditolak, sebelum, kosong, isi, tutup, rinci, kabar, je, sid
+    tanpa, ditolak, sebelum, kosong, isi, tutup, rinci, kabar, je, sid = run(go())
+    assert (tanpa["ok"], tanpa["status"]) == (False, "needs_reason") and kata in tanpa["label"]
+    assert ditolak.status_code == 400 and sebelum == 0
+    assert kosong["ok"] is False and isi["ok"] is True and isi["count"]["times"] == 1        # menambah alasan ≠ menghitung ulang
+    assert tutup.status_code == 200, tutup.text
+    laci = rinci["cash_count"]
+    assert (laci["difference"], laci["reason"], laci["counted_by_name"]) == (nominal - 100_000, "Kembalian salah", "u-toko")
+    penerima = {n["user_id"] for n in kabar}
+    assert "u-fin" in penerima and not {"u-fin2", "u-toko"} & penerima
+    k = next(n for n in kabar if n["user_id"] == "u-fin")
+    assert kata in k["body"] and "Kembalian salah" in k["body"] and sid in k["link"]
+    assert je == 1                                                                          # hanya jurnal penjualan
+
+
+def test_m228_hitungan_pertama_tetap_terlihat_dan_alasan_lama_tidak_berlaku_untuk_selisih_baru(db):
+    async def go():
+        o = await _orang(db)
+        async with client() as c:
+            sid = await _tervalidasi(c, db, o)
+            await _hitung(c, o["toko"], 80_000, day=today_str(), alasan="Belum ketemu")
+            ulang = (await _hitung(c, o["toko"], 95_000, day=today_str())).json()["data"]
+            akhir = (await _hitung(c, o["toko"], 100_000, day=today_str())).json()["data"]
+            rinci = (await c.get(f"/api/outlet/daily-sales/{sid}", headers=o["fin"])).json()["data"]
+        return ulang, akhir, rinci["cash_count"]
+    ulang, akhir, laci = run(go())
+    assert ulang["ok"] is False and ulang["count"]["reason"] is None
+    assert akhir["ok"] is True and laci["times"] == 3
+    assert [(h["counted"], h["difference"], h["reason"]) for h in laci["history"]] == [
+        (80_000, -20_000, "Belum ketemu"), (95_000, -5_000, None)]
+
+
+def test_m228_uang_muka_dan_belanja_tunai_ikut_dihitung_dan_dijelaskan(db):
+    async def go():
+        from services._reservation import deposit
+        o, hari = await _orang(db), today_str()
+        for rid, metode in (("rs-1", "cash"), ("rs-2", "qris"), ("rs-3", "cash")):
+            await db.reservations.insert_one({"id": rid, "outlet_id": "o-1", "status": "confirmed", "customer_name": "Tamu",
+                                              "reservation_date": hari, "deposit_status": "pending", "deposit_amount": 50_000,
+                                              "deposit_amount_sen": 5_000_000, "dp_payment_method": metode, "deleted_at": None})
+            await deposit.receive_deposit(rid, user_id="u-toko", received_date=hari)
+        await deposit.refund_deposit("rs-3", user_id="u-toko", refund_date=hari)
+        tunai = (await db.payment_methods.find_one({"code": "CASH"}))["id"]
+        kecil = (await db.payment_methods.find_one({"code": "PETTY"}) or {}).get("id")
+        toko = await make_user(db, [*MANAJER, "outlet.urgent_purchase.create"], outlet_ids=["o-1"], uid="u-beli")
+        async with client() as c:
+            for pm, nilai in ((tunai, 15_000), (None, 5_000), *(((kecil, 7_000),) if kecil else ())):
+                r = await c.post("/api/outlet/urgent-purchases", headers=toko, json={
+                    "outlet_id": "o-1", "purchase_date": hari, "payment_method_id": pm, "vendor_text": "Warung",
+                    "items": [{"name": "Es", "qty": 1, "unit": "pcs", "cost": nilai, "total": nilai}]})
+                assert r.status_code == 200, r.text
+            await _tervalidasi(c, db, o)
+            return (await _hitung(c, o["toko"], 130_000, day=hari)).json()["data"]
+    d = run(go())
+    assert {b["key"]: b["amount"] for b in d["count"]["breakdown"]} == {
+        "sales": 100_000, "deposit_in": 100_000, "deposit_out": -50_000, "urgent": -20_000}
+    assert d["count"]["expected"] == 130_000 and d["ok"] is True
+
+
+def test_m228_penjualan_diperbaiki_sesudah_dihitung_selisihnya_dihitung_ulang(db):
+    async def go():
+        o = await _orang(db)
+        async with client() as c:
+            sid = await _tervalidasi(c, db, o)
+            await _hitung(c, o["toko"], 90_000, day=today_str(), alasan="Salah kembalian")
+            await _buka(c, o["fm"], sid)
+            await _draf(c, o["toko"], db, 95_000, day=today_str())
+            await _ajukan(c, o["toko"], sid)
+            beda = await _laci(c, o["toko"])
+            await _sah(c, o["fin"], sid)
+            await _buka(c, o["fm"], sid)
+            await _draf(c, o["toko"], db, 90_000, day=today_str())
+            await _ajukan(c, o["toko"], sid)
+            return beda, await _laci(c, o["toko"])
+    beda, pas = run(go())
+    assert beda["ok"] is False and beda["count"]["difference"] == -5_000      # alasan lama untuk selisih lain tidak berlaku
+    assert pas["ok"] is True and pas["count"]["difference"] == 0
+
+
+def test_m228_beberapa_laci_dan_uang_modal_siap_untuk_aplikasi_kasir(db):
+    async def go():
+        o = await _orang(db)
+        async with client() as c:
+            await _tervalidasi(c, db, o)
+            r = await c.post("/api/outlet/daily-close/cash-count", headers=o["toko"], json={
+                "outlet_id": "o-1", "date": today_str(), "cash_counts": [
+                    {"counted_cash": 260_000, "opening_float": 200_000, "shift_id": "sh-1", "terminal_id": "t-1", "label": "Pagi"},
+                    {"counted_cash": 40_000, "shift_id": "sh-2", "terminal_id": "t-1", "label": "Malam"}]})
+        return r.json()["data"], await db.daily_sales.find_one({})
+    d, ds = run(go())
+    assert d["ok"] is True and d["count"]["counted"] == 100_000
+    assert [(x["shift_id"], x["counted_cash_sen"], x["opening_float_sen"]) for x in ds["cash_counts"]] == [
+        ("sh-1", 26_000_000, 20_000_000), ("sh-2", 4_000_000, 0)]
+
+
+def test_m228_hanya_pemegang_izin_di_tokonya(db):
+    async def go():
+        o = await _orang(db)
+        staf = await make_user(db, TOKO, outlet_ids=["o-1"])
+        lain = await make_user(db, MANAJER, outlet_ids=["o-2"])
+        async with client() as c:
+            await _tervalidasi(c, db, o)
+            kode = [(await _hitung(c, h, 100_000, day=today_str())).status_code for h in (staf, lain)]
+            minus = (await _hitung(c, o["toko"], -1, day=today_str())).status_code
+        return kode, minus, (await db.daily_sales.find_one({})).get("cash_counted_sen")
+    kode, minus, tersimpan = run(go())
+    assert kode == [403, 403] and minus == 422 and tersimpan is None
+
+
+def test_m228_dua_orang_menghitung_bersamaan_satu_yang_tersimpan(db, monkeypatch):
+    async def go():
+        o = await _orang(db)
+        dua = await make_user(db, MANAJER, outlet_ids=["o-1"], uid="u-toko2")
+        async with client() as c:
+            await _tervalidasi(c, db, o)
+            yield_db_ops(monkeypatch)
+            hasil, galat = await race(                                     # POST /api/outlet/daily-close/cash-count
+                _hitung(c, o["toko"], 90_000, day=today_str(), alasan="A"), _hitung(c, dua, 95_000, day=today_str(), alasan="B"))
+        assert not galat, galat
+        ds = await db.daily_sales.find_one({})
+        return hasil, ds, await db.notifications.count_documents({"user_id": "u-fin", "title": {"$regex": "Selisih uang laci"}})
+    hasil, ds, kabar = run(go())
+    assert sorted(r.status_code for r in hasil) == [200, 409]
+    menang = next(r for r in hasil if r.status_code == 200).json()["data"]["count"]
+    assert ds["cash_counted"] == menang["counted"] and not ds.get("cash_count_history") and kabar == 1
+
+
+def test_m228_hari_tanpa_penjualan_tidak_perlu_menghitung(db):
+    async def go():
+        o = await _orang(db)
+        async with client() as c:
+            await _tervalidasi(c, db, o, 0, no_sales=True, no_sales_reason="Listrik padam")
+            laci = await _laci(c, o["toko"])
+            r = await c.post("/api/outlet/daily-close/submit", headers=o["toko"], json={"outlet_id": "o-1", "date": today_str()})
+        return laci, r
+    laci, r = run(go())
+    assert laci["ok"] is True and laci["required"] is False and r.status_code == 200, r.text

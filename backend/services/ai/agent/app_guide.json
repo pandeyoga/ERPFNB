@@ -1597,7 +1597,7 @@
      "title": "Langkah 2: Rekonsiliasi Petty Cash"
     },
     {
-     "content": "Unggah slip setoran, lalu Submit Daily Close. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
+     "content": "Hitung uang tunai di laci, unggah slip setoran, lalu Submit Daily Close. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
      "title": "Langkah 4: Tutup Hari"
     }
    ]
@@ -1707,7 +1707,7 @@
    "name": "Daily Close",
    "steps": [
     {
-     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai, dan uang tunai di laci sudah dihitung sebelum bisa close.",
      "title": "Daily Close"
     },
     {

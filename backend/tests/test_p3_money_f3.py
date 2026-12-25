@@ -148,6 +148,8 @@ async def _build(db) -> dict:
     # tutup harian kemarin (slip setoran = lampiran yang diunggah hari ini)
     await db.attachments.insert_one({"id": "att-1", "filename": "slip.jpg", "created_at": FROZEN.isoformat(),
                                      "deleted_at": None})
+    from services import cash_count_service                                        # M-228: laci dihitung sebelum hari ditutup
+    await cash_count_service.save("o-1", _d(1), [{"counted_cash": 950_000.5, "opening_float": 0.25}], reason="Kembalian", user=A)
     close = await dcs.submit(outlet_id="o-1", date_str=_d(1), deposit_slip_attachment_id="att-1", notes=None, user=A)
     # insentif & service charge (pembaca $sum)
     sch = await incentive.create_scheme({"code": "INS1", "name": "Insentif", "scope_type": "outlet", "scope_id": "o-1",
@@ -195,6 +197,11 @@ def kpis_lama(k: dict) -> dict:
 def tanpa_status_lapor(d: dict) -> dict:
     """Digest & briefing kini menyebut berapa toko yang sudah melapor kemarin (GKM-6): hitungan toko, bukan nominal."""
     return {k: v for k, v in d.items() if k != "yesterday_report"}
+
+
+def tanpa_laci(d: dict) -> dict:
+    """Hitungan uang laci (M-228) menambah field `cash_*`; angka lain di dokumen yang sama tidak berubah."""
+    return {k: v for k, v in d.items() if not k.startswith("cash_")}
 
 
 def trend_lama(t: dict, days: int) -> dict:
@@ -248,11 +255,11 @@ async def _readers(db, ctx) -> dict:
         "incentive": await incentive.get_run(ctx["ins"]["id"]),
         "service_charge": await service_charge.get_service_charge(ctx["svc"]["id"]),
         "pc_balance": [await os_.petty_cash_balance("o-1"), await os_.petty_cash_balance_by_outlet({})],
-        "pc_list": pc, "urgent": ups, "sales": sales,
+        "pc_list": pc, "urgent": ups, "sales": [tanpa_laci(s) for s in sales],
         "cash_pos": await cps.compute_position(),
         "cash_acc": await cps.get_account(ctx["acc"]["id"]),
         "drill": _drill_lama(await outlet_drilldown(outlet_id="o-1", period=period)),
-        "close": await dcs.get_record(ctx["close"]["id"]),
+        "close": tanpa_laci(await dcs.get_record(ctx["close"]["id"])),
         "recon": await db.bank_recon_sessions.find_one({"id": ctx["session"]["id"]}, {"_id": 0, "rows": 0}),
         "vouchers": [await db.cash_vouchers.find_one({}, {"_id": 0}), await db.fund_transfers.find_one({}, {"_id": 0})],
     }

@@ -96,6 +96,8 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "grand_total": F("grand_total", "money", "Penjualan (grand total)"),
         "transaction_count": F("transaction_count", "num", "Jumlah transaksi"),
         "service_charge": F("service_charge", "money", "Service charge"), "tax_amount": F("tax_amount", "money", "Pajak"),
+        "cash_difference": F("cash_difference", "money", "Selisih uang laci (kosong = belum dihitung, minus = kurang)"),
+        "cash_difference_reason": F("cash_difference_reason", label="Alasan selisih uang laci"),
     }, "Satu baris per toko per hari. Angka resmi: status = validated.", "sales_date", "outlet_id", "brand_id"),
     Dataset("sales_channels", "Penjualan per channel (dine-in, GoFood, …)", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(), "status": F("status"),

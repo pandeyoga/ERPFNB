@@ -90,6 +90,11 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/outlet/daily-sales/{id_}/submit": (
         '{"grand_total": <nominal yang dikonfirmasi pengguna>, "no_sales": false, "no_sales_reason": null} — penjualan Rp 0'
         ' ditolak, kecuali pengguna menyatakan toko tutup/tidak ada penjualan: "no_sales": true + alasannya.'),
+    "POST /api/outlet/daily-close/cash-count": (
+        '{"outlet_id": "<id>", "date": "YYYY-MM-DD", "cash_counts": [{"counted_cash": 0}], "reason": null} — uang tunai di laci hasil '
+        "hitungan orang di toko (di luar uang modal & kas kecil). JANGAN mengisi angka sendiri atau menyalin penjualan tunai: tanyakan. "
+        "Selisih ≠ 0 wajib `reason` dari pengguna (kirim ulang angka yang sama + alasannya)."
+    ),
     "POST /api/outlet/petty-cash": (
         '{"outlet_id": "", "txn_date": "YYYY-MM-DD", "type": "purchase|replenish|adjustment", "amount": 0,'
         ' "description": "", "category_id": "<wajib untuk purchase: id kategori dari GET /api/outlet/petty-cash/form-info'

@@ -23,6 +23,7 @@ SALES_VALIDATED = "validated"
 SALES_AWAITING_VALIDATION = "submitted"   # antrean validasi Finance (dulu sebagian konsumen memakai "pending_validation")
 URGENT_PENDING_STATUSES = ("submitted", "approving")
 URGENT_APPROVED = "approved"
+URGENT_NOT_REJECTED = (*URGENT_PENDING_STATUSES, URGENT_APPROVED)      # uangnya sudah keluar, disetujui atau belum
 
 
 def _sales_q(*, sales_id: Optional[str] = None, status: Any = None, status_not: Any = None, outlet: Any = None,
@@ -212,12 +213,12 @@ async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
 
 # ───────────────────────────── urgent purchase ─────────────────────────────
 
-def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, date_from: Optional[str] = None,
-          date_before: Optional[str] = None) -> dict:
+def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, on: Optional[str] = None,
+          date_from: Optional[str] = None, date_before: Optional[str] = None) -> dict:
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "status", list(URGENT_PENDING_STATUSES) if pending else status)
-    put_range(q, "purchase_date", gte=date_from, lt=date_before)
+    put_range(q, "purchase_date", on=on, gte=date_from, lt=date_before)
     return q
 
 

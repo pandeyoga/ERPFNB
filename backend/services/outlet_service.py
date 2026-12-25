@@ -539,8 +539,9 @@ async def daily_sales_detail(id_: str, *, user: dict) -> dict:
         names = {m["id"]: m.get("name") async for m in db.payment_methods.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})}
         for p in rows:
             p["payment_method_name"] = p.get("payment_method_name") or names.get(p.get("payment_method_id"))
-    from services.daily_close_service import close_summary   # siklus impor: daily_close_service memakai modul ini
-    d["daily_close"] = await close_summary(d.get("outlet_id"), d.get("sales_date"))   # slip setoran hari itu, bila sudah ditutup
+    from services import daily_close_service as closing   # siklus impor: daily_close_service memakai modul ini
+    d["daily_close"] = await closing.close_summary(d.get("outlet_id"), d.get("sales_date"))   # slip setoran hari itu, bila sudah ditutup
+    d["cash_count"] = await closing.cash_count_of(d)                                          # hitungan uang laci (M-228)
     return d
 
 

@@ -104,7 +104,7 @@ const outletEndOfDayWorkflowTour = {
     {
       target: "[data-testid='eod-step-close']",
       title: "Langkah 4: Tutup Hari",
-      content: "Unggah slip setoran, lalu **Submit Daily Close**. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
+      content: "**Hitung uang tunai di laci**, unggah slip setoran, lalu **Submit Daily Close**. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
       placement: "top",
       variant: "tip",
     },
@@ -270,7 +270,7 @@ const outletDailyCloseTour = {
     {
       target: "body",
       title: "Daily Close",
-      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai, dan **uang tunai di laci** sudah dihitung sebelum bisa close.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
