@@ -5,7 +5,7 @@ import ARInvoiceList from "../ARInvoiceList";
 
 const STAFF = { id: "u-staf", permissions: ["finance.ar.read", "finance.ar.create", "finance.ar.update"] };
 const MANAGER = { id: "u-manajer", permissions: ["finance.ar.read", "finance.ar.create", "finance.ar.update", "finance.ar.send", "finance.ar.receive"] };
-const DRAFT = { id: "i1", invoice_no: "INV-1", status: "draft", customer_name: "PT Katering Uji", total_amount: 2500000, outstanding: 2500000,
+const DRAFT = { id: "i1", invoice_no: "INV-1", status: "draft", customer_name: "PT Katering Uji", total_amount: 2500000, outstanding: 2500000, draft_version: 3,
   invoice_date: "2026-12-20", due_date: "2027-01-19", created_by: "u-staf", lines: [] };
 let mockUser;
 let mockInvoices;
@@ -45,12 +45,18 @@ test("manajer mengirim draf buatan staf sesudah membaca akibatnya", async () => 
   await act(async () => { fireEvent.click(await first("send-invoice-INV-1")); });
   expect(await screen.findByTestId("ar-send-confirm")).toHaveTextContent("Jurnal piutang dibuat");
   await act(async () => { fireEvent.click(screen.getByTestId("ar-send-confirm-confirm")); });
-  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/send"));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/send", { version: 3, total_amount: 2500000 }));   // yang dilihat
 });
 
 test("manajer tidak mengirim draf buatannya sendiri", async () => {
   show(MANAGER, { ...DRAFT, created_by: MANAGER.id });
   expect(await first("draft-wait-INV-1")).toHaveTextContent("manajer keuangan lain");
+  expect(screen.queryAllByTestId("send-invoice-INV-1")).toHaveLength(0);
+});
+
+test("manajer yang mengubah draf staf juga tidak mengirimnya", async () => {
+  show(MANAGER, { ...DRAFT, sod_user_ids: [MANAGER.id] });
+  expect(await first("draft-wait-INV-1")).toHaveTextContent("membuat atau mengubah draf ini");
   expect(screen.queryAllByTestId("send-invoice-INV-1")).toHaveLength(0);
 });
 

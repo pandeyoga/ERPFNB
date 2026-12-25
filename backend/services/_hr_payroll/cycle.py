@@ -15,6 +15,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, release_claim
+from core.clock import date_label, shift_period
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope
 from core.exceptions import ConflictError, NotFoundError, ValidationError
@@ -25,6 +26,7 @@ from utils.number_series import next_doc_no
 from services._hr_payroll import overtime as overtime_mod
 from services._hr_payroll import pending_variable
 from services._hr_payroll import pph21 as pph21_payroll
+from services._hr_payroll.proration import ActiveDays, active_days, employed_in, last_day, prorate_salary
 from services._pph21 import engine as pph_engine
 from services._pph21 import rules as pph_rules
 from core.money import dual, from_cents, legacy_to_cents, read_cents, to_cents
@@ -32,8 +34,6 @@ from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _period_now, bpjs_cents, bpjs_detail
 from utils.rupiah import rp
 
-# CTL-10: employees on leave ("Cuti") stay on payroll; only terminated are excluded
-PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
 ACTIVE_CYCLE_STATUSES = ["draft", "approved", "posting", "posted"]
 
 
@@ -191,6 +191,30 @@ async def _pph21_settings(_get_val, period: str) -> tuple[str, list[str]]:
     return pph_rules.METHOD_TER, warnings
 
 
+async def _payroll_employees(db, period: str, outlet_id: Optional[str]) -> tuple[list[tuple[dict, ActiveDays]], list[str]]:
+    """Karyawan yang digaji di `period` beserta hari aktifnya (M-367) + peringatan untuk yang tidak ikut karena Tanggal
+    Keluar-nya sudah lewat atau belum diisi."""
+    where = {"outlet_id": outlet_id} if outlet_id else {}
+    rows = await db.employees.find({"deleted_at": None, **where, **employed_in(period)}).sort("full_name", 1).to_list(None)
+    paid, notes = [], []
+    for e in rows:
+        days = active_days(e, period)
+        if days.active:
+            paid.append((e, days))
+        else:
+            notes.append(f"{e.get('full_name') or e.get('code')}: Tanggal Keluar {date_label(str(last_day(e)))} sudah lewat, jadi "
+                         "tidak digaji. Betulkan tanggalnya di Karyawan bila masih bekerja")
+    # Keluar tanpa tanggal: harinya tidak diketahui. Hanya yang bulan lalu masih digaji yang perlu diperiksa HR.
+    prev = await db.payroll_cycles.find({"period": shift_period(period, -1), "status": {"$in": ACTIVE_CYCLE_STATUSES},
+                                         "deleted_at": None}, {"_id": 0, "employees.employee_id": 1}).to_list(None)
+    ids = [ln["employee_id"] for c in prev for ln in c.get("employees") or []]
+    async for e in db.employees.find({"id": {"$in": ids}, "status": "terminated", "deleted_at": None, **where,
+                                      "end_date": {"$in": [None, ""]}, "termination_date": {"$in": [None, ""]}}):
+        notes.append(f"{e.get('full_name') or e.get('code')}: berstatus keluar tanpa Tanggal Keluar, jadi tidak digaji. Isi "
+                     "tanggalnya di Karyawan bila masih bekerja sebagian bulan ini")
+    return paid, notes
+
+
 async def create_payroll(payload: dict, *, user: dict) -> dict:
     """Generate payroll cycle: Salary Master + lembur disetujui + SC/insentif → BPJS, PPh 21 TER (masa terakhir:
     Pasal 17 setahun), cicilan kasbon jatuh tempo. Salary Master is the single pay source.
@@ -220,16 +244,12 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
 
     pph21_method, pph21_warnings = await _pph21_settings(_get_val, period)
 
-    emp_filter: dict = {
-        "deleted_at": None, "status": {"$in": PAYROLL_EMPLOYEE_STATUSES},
-        # employees joining after the period are not yet on payroll
-        "$or": [{"join_date": {"$in": [None, ""]}}, {"join_date": {"$exists": False}}, {"join_date": {"$lte": f"{period}-31"}}],
-    }
-    if outlet_id:
-        emp_filter["outlet_id"] = outlet_id
-    emps = await db.employees.find(emp_filter).sort("full_name", 1).to_list(None)
+    employed, absent_notes = await _payroll_employees(db, period, outlet_id)
+    days_by_emp = {e["id"]: days for e, days in employed}
+    emps = [e for e, _ in employed]
     if not emps:
-        raise ValidationError("Tidak ada karyawan aktif/cuti untuk periode & outlet ini")
+        raise ValidationError("Tidak ada karyawan aktif/cuti untuk periode & outlet ini"
+                              + (f". {'; '.join(absent_notes[:5])}" if absent_notes else ""))
     # L-08: karyawan yang sudah ada di payroll aktif lain periode ini (mis. dimutasi setelah payroll outlet lamanya
     # dibuat) tidak digaji lagi — dikecualikan dengan peringatan.
     taken = await _taken_employees(db, period, [e["id"] for e in emps])
@@ -264,32 +284,41 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     ot_by_emp: dict = {}
     for r in await self_service.overtime_for_payroll(emp_ids, until_date=_period_end(period)):
         ot_by_emp.setdefault(r["employee_id"], []).append(r)
-    history = await pph21_payroll.year_history(db, emp_ids, period) if pph21_method == pph_rules.METHOD_TER else {}
     forced = set(forced_final)
+    history: dict = {}
+    if pph21_method == pph_rules.METHOD_TER:
+        history = await pph21_payroll.year_history(db, emp_ids, period)
+        pph21_payroll.assert_year_complete(period, emps, history, forced)                       # M-369
 
     # P3/F5 (ADR-0012): semua nominal baris dalam integer sen; total = Σ komponen/baris (tanpa pembulatan ulang),
     # cermin rupiah diturunkan lewat `dual`. Rincian hitung pajak/BPJS (`pph21_detail`, `pph21_components`,
     # `bpjs_detail`) tetap snapshot rupiah (masukan & keluaran mesin `services/_pph21`, ekspor e-Bupot 21).
     employees: list[dict] = []
-    warnings: list[str] = list(skipped_warnings) + pph21_warnings
+    warnings: list[str] = absent_notes + skipped_warnings + pph21_warnings
     totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th", "ot"), 0)
     for e in emps:
         sm = sm_by_emp[e["id"]]
         name = e.get("full_name") or e.get("code") or e["id"]
-        basic = read_cents(sm, "basic_salary")
-        allowances_list = [{"code": c.get("code", ""), "name": c.get("name", ""), **dual("amount", read_cents(c, "amount"))}
-                           for c in sm.get("components", [])]
+        # M-367: gaji pokok & tunjangan tetap menurut hari kalender aktif; `monthly` = upah sebulan penuh, dasar upah
+        # lembur per jam dan iuran BPJS
+        days = days_by_emp[e["id"]]
+        monthly = read_cents(sm, "basic_salary") + sum(read_cents(c, "amount") for c in sm.get("components", []))
+        basic = prorate_salary(read_cents(sm, "basic_salary"), days)
+        allowances_list = [{"code": c.get("code", ""), "name": c.get("name", ""),
+                            **dual("amount", prorate_salary(read_cents(c, "amount"), days))} for c in sm.get("components", [])]
         allowances_total = sum(c["amount_sen"] for c in allowances_list)
         fixed = basic + allowances_total
+        if days.partial:
+            warnings.append(f"{name}: {days.why()}, jadi gaji pokok dan tunjangan dihitung {days.text()}")
         sc_share = sc_by_emp.get(e["id"], 0)
         inc_share = inc_by_emp.get(e["id"], 0)
         ot_rows = ot_by_emp.get(e["id"], [])
-        ot = overtime_mod.overtime_pay(from_cents(fixed), ot_rows, name=name) if ot_rows else None
+        ot = overtime_mod.overtime_pay(from_cents(monthly), ot_rows, name=name) if ot_rows else None
         ot_pay = to_cents(ot["amount"]) if ot else 0          # rupiah penuh (round_rupiah) → sen tepat
         if ot:
             warnings.extend(ot["warnings"])
         gross_total = fixed + sc_share + inc_share + ot_pay
-        bpjs_sen = bpjs_cents(fixed, sm.get("bpjs_enrolled", True))
+        bpjs_sen = bpjs_cents(monthly, sm.get("bpjs_enrolled", True))
         bpjs = {"detail": bpjs_detail(bpjs_sen)}
         tax: dict = {"pph21": 0, "pph21_bruto": None, "pph21_components": None,
                      "ptkp_status": sm.get("ptkp_status", "TK/0"), "is_final_period": False, "tax_id_ok": None,
@@ -329,6 +358,8 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         employees.append({
             "employee_id": e["id"], "name": e.get("full_name"), "code": e.get("code"), "outlet_id": e.get("outlet_id"),
             "employment_status": e.get("status"), "position": e.get("position") or e.get("job_title"),
+            "active_days": days.active, "month_days": days.total,
+            **({"active_note": days.why()} if days.partial else {}),
             **dual("basic", basic), **dual("allowances_total", allowances_total), "allowances": allowances_list,
             **dual("service_share", sc_share), **dual("incentive_share", inc_share),
             "overtime_hours": float(ot["hours"]) if ot else 0.0, **dual("overtime_pay", ot_pay),
@@ -343,7 +374,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             "ptkp_status": tax["ptkp_status"],
         })
         if e.get("status") == "leave":
-            warnings.append(f"{e.get('full_name')}: berstatus Cuti — tetap digaji penuh")
+            warnings.append(f"{e.get('full_name')}: berstatus Cuti, hari cutinya tetap digaji")
         totals["gross"] += gross_total
         totals["bpjs_emp"] += bpjs_sen["employee_sen"]
         totals["bpjs_er"] += bpjs_sen["employer_sen"]

@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
+import { cashDiffNote } from "@/components/shared/CashCountSummary";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
 import { REOPEN_PERM, isReopened, reopenSales, salesPillStatus } from "@/components/shared/salesReopen";
@@ -162,12 +163,15 @@ export default function ValidationQueue() {
                   {ds.status === "rejected" && ds.rejected_reason && (
                     <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>{isReopened(ds) ? "Dibuka kembali: " : "Alasan: "}{ds.rejected_reason}</div>
                   )}
+                  {cashDiffNote(ds) && (
+                    <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-cash-${ds.id}`}>{cashDiffNote(ds)}</div>
+                  )}
                   {ds.no_sales && (
                     <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-no-sales-${ds.id}`}>Tidak ada penjualan: {ds.no_sales_reason}</div>
                   )}
                 </div>
               ) },
-            { key: "grand_total", label: "Grand Total", numeric: true, sortable: true,
+            { key: "grand_total", label: "Total diterima", numeric: true, sortable: true,
               render: (ds) => <span className="font-semibold">{fmtRp(ds.grand_total || 0)}</span> },
             { key: "transaction_count", label: "Trx", numeric: true,
               render: (ds) => <span className="text-muted-foreground">{ds.transaction_count || 0}</span> },
@@ -220,7 +224,7 @@ export default function ValidationQueue() {
           <DialogHeader>
             <DialogTitle>{detail?.sales_date ? `Penjualan ${detail.outlet_name || "toko"} · ${fmtDate(detail.sales_date)}` : "Memuat rincian penjualan…"}</DialogTitle>
             <DialogDescription>
-              {detail?.sales_date ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
+              {detail?.sales_date ? `Total diterima ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
             </DialogDescription>
           </DialogHeader>
           {detail && <div className="nested-cards"><DailySalesBreakdown ds={detail} loading={detail.loading} /></div>}

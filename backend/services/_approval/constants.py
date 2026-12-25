@@ -27,6 +27,9 @@ ENTITY_FILTERS: dict[str, dict] = {
     "stock_waste": {"waste_report": True},
     "payment_cancellation": payment_only({"status": PayStatus.PAID}),
     "gr_price_variance": {"status": GrStatus.POSTED},
+    # M-364/M-365: tanpa penerima (toko tanpa karyawan, target tidak tercapai) = tidak ada yang bisa disetujui
+    "service_charge": {"allocations.0": {"$exists": True}},
+    "incentive_run": {"allocations.0": {"$exists": True}},
 }
 
 
@@ -48,6 +51,12 @@ def entity_view(entity_type: str, doc: dict) -> dict:
 ENTITY_STATUS_FIELD: dict[str, str] = {
     "budget": "approval_status",   # budgets use approval_status, not status
     "transfer_shortage": "shortage_status",   # M-197: kirimannya sendiri sudah `received`
+}
+
+# Status "menunggu keputusan" jenis yang tidak memakai submitted/awaiting_approval (`authority.pending_statuses`)
+ENTITY_PENDING: dict[str, tuple[str, ...]] = {
+    "service_charge": ("calculated",),   # dihitung HR, menunggu manajer keuangan (M-364)
+    "incentive_run": ("calculated",),    # M-365
 }
 
 # Human-readable labels for all entity types

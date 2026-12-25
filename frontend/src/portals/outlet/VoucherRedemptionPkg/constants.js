@@ -28,6 +28,7 @@ const STATUS_CONFIG = {
   already_claimed:  { label: "Sudah Diklaim",       icon: XCircle,      color: "text-red-700 dark:text-red-400",     bg: "bg-red-50 border-red-200" },
   invalid:          { label: "Kode Tidak Valid",    icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400",  bg: "bg-amber-50 border-amber-200" },
   benefit_unset:    { label: "Isi Voucher Belum Diatur", icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400", bg: "bg-amber-500/10 border-amber-500/30" },
+  ambiguous:        { label: "Pilih Jenis Voucher", icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400", bg: "bg-amber-500/10 border-amber-500/30" },
   customer_mismatch:{ label: "Bukan Milik Customer",icon: AlertTriangle, color: "text-amber-800 dark:text-amber-400",  bg: "bg-amber-50 border-amber-200" },
 };
 

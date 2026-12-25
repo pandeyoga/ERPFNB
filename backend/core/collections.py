@@ -114,7 +114,7 @@ _ALL: tuple[Coll, ...] = (
     Coll("business_rules", "master", "master", shared=True),
     # ── sales ───────────────────────────────────────────────────────────────────────────────────────────────
     Coll("daily_sales", "sales", "outlet", owners=("services/outlet_reads.py", "services/outlet_service.py", "services/daily_sales_reopen.py",
-                                                      "services/smart_import/")),
+                                                      "services/cash_count_service.py", "services/smart_import/")),
     Coll("sales_transactions", "sales", "outlet", owners=("services/smart_import/",)),
     Coll("sales_lines", "sales", "outlet", owners=("routers/menu_master.py", "services/smart_import/")),
     Coll("daily_close_records", "sales", "outlet", owners=("services/daily_close_service.py",)),
@@ -205,6 +205,8 @@ _ALL: tuple[Coll, ...] = (
          note="Kunci satu karyawan = satu payroll aktif per periode (unik period+employee_id; audit L-08)."),
     Coll("salary_masters", "hr", "employees", owners=("services/_hr_payroll/",)),
     Coll("service_charge_periods", "hr", "employees", owners=("services/_hr/",)),
+    Coll("service_charge_workdays", "hr", "employees", owners=("services/_hr/",),
+         note="Hari kerja per karyawan per bulan dari manajer toko, dasar pembagian service charge (unik period+outlet_id)."),
     Coll("incentive_runs", "hr", "employees", owners=("services/_hr/",)),
     Coll("incentive_schemes", "hr", "employees", owners=("services/_hr/",)),
     Coll("employee_advances", "hr", "employees", owners=("services/_hr/", "services/_hr_payroll/")),
@@ -218,11 +220,14 @@ _ALL: tuple[Coll, ...] = (
          retention=Retention("applied_at", 365, action="delete")),
     # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py",
-                                           "services/crm_analytics_service.py")),  # analitik CRM baca-saja (P3 / G8)
+                                           "services/member_password.py", "services/crm_analytics_service.py")),  # analitik CRM baca-saja (P3 / G8)
     Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py", "services/crm_analytics_service.py")),
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
+    # M-309: pesan formulir kontak situs (nama & kontak tamu) — 365 hari lalu dihapus (RETENTION_SITE_MESSAGES_DAYS)
+    Coll("site_messages", "crm", "crm", owners=("services/site_message_service.py",),
+         retention=Retention("created_at", 365, action="delete")),
     Coll("reservation_locks", "crm", "crm", status="cache", owners=("services/_reservation/",),
          note="Kunci singkat (toko, tanggal) saat cek kapasitas/duplikat + simpan reservasi (L-57 / R4-38); TTL 30 dtk."),
     # KP-23 / S-20 (UU 27/2022 PDP Pasal 20-24): ledger persetujuan & penarikan per subjek/tujuan, append-only (hanya
@@ -340,7 +345,7 @@ LEGAL_HOLD: dict[str, str] = {
         "bank_recon_row_claims",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
     **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},
-    **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",
+    **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "service_charge_workdays", "incentive_runs",
                           "employee_advances", "reimbursements")},
     **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},
     **{n: _H_INV for n in ("inventory_movements", "inventory_cost_balances", "inventory_batches", "transfers",

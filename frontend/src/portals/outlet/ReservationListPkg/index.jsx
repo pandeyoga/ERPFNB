@@ -32,6 +32,7 @@ import { STATUS_CONFIG, SOURCE_LABELS, DEPOSIT_CONFIG, cancelDescription, fmtRp,
 import StatusBadge from "./StatusBadge";
 import DepositPanel from "./DepositPanel";
 import RescheduleDialog from "./RescheduleDialog";
+import GuestMessage, { guestMessageToast } from "./GuestMessage";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { todayJakartaISO } from "@/lib/format";
@@ -54,6 +55,7 @@ export default function ReservationList() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [statusCounts, setStatusCounts] = useState({}); // dari API: seluruh hasil filter, bukan halaman aktif
+  const [waOff, setWaOff] = useState(false);            // M-258: WhatsApp belum aktif → tamu tidak dikabari otomatis
   const PER_PAGE = 20;
 
   // Tautan dari Beranda/CRM membawa filter awal, mis. ?status=pending&date_from=2026-12-24
@@ -92,6 +94,7 @@ export default function ReservationList() {
         setReservations(items || []);
         setTotal(meta?.total || 0);
         setStatusCounts(meta?.status_counts || {});
+        setWaOff(meta?.whatsapp_active === false);
         setTotalPages(Math.ceil((meta?.total || 0) / PER_PAGE));
       }
     } catch { toast.error("Gagal memuat reservasi"); }
@@ -121,8 +124,8 @@ export default function ReservationList() {
   const handleStatusChange = async (id, status, reason) => {
     setStatusLoading(true);
     try {
-      await api.post(`/reservations/${id}/status`, { status, reason });
-      toast.success(`Status → ${STATUS_CONFIG[status]?.label}`);
+      const { data } = await api.post(`/reservations/${id}/status`, { status, reason });
+      toast.success(`Status → ${STATUS_CONFIG[status]?.label}`, guestMessageToast(data?.data));
       load();
       if (selected?.id === id) {
         const r = await api.get(`/reservations/${id}`);
@@ -147,15 +150,14 @@ export default function ReservationList() {
   };
   const notYet = (r) => r.reservation_date > today;
 
-  // Pembatalan memakai promptDialog global (alasan opsional).
+  // Pembatalan memakai promptDialog global; alasannya wajib (server menolak tanpa alasan).
   const handleCancel = async (r) => {
     if (!r) return;
     const reason = await promptDialog({
       title: "Batalkan Reservasi",
       description: cancelDescription(r),
       label: "Alasan pembatalan",
-      placeholder: "Opsional",
-      required: false,
+      placeholder: "Mis. tamu membatalkan lewat telepon",
       multiline: true,
       destructive: true,
       confirmText: "Ya, Batalkan",
@@ -217,6 +219,12 @@ export default function ReservationList() {
         <CompactStatCard label="Dikonfirmasi" value={confirmedCount} tone="info" icon={CheckCircle2} color="aurora-4" size="sm" loading={loading} testId="reservation-kpi-confirmed" />
         <CompactStatCard label="Dijadwal Ulang" value={rescheduledCount} icon={CalendarClock} color="aurora-5" size="sm" loading={loading} testId="reservation-kpi-rescheduled" />
       </div>
+
+      {waOff && (
+        <p className="text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="reservation-wa-off">
+          WhatsApp belum aktif, jadi tamu tidak dikabari otomatis. Hubungi tamunya langsung sesudah mengubah reservasi.
+        </p>
+      )}
 
       {/* Filters */}
       <div className="glass-card overflow-hidden" data-testid="reservation-table-wrap">
@@ -470,6 +478,8 @@ export default function ReservationList() {
                 </p>
               )}
             </div>
+
+            <GuestMessage key={`${selected.id}-${selected.guest_message?.id || ""}`} reservation={selected} canResend={canEdit} onSent={handleDetailUpdate} />
 
             <Separator />
 

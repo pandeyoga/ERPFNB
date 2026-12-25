@@ -156,6 +156,9 @@ async def profit_loss(
     dan laba bersih tidak dibandingkan."""
     if dim_outlet and not outlet_id:
         outlet_id = dim_outlet
+    from core.clock import month_bounds as _bounds
+    from services._finance.scope import coerce_scope as _scope
+    from services._finance.store_results import opname_note
     db = get_db()
     all_coa = await db.chart_of_accounts.find({"deleted_at": None}).to_list(None)
     coa_ids = [c["id"] for c in all_coa]
@@ -244,6 +247,7 @@ async def profit_loss(
         "net_income": net_income,
         "net_income_prev": net_prev,
         "compare": compare,
+        "opname": await opname_note(*_bounds(period), scope=_scope(scope, outlet_id)),      # M-030
     }
 
 
@@ -259,7 +263,9 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
     Jumlah semua kolom = P&L cakupan itu: jurnal bertoko tak dikenal (data lama, T3-60) tampil di kolom "Toko tidak
     dikenal" + `warning`, tidak dibuang.
     """
+    from core.clock import month_bounds
     from services._finance.scope import coerce_scope
+    from services._finance.store_results import opname_note
 
     scope = coerce_scope(scope)
     db = get_db()
@@ -319,6 +325,10 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         warning = ("Ada jurnal dengan toko yang tidak dikenal (tidak ada di Master Data). Nilainya dikumpulkan di kolom "
                    "\"Toko tidak dikenal\" agar jumlah semua kolom tetap sama dengan total. Perbaiki tokonya dengan "
                    "membalik jurnal itu lalu mencatatnya ulang pada toko yang benar.")
+    opname = await opname_note(*month_bounds(period), scope=scope)       # M-030: kolom yang labanya belum final
+    late = {o["id"] for o in opname["outlets"]}
+    for c in columns:
+        c["opname_pending"] = c["key"] in late if by == "outlet" else any(outlet_brand.get(o) == c["key"] for o in late)
 
     sections = []
     totals = {k: {"revenue": 0, "cogs": 0, "expense": 0} for k in keys + ["total"]}
@@ -346,4 +356,5 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         return out
 
     return {"period": period, "by": by, "columns": columns, "sections": sections,
-            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income"), "warning": warning}
+            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income"), "warning": warning,
+            "opname": opname}

@@ -8,6 +8,7 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 
+from services._business_rules.changes import with_names
 from services._business_rules.overlaps import _ranges_overlap
 
 
@@ -46,7 +47,7 @@ async def list_rules(
 _ADMIN_LIST_FIELDS = {
     "id": 1, "rule_type": 1, "scope_type": 1, "scope_id": 1,
     "active": 1, "version": 1, "effective_from": 1, "effective_to": 1,
-    "rule_data": 1, "name": 1, "description": 1, "_id": 0,
+    "rule_data": 1, "name": 1, "description": 1, "change_log": 1, "_id": 0,
 }
 
 
@@ -84,7 +85,7 @@ async def list_rules_admin(
             if (not r.get("effective_from") or r["effective_from"] <= effective_on)
             and (not r.get("effective_to") or r["effective_to"] >= effective_on)
         ]
-    return out
+    return await with_names(out)
 
 
 async def get_rule(rule_id: str) -> dict:

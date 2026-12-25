@@ -233,7 +233,7 @@ const hrIncentiveTour = {
     {
       target: "[data-testid='hr-inc-calc-btn']",
       title: "Workflow Insentif",
-      content: "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di **Admin > Configuration > Incentive Schemes**.",
+      content: "Generate insentif → review oleh HR Manager → approve → masuk payroll. Rumusnya diatur di tab **Schemes** di halaman ini.",
       placement: "bottom",
       variant: "tip",
     },
@@ -272,9 +272,9 @@ const hrCompensationHubTour = {
 // ─── HR Voucher ───────────────────────────────────────────────────────
 const hrVoucherTour = {
   name: "HR Voucher",
-  description: "Terbitkan & kelola voucher karyawan (mis. meal/benefit).",
+  description: "Terbitkan & kelola voucher perusahaan; berlaku di semua toko, sekali pakai.",
   steps: [
-    { target: "[data-testid='hr-voucher-page']", title: "HR Voucher", content: "Kelola **voucher karyawan** — penerbitan, penggunaan, dan posting jurnal terkait.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='hr-voucher-page']", title: "HR Voucher", content: "Kelola **voucher terbitan perusahaan**: penerbitan, pemakaian, dan jurnalnya. Semua toko menerimanya di layar **Voucher Redemption**, sekali pakai.", placement: "center", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='hr-voucher-filter-status']", title: "Filter & Cari", content: "Saring per status dan cari voucher tertentu dengan cepat.", placement: "bottom" },
     { target: "[data-testid='hr-voucher-issue-btn']", title: "Terbitkan Voucher", content: "Buat voucher baru: tentukan jumlah, nilai, tujuan, dan opsi posting jurnal.", placement: "left", variant: "tip" },
   ],

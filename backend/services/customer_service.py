@@ -339,7 +339,9 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
         # money-ok: CustomerUpdate hanya nama/HP/tanggal lahir/gender — tanpa field uang
         await db.customers.update_one(
             {"id": customer_id},
-            {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)}}
+            {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)},
+             # M-289: tautan sandi yang terkirim ke nomor lama tidak boleh berlaku lagi
+             **({"$unset": {"password_link": ""}} if "phone" in changes else {})}
         )
     except DuplicateKeyError:
         raise IdentityTakenError("Nomor HP sudah dipakai member lain")

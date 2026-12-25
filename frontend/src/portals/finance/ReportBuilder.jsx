@@ -13,6 +13,7 @@ import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format"
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
+import OpnameNote from "@/components/shared/OpnameNote";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 
 import { fetchAll } from "@/lib/api";
@@ -20,7 +21,7 @@ import { useScope } from "@/contexts/ScopeContext";
 
 const LABEL = "text-xs font-medium text-muted-foreground";
 
-/** Label metrik ringkas: "Sales (validated daily_sales grand_total)" → "Sales". */
+/** Label metrik ringkas: "Revenue (tanpa service charge & pajak)" → "Revenue". */
 function shortLabel(label, fallback) {
   return String(label || fallback || "").split(" (")[0];
 }
@@ -337,6 +338,7 @@ export default function ReportBuilder() {
               ))}
             </div>
           </div>
+          {result.opname?.final === false && <OpnameNote opname={result.opname} className="m-3" />}
           <DataTable
             rows={result.rows}
             columns={builderColumns}

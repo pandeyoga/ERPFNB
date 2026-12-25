@@ -6,7 +6,8 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float, read_cents
+from core.money import cents_to_float
+from services import outlet_reads
 
 from services._anomaly.helpers import (
     _today_iso,
@@ -31,7 +32,7 @@ async def check_sales_live(daily_sales_doc: dict, *, user_id: Optional[str] = No
         outlet_id = daily_sales_doc.get("outlet_id")
         brand_id = daily_sales_doc.get("brand_id")
         sales_date = daily_sales_doc.get("sales_date")
-        amount = cents_to_float(read_cents(daily_sales_doc, "grand_total"))   # ADR-0012: dari sen
+        amount = cents_to_float(outlet_reads.net_sales_sen(daily_sales_doc))   # Penjualan (M-042), dari sen
         if not outlet_id or not sales_date:
             return None
         if daily_sales_doc.get("no_sales"):     # toko menyatakan tutup (M-461): Rp 0 memang benar, bukan penjualan anjlok

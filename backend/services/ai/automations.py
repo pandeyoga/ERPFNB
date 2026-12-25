@@ -39,7 +39,7 @@ TEMPLATES = {
     "sales_low": {"label": "Penjualan kemarin di bawah", "unit": "rp", "op": "<",
                   "spec": {"dataset": "sales_daily", "period": "yesterday",
                            "filters": [{"field": "status", "op": "eq", "value": "validated"}],
-                           "metrics": [{"fn": "sum", "field": "grand_total", "as": "nilai"}]}},
+                           "metrics": [{"fn": "sum", "field": "net_sales", "as": "nilai"}]}},
     "anomaly_new": {"label": "Temuan anomali baru hari ini lebih dari", "unit": "num", "op": ">", "threshold": 0,
                     "spec": {"dataset": "anomalies", "period": "today",
                              "filters": [{"field": "status", "op": "eq", "value": "open"}],

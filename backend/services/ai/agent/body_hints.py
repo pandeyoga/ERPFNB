@@ -63,6 +63,13 @@ BODY_HINTS: dict[str, str] = {
         ' "YYYY-MM-DD", "credit_terms_days": 30, "notes": "", "invoice_no": "<opsional, unik; kosong = otomatis>",'
         ' "lines": [{"description": "", "qty": 1, "unit_price": 0, "discount": 0, "include_ppn": false}],'
         ' "auto_post": false} — qty > 0 (koreksi tagihan lewat credit note); field lain ditolak 422.'),
+    "POST /api/ar/invoices/{invoice_id}/send": (
+        '{"version": <draft_version dari GET invoice itu; tidak ada = 0>, "total_amount": <total_amount dari GET yang sama>}'
+        ' — sebutkan total itu ke pengguna. Draf yang berubah sesudahnya ditolak 409: baca ulang lalu usulkan lagi.'),
+    "POST /api/approvals/quick-action": (
+        '{"entity_type": "", "entity_id": "", "action": "approve|reject", "note": "", "reason": "<wajib bila reject>"}'
+        ' — entity_type & entity_id dari GET /api/approvals/queue. Untuk ar_invoice_send sertakan "version" dan'
+        ' "total_amount" (= amount) dari baris antrean yang sama.'),
     "POST /api/finance/payments": (
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
@@ -91,10 +98,20 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/outlet/daily-sales/{id_}/submit": (
         '{"grand_total": <nominal yang dikonfirmasi pengguna>, "no_sales": false, "no_sales_reason": null} — penjualan Rp 0'
         ' ditolak, kecuali pengguna menyatakan toko tutup/tidak ada penjualan: "no_sales": true + alasannya.'),
+    "POST /api/outlet/daily-close/cash-count": (
+        '{"outlet_id": "<id>", "date": "YYYY-MM-DD", "cash_counts": [{"counted_cash": 0}], "reason": null} — uang tunai di laci hasil '
+        "hitungan orang di toko (di luar uang modal & kas kecil). JANGAN mengisi angka sendiri atau menyalin penjualan tunai: tanyakan. "
+        "Selisih ≠ 0 wajib `reason` dari pengguna (kirim ulang angka yang sama + alasannya)."
+    ),
     "POST /api/outlet/petty-cash": (
         '{"outlet_id": "", "txn_date": "YYYY-MM-DD", "type": "purchase|replenish|adjustment", "amount": 0,'
-        ' "description": "", "category_id": null, "gl_account_id": "<id akun beban>", "vendor_id": null,'
-        ' "vendor_text": "", "receipt_url": null, "notes": ""}'),
+        ' "description": "", "category_id": "<wajib untuk purchase: id kategori dari GET /api/outlet/petty-cash/form-info'
+        '?outlet_id=…>", "vendor_id": null, "vendor_text": "", "receipt_url": "<foto struk, wajib bila policy.require_receipt>",'
+        ' "notes": ""} — akun ditentukan server dari kategori (jangan kirim gl_account_id); di atas batas `policy` = menunggu'
+        ' persetujuan keuangan, beri tahu pengguna sebelum mengusulkan.'),
+    "PUT /api/finance/gl-mapping/petty-cash-categories": (
+        '{"categories": [{"id": "<kosong = kategori baru>", "name": "", "gl_account_id": "<id akun beban>", "active": true}]}'
+        ' — kategori kas kecil toko; yang tidak dikirim tidak berubah, tidak bisa dihapus (nonaktifkan).'),
     "POST /api/outlet/urgent-purchases": (
         '{"outlet_id": "", "purchase_date": "YYYY-MM-DD", "vendor_id": null, "vendor_text": "",'
         ' "payment_method_id": null, "paid_by": "", "receipt_url": null, "notes": "",'
@@ -206,7 +223,8 @@ BODY_HINTS: dict[str, str] = {
         'outlets wajib brand_id; akun login karyawan = user_id (daftar: GET /api/hr/employee-accounts).'),
     "POST /api/ai/finance/receipts/analyze": (
         '{"attachment_ids": ["<foto/PDF struk>"], "payment": "cash|petty|bank|ap|<coa_id>", "outlet_id": "<toko>",'
-        ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran.'),
+        ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran. "petty" (kas kecil, outlet_id wajib) →'
+        ' body "petty_cash" untuk POST /api/outlet/petty-cash, bukan jurnal.'),
     "POST /api/ai/finance/recon/{session_id}/choose": (
         '{"analysis_id": "<dari hasil analyze>", "row_id": "<baris berstatus pilihan>", "option_id": "<options[].id>"} — lalu '
         "bukukan lewat /apply dengan analysis_id yang sama. Jangan memilihkan sendiri: tanyakan ke pengguna"),

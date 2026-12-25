@@ -33,10 +33,10 @@ SUPPORTED_DIMENSIONS: dict[str, str] = {
 }
 
 SUPPORTED_METRICS: dict[str, str] = {
-    "sales": "Sales (validated daily_sales grand_total)",
+    "sales": "Revenue (pendapatan Laba Rugi, tanpa service charge & pajak)",
     "transaction_count": "Transaction count (validated daily_sales)",
     "cogs": "COGS (JE postings to COGS account)",
-    "gross_profit": "Gross Profit (sales - cogs)",
+    "gross_profit": "Gross Profit (revenue - cogs)",
     "ap_exposure": "AP Exposure (sisa hutang supplier, sama dengan AP Aging)",
     "po_count": "PO count",
     "gr_count": "GR count",

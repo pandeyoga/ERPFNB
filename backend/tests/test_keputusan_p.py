@@ -324,3 +324,131 @@ def test_advance_cap_also_guards_own_request(app, db):  # noqa: F811
                      user=u["me"])
         assert a["status"] == "awaiting_approval"
     run(go())
+
+
+# ───────────────────────────── M-367: gaji per hari kalender ─────────────────────────────
+
+async def payroll(app, u, period: str, *, post: bool = False, **kw) -> dict:  # noqa: F811
+    c = await ok(app, "POST", "/api/hr/payroll", {"period": period, **kw}, user=u["hrm"])
+    if post:
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/approve", {}, user=u["hrm2"])
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/post", {}, user=u["hrm2"])
+    return c
+
+
+def line(cycle: dict, eid: str = "e-1") -> dict:
+    return next(e for e in cycle["employees"] if e["employee_id"] == eid)
+
+
+def test_m367_joined_or_left_mid_month_is_paid_by_calendar_day(app, db):  # noqa: F811
+    """Masuk 10 Nov (21 dari 30 hari), keluar 15 Nov (15 hari), keduanya; sebulan penuh tidak berubah."""
+    async def go():
+        from services import hr_service
+        u = await base(db)
+        pay = {"basic_salary": 4_000_000, "bpjs_enrolled": True, "ptkp_status": "TK/0",
+               "components": [{"code": "MKN", "name": "Tunjangan Makan", "amount": 300_000}]}
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-10"}})
+        await add_employee(db, "e-2", join_date="2024-01-01")
+        await add_employee(db, "e-3", join_date="2026-11-15", end_date="2026-11-15")
+        await add_employee(db, "e-4", join_date="2026-11-01")
+        await db.employees.update_one({"id": "e-3"}, {"$set": {"status": "terminated"}})
+        for eid in ("e-1", "e-2", "e-3", "e-4"):
+            await hr_service.set_salary_master(eid, pay, user=u["hrm"])
+        c = await payroll(app, u, "2026-11", outlet_id="o-1")
+        one, full, day, first = (line(c, e) for e in ("e-1", "e-2", "e-3", "e-4"))
+        assert (one["active_days"], one["month_days"], one["basic"], one["allowances_total"]) == (21, 30, 2_800_000, 210_000)
+        assert (day["active_days"], day["basic"], day["allowances_total"]) == (1, 133_333, 10_000)
+        for x in (full, first):                                       # tanggal 1 = sebulan penuh
+            assert (x["active_days"], x["basic"], x["allowances_total"]) == (30, 4_000_000, 300_000) and "active_note" not in x
+        assert one["bpjs_employee"] == full["bpjs_employee"] > 0       # iuran bulanan dari upah sebulan
+        assert any("Karyawan 1: masuk 10 Nov 2026" in w and "21 dari 30 hari" in w for w in c["warnings"]), c["warnings"]
+        assert not any("Karyawan 2" in w or "Karyawan 4" in w for w in c["warnings"] if "dihitung" in w)
+        slip = (await ok(app, "GET", f"/api/hr/payroll/{c['id']}/payslip/e-1", user=u["hrm"]))["slip"]
+        assert slip["earnings"][0]["label"] == "Gaji Pokok (21 dari 30 hari)" and slip["note"].startswith("Masuk 10 Nov 2026")
+        assert sum(x["amount"] for x in slip["earnings"]) == slip["total_earnings"]
+        assert (await ok(app, "GET", f"/api/hr/payroll/{c['id']}/payslip/e-2", user=u["hrm"]))["slip"]["note"] is None
+    run(go())
+
+
+def test_m367_overtime_and_advance_are_not_prorated(app, db):  # noqa: F811
+    """Upah lembur per jam dari gaji sebulan penuh; cicilan kasbon dipotong utuh."""
+    async def go():
+        from services import self_service as ss
+        u = await base(db, salary=3_460_000)                            # 1/173 = Rp 20.000 per jam
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-16"}})
+        ot = await ss.request_overtime(u["me"], date="2026-11-20", start_time="18:00", end_time="20:00", reason="Stok")
+        await ss.decide_overtime(ot["id"], user=u["hrm"], approve=True)
+        a = await ask(app, u, 200_000, terms=1)
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/approve", {}, user=u["hrm"])
+        await ok(app, "POST", f"/api/hr/advances/{a['id']}/disburse", pay_body(u, payment_date="2026-10-20"), user=u["fs"])
+        x = line(await payroll(app, u, "2026-11"))
+        assert x["basic"] == 1_730_000 and x["overtime_pay"] == 70_000 and x["advance_repayment"] == 200_000
+    run(go())
+
+
+def test_m367_people_without_working_days_are_reported_not_paid(app, db):  # noqa: F811
+    """Tanggal Keluar sudah lewat, atau keluar tanpa tanggal padahal bulan lalu digaji → tidak digaji, HR diberi tahu."""
+    async def go():
+        from services import hr_service
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-01"}})
+        for eid in ("e-2", "e-3"):
+            await add_employee(db, eid, join_date="2026-10-01")
+            await hr_service.set_salary_master(eid, {"basic_salary": 4_000_000, "bpjs_enrolled": False}, user=u["hrm"])
+        await payroll(app, u, "2026-10", post=True)
+        await db.employees.update_one({"id": "e-2"}, {"$set": {"status": "terminated"}})
+        await db.employees.update_one({"id": "e-3"}, {"$set": {"end_date": "2026-10-31"}})       # status lupa diubah
+        c = await payroll(app, u, "2026-11")
+        assert [e["employee_id"] for e in c["employees"]] == ["e-1"]
+        assert any("Karyawan 2" in w and "tanpa Tanggal Keluar" in w for w in c["warnings"]), c["warnings"]
+        assert any("Karyawan 3" in w and "31 Okt 2026" in w for w in c["warnings"]), c["warnings"]
+    run(go())
+
+
+# ───────────────────────────── M-369: PPh 21 masa pajak terakhir ─────────────────────────────
+
+def test_m369_december_needs_every_month_of_the_year(app, db):  # noqa: F811
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2024-01-01"}})
+        r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-12"}, user=u["hrm"])
+        assert r.status_code == 400 and "PPH21_YEAR_INCOMPLETE" in r.text
+        for part in ("Karyawan 1", "Jan 2026", "Nov 2026", "cara lama"):
+            assert part in r.text, (part, r.text)
+        # masuk Oktober: hanya Okt & Nov yang ditagih; yang belum diposting juga menahan
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-05"}})
+        await payroll(app, u, "2026-11")
+        r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-12"}, user=u["hrm"])
+        assert r.status_code == 400 and "Okt 2026" in r.text and "Sep 2026" not in r.text and "belum diposting" in r.text, r.text
+    run(go())
+
+
+def test_m369_complete_year_and_new_joiner_pass(app, db):  # noqa: F811
+    async def go():
+        u = await base(db, salary=15_000_000)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-05"}})
+        for p in ("2026-10", "2026-11"):
+            await payroll(app, u, p, post=True)
+        from services import hr_service
+        await add_employee(db, "e-2", join_date="2026-12-10")            # tidak punya bulan sebelumnya
+        await hr_service.set_salary_master("e-2", {"basic_salary": 3_100_000, "bpjs_enrolled": False}, user=u["hrm"])
+        c = await payroll(app, u, "2026-12")
+        assert line(c)["is_final_period"] and line(c)["pph21_detail"]["bulan"] == ["2026-10", "2026-11", "2026-12"]
+        assert line(c, "e-2")["basic"] == 2_200_000 and line(c, "e-2")["active_days"] == 22
+    run(go())
+
+
+def test_m369_leaving_month_is_also_a_final_month(app, db):  # noqa: F811
+    """Keluar 15 November tanpa payroll Oktober → November ditolak; bulan biasa tetap bisa dibuat."""
+    async def go():
+        u = await base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-10-01"}})
+        c = await payroll(app, u, "2026-11")
+        await ok(app, "POST", f"/api/hr/payroll/{c['id']}/cancel", {"reason": "uji coba"}, user=u["hrm"])
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"end_date": "2026-11-15", "status": "terminated"}})
+        r = await call(app, "POST", "/api/hr/payroll", {"period": "2026-11"}, user=u["hrm"])
+        assert r.status_code == 400 and "Okt 2026" in r.text and "PPH21_YEAR_INCOMPLETE" in r.text, r.text
+        await payroll(app, u, "2026-10", post=True)
+        x = line(await payroll(app, u, "2026-11"))
+        assert x["is_final_period"] and x["basic"] == 2_000_000
+    run(go())

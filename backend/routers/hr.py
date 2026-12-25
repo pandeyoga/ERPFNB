@@ -15,9 +15,10 @@ from core.security import (
 from models.money_in import AdvanceCreateIn, AdvanceDisburseIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
-    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
+    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn, WorkdaysIn,
 )
 from services import approval_service, hr_service
+from services._hr import workdays
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
 
@@ -183,14 +184,44 @@ async def mark_advance_installment_paid(
 
 
 # ============================================================
-# SERVICE CHARGE
+# HARI KERJA (dasar pembagian service charge, M-362): diisi manajer toko, diperiksa & dibetulkan HR
+# ============================================================
+_PERIOD = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+@router.get("/workdays")
+async def get_workdays(outlet_id: str = Query(...), period: str = Query(..., pattern=_PERIOD),
+                       user: dict = Depends(require_any_perm("outlet.manager", "hr.service_charge.calculate"))):
+    enforce_outlet_scope(user, outlet_id)
+    return ok_envelope(await workdays.get_sheet(period, outlet_id))
+
+
+@router.get("/workdays/summary")
+async def workdays_summary(period: str = Query(..., pattern=_PERIOD),
+                           user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    """Per toko: hari kerja sudah dikirim atau belum, dan berapa orang yang belum diisi."""
+    return ok_envelope(await workdays.summary(period, outlet_ids=scoped_outlet_ids(user)))
+
+
+@router.put("/workdays")
+async def save_workdays(body: WorkdaysIn,
+                        user: dict = Depends(require_any_perm("outlet.manager", "hr.service_charge.calculate"))):
+    enforce_outlet_scope(user, body.outlet_id)
+    held = user.get("permissions") or []
+    return ok_envelope(await workdays.save_sheet(
+        body.period, body.outlet_id, [r.model_dump() for r in body.rows], submit=body.submit, user=user,
+        by_hr="*" in held or workdays.REVIEW_PERM in held))
+
+
+# ============================================================
+# SERVICE CHARGE — HR menghitung, manajer keuangan (orang lain) menyetujui & membukukan
 # ============================================================
 @router.get("/service-charges")
 async def list_service_charge(
     period: Optional[str] = None, outlet_id: Optional[str] = None,
     status: Optional[str] = None,
     page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("hr.service_charge.calculate")),
+    user: dict = Depends(require_any_perm("hr.service_charge.calculate", "finance.staff_pay.approve")),
 ):
     items, meta = await hr_service.list_service_charge(
         period=period, outlet_id=outlet_id, status=status,
@@ -200,9 +231,9 @@ async def list_service_charge(
 
 
 @router.get("/service-charges/policy")
-async def service_charge_policy(outlet_id: str = Query(...), period: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+async def service_charge_policy(outlet_id: str = Query(...), period: str = Query(..., pattern=_PERIOD),
                                 user: dict = Depends(require_perm("hr.service_charge.calculate"))):
-    """Potongan L&B/L&D & hari kerja dari aturan admin untuk toko & periode ini, beserta asal aturannya (M-383)."""
+    """Potongan L&B/L&D dari aturan admin untuk toko & periode ini, beserta asal aturannya (M-383)."""
     enforce_outlet_scope(user, outlet_id)
     d = await hr_service.service_charge_policy(outlet_id, period)
     return ok_envelope({k: v for k, v in d.items() if k != "rule"})
@@ -210,7 +241,7 @@ async def service_charge_policy(outlet_id: str = Query(...), period: str = Query
 
 @router.get("/service-charges/{sc_id}")
 async def get_service_charge(sc_id: str,
-                              user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+                              user: dict = Depends(require_any_perm("hr.service_charge.calculate", "finance.staff_pay.approve"))):
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.get_service_charge(sc_id))
 
@@ -225,21 +256,29 @@ async def calculate_service_charge(body: ServiceChargeCalcIn,
 
 @router.post("/service-charges/{sc_id}/approve")
 async def approve_service_charge(sc_id: str,
-                                  user: dict = Depends(require_perm("hr.service_charge.post"))):
+                                  user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.approve_service_charge(sc_id, user=user))
 
 
+@router.post("/service-charges/{sc_id}/reject")
+async def reject_service_charge(sc_id: str, body: ReasonIn = Body(default=ReasonIn()),
+                                user: dict = Depends(require_perm("finance.staff_pay.approve"))):
+    """Kembalikan ke HR beserta alasannya; HR membetulkan lalu menghitung ulang."""
+    await _service_charge(sc_id, user)
+    return ok_envelope(await hr_service.reject_service_charge(sc_id, user=user, reason=body.reason))
+
+
 @router.post("/service-charges/{sc_id}/post")
 async def post_service_charge(sc_id: str, body: ServiceChargePostIn = Body(default=ServiceChargePostIn()),
-                               user: dict = Depends(require_perm("hr.service_charge.post"))):
+                               user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.post_service_charge(sc_id, user=user, confirm_incomplete=body.confirm_incomplete))
 
 
 @router.post("/service-charges/{sc_id}/cancel")
 async def cancel_service_charge(sc_id: str, body: ReasonIn = Body(default=ReasonIn()),
-                                user: dict = Depends(require_perm("hr.service_charge.post"))):
+                                user: dict = Depends(require_any_perm("hr.service_charge.post", "finance.staff_pay.approve"))):
     """Batalkan yang sudah diposting: jurnal & dana L&B dibalik, lalu bisa dihitung ulang (M-363)."""
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.cancel_service_charge(sc_id, user=user, reason=body.reason))
@@ -268,7 +307,7 @@ async def list_runs(
     scheme_id: Optional[str] = None, period: Optional[str] = None,
     status: Optional[str] = None,
     page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("hr.incentive.calculate")),
+    user: dict = Depends(require_any_perm("hr.incentive.calculate", "finance.staff_pay.approve")),
 ):
     items, meta = await hr_service.list_runs(
         scheme_id=scheme_id, period=period, status=status,
@@ -279,7 +318,7 @@ async def list_runs(
 
 @router.get("/incentive-runs/{run_id}")
 async def get_run(run_id: str,
-                   user: dict = Depends(require_perm("hr.incentive.calculate"))):
+                   user: dict = Depends(require_any_perm("hr.incentive.calculate", "finance.staff_pay.approve"))):
     await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.get_run(run_id))
 
@@ -292,14 +331,21 @@ async def calculate_incentive(body: IncentiveCalcIn,
 
 @router.post("/incentive-runs/{run_id}/approve")
 async def approve_incentive(run_id: str,
-                              user: dict = Depends(require_perm("hr.incentive.approve"))):
+                              user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.approve_incentive(run_id, user=user))
 
 
+@router.post("/incentive-runs/{run_id}/reject")
+async def reject_incentive(run_id: str, body: ReasonIn = Body(default=ReasonIn()),
+                           user: dict = Depends(require_perm("finance.staff_pay.approve"))):
+    await _incentive_run(run_id, user)
+    return ok_envelope(await hr_service.reject_incentive(run_id, user=user, reason=body.reason))
+
+
 @router.post("/incentive-runs/{run_id}/post")
 async def post_incentive(run_id: str,
-                          user: dict = Depends(require_perm("hr.incentive.approve"))):
+                          user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.post_incentive(run_id, user=user))
 

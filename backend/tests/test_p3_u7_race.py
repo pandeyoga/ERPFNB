@@ -437,7 +437,7 @@ def test_status_cancel_vs_receive_deposit_keeps_refund_pending(app, db, monkeypa
             ids.append(r["id"])
         yield_db_ops(monkeypatch)
         for rid in ids:   # beberapa urutan selang-seling (posisi tunda berbeda per putaran)
-            await race(call(app, "POST", f"/api/reservations/{rid}/status", {"status": "cancelled"}),
+            await race(call(app, "POST", f"/api/reservations/{rid}/status", {"status": "cancelled", "reason": "Tamu batal"}),
                        update_deposit(rid, user_id=B["id"], deposit_status="paid", dp_payment_method="cash"))
         return [await db.reservations.find_one({"id": rid}, {"_id": 0}) for rid in ids]
 

@@ -413,7 +413,7 @@ export default function DailySalesForm() {
       return;
     }
     if (sen(saved.grand_total) !== shown) {
-      toast.error(`Belum diajukan: grand total dihitung server ${fmtRp(saved.grand_total)}, di layar ${fmtRp(shown / 100)}. Periksa diskon voucher dan pembayaran, lalu ajukan lagi.`);
+      toast.error(`Belum diajukan: total diterima menurut server ${fmtRp(saved.grand_total)}, di layar ${fmtRp(shown / 100)}. Periksa diskon voucher dan pembayaran, lalu ajukan lagi.`);
       setSubmitting(false);
       return;
     }
@@ -627,7 +627,7 @@ export default function DailySalesForm() {
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <Receipt className="h-4 w-4 text-amber-800 dark:text-amber-400" />
             <h3 className="text-sm md:text-base font-semibold">Voucher</h3>
-            <span className="text-xs text-muted-foreground">Opsional — diskon otomatis diterapkan.</span>
+            <span className="text-xs text-muted-foreground">Voucher member atau voucher perusahaan yang belum dipakai di layar Voucher Redemption.</span>
           </div>
           {voucherStatus?.valid ? (
             <div className="space-y-3">
@@ -675,7 +675,7 @@ export default function DailySalesForm() {
                   "inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg ring-1 ring-inset",
                   voucherStatus.status === "checking" && "bg-blue-500/15 text-blue-800 dark:text-blue-400 ring-blue-500/30",
                   voucherStatus.status === "invalid" && "bg-red-500/15 text-red-800 dark:text-red-400 ring-red-500/30",
-                  ["expired", "customer_mismatch", "not_allowed"].includes(voucherStatus.status) && "bg-amber-500/15 text-amber-800 dark:text-amber-400 ring-amber-500/30",
+                  ["expired", "customer_mismatch", "not_allowed", "ambiguous"].includes(voucherStatus.status) && "bg-amber-500/15 text-amber-800 dark:text-amber-400 ring-amber-500/30",
                   voucherStatus.status === "used" && "bg-zinc-500/15 text-foreground dark:text-zinc-300 ring-zinc-500/30",
                 )}
                 data-testid="daily-sales-voucher-status-pill">

@@ -315,13 +315,10 @@ def test_home_profit_walk_and_compare_follow_context(db, app):
 
 def test_cash_projection_starts_from_the_filtered_balance(db, app):
     """M-063: saldo awal proyeksi 728 jt (Group) padahal kartu di atasnya 715 jt (konteks brand)."""
-    from services import cash_position_service as cps
-
     async def go():
         await _shops(db)
-        for code, outlet, bal in (("K1", O1, 1_000_000), ("K3", O3, 400_000)):
-            acc = await cps.create_account({"code": code, "name": code, "type": "petty_cash", "outlet_id": outlet}, user=A)
-            await cps.update_balance(acc["id"], bal, user=A)
+        for outlet, cash in ((O1, 1_000_000), (O3, 400_000)):        # M-005: saldo kas = pembukuan (tunai penjualan toko)
+            await _sell(db, outlet, "2026-12-20", cash)
 
         async def both(q):
             pos = await _get(app, f"/api/finance/cash/position{q}", _u("eks"))

@@ -79,9 +79,9 @@ export function buildExecReport(data, { compress = true } = {}) {
   const week = weekSales(k);
   section("Ringkasan");
   [
-    ["Sales Hari Ini", today.value, today.sub],
-    ["Sales WTD", week.value, week.sub],
-    ["Sales periode", fmtRp(k.sales_mtd), `Periode ${k.period || period}`],
+    ["Revenue Hari Ini", today.value, today.sub],
+    ["Revenue Minggu Ini", week.value, week.sub],
+    ["Revenue periode", fmtRp(k.sales_mtd), k.opname?.final === false ? k.opname.badge : `Periode ${k.period || period}`],
     ["Nilai Inventory", fmtRp(k.inventory_value), k.inventory_item_count == null ? "" : `${fmtNumber(k.inventory_item_count)} item`],
     ["AP Exposure", fmtRp(k.ap_exposure), "Hutang belum dibayar"],
     ["Menunggu Validasi", fmtNumber(k.pending_validations), "Daily sales menunggu validasi"],
@@ -96,7 +96,7 @@ export function buildExecReport(data, { compress = true } = {}) {
 
   // Tren
   if (trend?.series?.length) {
-    section("Sales Trend", `${fmtDate(trend.start, "DD MMM YYYY")} - ${fmtDate(trend.end, "DD MMM YYYY")}`);
+    section("Tren Revenue", `${fmtDate(trend.start, "DD MMM YYYY")} - ${fmtDate(trend.end, "DD MMM YYYY")}`);
     const c = trend.comparison;
     text(`Total ${trend.days} hari: ${fmtRp(trend.total)}`, M, { bold: true });
     text(`Rata-rata per hari ${fmtRp(trend.avg_daily)}`, right, { align: "right" });
@@ -154,7 +154,7 @@ export function buildExecReport(data, { compress = true } = {}) {
   const brands = brandMix?.rows || [];
   if (brands.length) {
     section("Brand Mix", null, brands.length);
-    table([{ label: "Brand", x: M, width: 80 }, { label: "Sales", x: M + 120, align: "right" },
+    table([{ label: "Brand", x: M, width: 80 }, { label: "Revenue", x: M + 120, align: "right" },
       { label: "Transaksi", x: M + 150, align: "right" }, { label: "Share", x: right, align: "right" }],
     brands.map((b) => [b.brand_name, fmtRp(b.total), fmtNumber(b.trx), share(b.share_pct, 100)]));
   }

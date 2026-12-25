@@ -64,6 +64,7 @@ function generatePayslipPDF(cycle, empData, companyName, outlets) {
   // Pendapatan & potongan
   txt("PENDAPATAN", ml, true, 9); y += 5;
   slip.earnings.forEach((r) => row(r.label, r.amount));
+  if (slip.note) doc.splitTextToSize(slip.note, mr - ml).forEach((t) => { txt(t, ml, false, 7); y += 4; });
   total("Total Pendapatan", slip.total_earnings);
   txt("POTONGAN", ml, true, 9); y += 5;
   slip.deductions.forEach((r) => row(r.label, r.amount));

@@ -47,12 +47,14 @@ const SALES_SENT = ["submitted", "validating", "validated"];
 export function stepStates(status) {
   if (!status) return {};
   const it = Object.fromEntries((status.items || []).map(i => [i.key, i]));
+  const cash = it.cash_count;
+  const open = cash?.required && !cash.ok && cash.status !== "not_ready" ? `Uang laci: ${cash.label}` : "Hari belum ditutup";
   return {
     sales: { done: SALES_SENT.includes(it.sales?.status), label: it.sales?.label },
     orders: { done: !!it.kdo_bdo?.ok, label: it.kdo_bdo?.label },
     cash: { done: !!it.petty_cash?.ok, label: it.petty_cash?.label },
     close: { done: !!status.closed, label: status.closed
-      ? `Hari sudah ditutup oleh ${status.record?.closed_by_name || "petugas"}` : "Hari belum ditutup" },
+      ? `Hari sudah ditutup oleh ${status.record?.closed_by_name || "petugas"}` : open },
   };
 }
 
@@ -87,7 +89,7 @@ const STEPS = [
   {
     id: "close",
     name: "Daily Close",
-    desc: "Checklist + upload slip setoran + lock day",
+    desc: "Hitung uang laci, unggah slip setoran, lalu tutup hari",
     icon: ClipboardCheck,
     accent: "from-rose-500/20 to-rose-500/5",
     helpId: "outlet-eod-submit",

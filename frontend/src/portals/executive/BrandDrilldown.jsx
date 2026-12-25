@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { usePeriodParam, withPeriod } from "./usePeriodParam";
+import OpnameNote, { marginText } from "@/components/shared/OpnameNote";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
@@ -95,16 +96,18 @@ export default function BrandDrilldown() {
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="brand-drilldown-kpi">
-        {/* Revenue, GP % & Net = P&L buku besar (neto), sama dengan drilldown outlet; penjualan kotor harian di keterangan. */}
-        <CompactStatCard testIdPrefix="kpi" label="Revenue Neto" value={fmtRp(k.revenue_mtd)} icon={Receipt} color="aurora-1"
-          sub={`Penjualan kotor ${fmtRp(k.gross_sales)} · ${fmtNumber(k.trx)} trx`} />
-        <CompactStatCard testIdPrefix="kpi" label="GP %" value={`${k.gp_pct?.toFixed?.(1) ?? "0"}%`}
+        {/* Revenue, GP % & Net = Laba Rugi (tanpa service charge & pajak); yang dibayar tamu di keterangan (M-042). */}
+        <CompactStatCard testIdPrefix="kpi" label="Revenue" value={fmtRp(k.revenue_mtd)} icon={Receipt} color="aurora-1"
+          sub={`Total diterima ${fmtRp(k.gross_sales)} · ${fmtNumber(k.trx)} trx`} />
+        <CompactStatCard testIdPrefix="kpi" label="GP %" value={marginText(k.gp_pct)}
           sub={`COGS: ${fmtRp(k.cogs)}`} icon={TrendingUp} color="aurora-2" />
         <CompactStatCard testIdPrefix="kpi" label={period === periodJakarta() ? "Net (MTD)" : "Net"} value={fmtRp(k.net)}
-          sub="Revenue neto − COGS − OpEx" icon={Wallet} color="aurora-4" />
+          sub={k.opname?.final === false ? k.opname.badge : "Revenue − COGS − OpEx"} icon={Wallet} color="aurora-4" />
         <CompactStatCard testIdPrefix="kpi" label="Outlets" value={`${k.active_outlets}/${k.outlet_count}`}
           sub="aktif / total" icon={Layers} color="aurora-5" />
       </div>
+
+      <OpnameNote opname={k.opname} />
 
       <Tabs defaultValue="outlets" className="w-full">
         <TabsList>
@@ -139,7 +142,7 @@ export default function BrandDrilldown() {
                     <div className="h-full grad-aurora" style={{ width: `${Math.min(100, o.share_pct).toFixed(1)}%` }} />
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">
-                    {(o.share_pct ?? 0).toFixed(1)}% penjualan kotor brand · klik untuk detail outlet
+                    {(o.share_pct ?? 0).toFixed(1)}% penjualan brand · klik untuk detail outlet
                   </div>
                 </button>
               ))}
@@ -149,7 +152,7 @@ export default function BrandDrilldown() {
 
         {/* COST STRUCTURE TAB */}
         <TabsContent value="cost" className="glass-card p-4">
-          <CostStructureTable cs={cs} />
+          <CostStructureTable cs={cs} final={k.opname?.final !== false} />
         </TabsContent>
 
         {/* TRENDS TAB */}
@@ -169,7 +172,7 @@ function BackButton({ onClick }) {
   );
 }
 
-function CostStructureTable({ cs }) {
+function CostStructureTable({ cs, final }) {
   const rows = [
     { label: "Revenue", value: cs.revenue, color: "text-foreground" },
     { label: "COGS", value: cs.cogs, color: "text-amber-800 dark:text-amber-400" },
@@ -207,7 +210,7 @@ function CostStructureTable({ cs }) {
         );
       })}
       <div className="pt-3 mt-3 border-t border-border/50 text-xs text-muted-foreground">
-        Net Margin: <span className="text-foreground font-semibold">{fmtPct(cs.revenue ? (cs.net / cs.revenue) * 100 : 0)}</span>
+        Net Margin: <span className="text-foreground font-semibold">{final ? fmtPct(cs.revenue ? (cs.net / cs.revenue) * 100 : 0) : "Belum final"}</span>
       </div>
     </div>
   );

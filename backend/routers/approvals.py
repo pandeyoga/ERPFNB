@@ -6,7 +6,7 @@ from pydantic import Field
 from core.db import serialize
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
 from core.security import current_user, load_scoped, require_group_scope
-from models.money_in import BodyIn, Id, OptDate, Short, Text
+from models.money_in import BodyIn, Id, Money, OptDate, Short, Text
 from services import approval_service
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
@@ -22,6 +22,8 @@ class QuickActionIn(BodyIn):
     note: Optional[Text] = None
     reason: Optional[Text] = None
     low_funds_reason: Optional[Text] = Field(None, description="alasan tetap menyetujui walau saldo rekening kurang (M-019)")
+    version: Optional[int] = Field(None, ge=0, description="ar_invoice_send: `version` baris antrean yang dilihat (M-473)")
+    total_amount: Optional[Money] = Field(None, description="ar_invoice_send: nominal baris antrean yang dilihat")
 
 
 class DelegationIn(BodyIn):
@@ -197,7 +199,8 @@ async def quick_action(body: QuickActionIn,
             raise ValidationError("Draf invoice tidak ditolak dari sini. Minta pembuatnya memperbaiki, atau ubah draf itu di "
                                   "Finance › Piutang (AR)", field="action")
         from services import _ar as ar_service
-        res = await ar_service.send_invoice(eid, user_id=user["id"], user=user)
+        res = await ar_service.send_invoice(eid, user_id=user["id"], user=user, version=body.version,
+                                            total_amount=body.total_amount)
     elif et == "stock_opname":
         from services._inventory import opname_approval
         res = await (opname_approval.approve_opname(eid, user=user, note=note) if action == "approve"
@@ -220,6 +223,14 @@ async def quick_action(body: QuickActionIn,
         from services._finance import payment_cancellation as pc
         res = await (pc.approve_cancellation(eid, user=user, note=note) if action == "approve"
                      else pc.reject_cancellation(eid, user=user, reason=body.reason))
+    elif et == "service_charge":
+        from services import hr_service
+        res = await (hr_service.approve_service_charge(eid, user=user) if action == "approve"
+                     else hr_service.reject_service_charge(eid, user=user, reason=reason))
+    elif et == "incentive_run":
+        from services import hr_service
+        res = await (hr_service.approve_incentive(eid, user=user) if action == "approve"
+                     else hr_service.reject_incentive(eid, user=user, reason=reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

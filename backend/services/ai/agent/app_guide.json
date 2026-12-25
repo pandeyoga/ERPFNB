@@ -916,6 +916,16 @@
    ]
   },
   {
+   "label": "Pesan dari Situs",
+   "path": "/outlet/site-messages",
+   "perms": [
+    "crm.site_message.manage"
+   ],
+   "portal": "Outlet",
+   "section": "CRM & Reservasi",
+   "tours": []
+  },
+  {
    "label": "Menu & Resep",
    "path": "/outlet/menu",
    "perms": [
@@ -1499,6 +1509,9 @@
    "reservations.create",
    "reservations.manage"
   ],
+  "/outlet/site-messages": [
+   "crm.site_message.manage"
+  ],
   "/outlet/urgent-purchase": [
    "finance.payment.approve",
    "outlet.urgent_purchase.create"
@@ -1660,7 +1673,7 @@
      "title": "Langkah 2: Rekonsiliasi Petty Cash"
     },
     {
-     "content": "Unggah slip setoran, lalu Submit Daily Close. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
+     "content": "Hitung uang tunai di laci, unggah slip setoran, lalu Submit Daily Close. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
      "title": "Langkah 4: Tutup Hari"
     }
    ]
@@ -1679,7 +1692,7 @@
      "title": "KPI Reservasi & Loyalty"
     },
     {
-     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — tukar poin/voucher\n• Daftar Reservasi — lihat semua",
+     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — pakai voucher member atau voucher perusahaan\n• Daftar Reservasi — lihat semua",
      "title": "Quick Actions"
     },
     {
@@ -1770,7 +1783,7 @@
    "name": "Daily Close",
    "steps": [
     {
-     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai, dan uang tunai di laci sudah dihitung sebelum bisa close.",
      "title": "Daily Close"
     },
     {
@@ -1789,7 +1802,7 @@
      "title": "Petty Cash"
     },
     {
-     "content": "Kategori yang tersedia:\n\n• Operasional — sabun, tisu, dll\n• Darurat — pembelian mendadak\n• Transport — ongkir\n• Lain-lain — wajib ada keterangan\n\nSelalu upload foto nota!",
+     "content": "Pilih kategori yang paling cocok, misalnya Bahan, Kebersihan, atau Parkir & Transport. Akun pembukuannya terisi otomatis.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Selalu lampirkan foto struk.",
      "title": "Kategori & Bukti"
     }
    ]
@@ -1917,7 +1930,7 @@
      "title": "Nilai Transaksi"
     },
     {
-     "content": "Klik untuk akumulasi poin ke akun member. Konfirmasi sukses akan ditampilkan.",
+     "content": "Klik untuk akumulasi poin ke akun member. Member baru juga dikirimi tautan untuk membuat sandi lewat WhatsApp; hasil kirimnya terlihat di layar ini.",
      "title": "Tambah Poin"
     }
    ]
@@ -2321,16 +2334,16 @@
    ]
   },
   {
-   "description": "Atur parameter bisnis: sales schema, petty cash policy, dan lainnya.",
+   "description": "Atur parameter bisnis: batas kontrol, kas kecil, service charge, dan anomali.",
    "id": "admin-configuration",
    "name": "Business Rules Configuration",
    "steps": [
     {
-     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: sales input schema, petty cash policy, service charge, dan incentive scheme.",
+     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: batas kontrol, kas kecil, service charge, dan deteksi anomali. Semuanya langsung dipakai aplikasi.",
      "title": "Business Rules Configuration"
     },
     {
-     "content": "• Sales Schemas — field custom di daily sales per brand\n• Petty Cash Policies — limit, kategori, approval threshold\n• Service Charge Policies — rate SC per outlet\n• Incentive Schemes — formula bonus per jabatan\n• Anomaly Thresholds — batas deteksi anomali",
+     "content": "• Control limits — batas yang butuh persetujuan orang kedua\n• Petty cash — batas belanja tanpa persetujuan, maksimum per transaksi & per bulan, foto struk\n• Service charge — persentase dan potongannya\n• Anomaly thresholds — batas deteksi anomali",
      "title": "Modul Konfigurasi"
     },
     {
@@ -3480,12 +3493,12 @@
    ]
   },
   {
-   "description": "Posisi kas real-time, proyeksi runway, dan rencana kas.",
+   "description": "Saldo kas & bank menurut pembukuan, pembanding saldo bank, runway, dan ramalan kas.",
    "id": "finance-cash-position",
    "name": "Cash Position",
    "steps": [
     {
-     "content": "Posisi kas group: saldo, kewajiban jatuh tempo, dan runway (berapa lama kas bertahan).",
+     "content": "Saldo kas & bank menurut pembukuan, kewajiban jatuh tempo, runway (berapa lama kas cukup tanpa penjualan), dan uang toko yang terlalu lama belum masuk bank.",
      "title": "Cash Position"
     },
     {
@@ -3497,8 +3510,8 @@
      "title": "Status Kesehatan Kas"
     },
     {
-     "content": "Tambah proyeksi penerimaan/pengeluaran agar forecast kas lebih akurat.",
-     "title": "Catat Rencana Kas"
+     "content": "Untuk rekening yang mutasinya tidak diunggah di Rekonsiliasi Bank: catat saldo dari aplikasi bank sebagai pembanding. Saldo resmi tetap dari pembukuan.",
+     "title": "Saldo Menurut Bank"
     }
    ]
   },
@@ -3940,7 +3953,7 @@
      "title": "Ekspor PDF"
     },
     {
-     "content": "Sales Hari Ini / WTD / MTD + Inventory Value. Klik untuk drill ke source page.",
+     "content": "Revenue Hari Ini / Minggu Ini / Bulan Ini (tanpa service charge & pajak) + Nilai Inventory. Klik untuk drill ke source page.",
      "title": "KPI Primary Strip"
     }
    ]
@@ -4005,7 +4018,7 @@
      "title": "Detail Brand"
     },
     {
-     "content": "Revenue neto, GP%, Net, dan jumlah outlet aktif untuk brand ini.",
+     "content": "Revenue, GP%, Net, dan jumlah outlet aktif untuk brand ini.",
      "title": "KPI Brand"
     },
     {
@@ -4238,7 +4251,7 @@
      "title": "Owner Cockpit"
     },
     {
-     "content": "KPI kritis harian: Sales Hari Ini, Cash Total, Pending Approvals, Anomalies. Klik untuk drill-down.",
+     "content": "KPI kritis harian: Saldo kas & bank (menurut pembukuan), Revenue MTD, AP 7 Hari, Anomali. Klik untuk drill-down.",
      "title": "KPI Summary"
     },
     {
@@ -4252,21 +4265,21 @@
    ]
   },
   {
-   "description": "Lihat posisi kas total group dan proyeksi ke depan.",
+   "description": "Lihat saldo kas group menurut pembukuan dan ramalan ke depan.",
    "id": "owner-cash",
    "name": "Cash Position",
    "steps": [
     {
-     "content": "Posisi kas group secara real-time: Bank + Petty Cash semua outlet. Monitor apakah ada cash crunch dalam waktu dekat.",
+     "content": "Saldo kas group menurut pembukuan: bank, kas di tangan, dan petty cash semua toko. Uang toko yang terlalu lama belum masuk bank diberi peringatan.",
      "title": "Cash Position"
     },
     {
-     "content": "• Bank — saldo rekening perusahaan\n• Petty Cash — kas kecil di tiap outlet\n• E-Wallet — GoPay/OVO/QRIS business\n\nTotal otomatis diupdate dari payment + daily close.",
+     "content": "• Bank — saldo rekening di pembukuan; di bawahnya saldo menurut bank dan selisihnya\n• Kas di tangan — uang tunai toko yang belum disetor\n• Petty Cash — kas kecil di tiap outlet\n• E-Wallet — GoPay/OVO/QRIS business\n\nTotal berubah setiap ada jurnal yang diposting.",
      "title": "Komposisi Kas"
     },
     {
-     "content": "Proyeksi arus kas berdasarkan AP jatuh tempo dan penerimaan expected. Flag merah = potensi cash crunch dalam 7 hari.",
-     "title": "Proyeksi Kas"
+     "content": "Berapa hari kas cukup untuk beban harian bila tidak ada penjualan. Merah = kurang dari 14 hari. Ramalan dengan perkiraan penjualan ada di grafik di bawahnya.",
+     "title": "Runway"
     }
    ]
   },
@@ -4493,7 +4506,7 @@
      "title": "Jenis Insentif"
     },
     {
-     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di Admin > Configuration > Incentive Schemes.",
+     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Rumusnya diatur di tab Schemes di halaman ini.",
      "title": "Workflow Insentif"
     }
    ]
@@ -4518,12 +4531,12 @@
    ]
   },
   {
-   "description": "Terbitkan & kelola voucher karyawan (mis. meal/benefit).",
+   "description": "Terbitkan & kelola voucher perusahaan; berlaku di semua toko, sekali pakai.",
    "id": "hr-voucher",
    "name": "HR Voucher",
    "steps": [
     {
-     "content": "Kelola voucher karyawan — penerbitan, penggunaan, dan posting jurnal terkait.",
+     "content": "Kelola voucher terbitan perusahaan: penerbitan, pemakaian, dan jurnalnya. Semua toko menerimanya di layar Voucher Redemption, sekali pakai.",
      "title": "HR Voucher"
     },
     {

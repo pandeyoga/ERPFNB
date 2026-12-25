@@ -126,18 +126,23 @@ _SOD_ACTIONS = {"approve": "menyetujui", "post": "memposting", "post_now": "memp
 
 
 def maker_of(doc: dict) -> Optional[str]:
-    """Pembuat dokumen: `created_by` (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
-    return (doc or {}).get("created_by") or (doc or {}).get("requester_user_id")
+    """Pembuat dokumen: `calculated_by` (service charge & insentif: yang menghitung angkanya terakhir), `created_by`
+    (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
+    doc = doc or {}
+    return doc.get("calculated_by") or doc.get("created_by") or doc.get("requester_user_id")
 
 
-# Dokumen yang dikerjakan beberapa orang (M-187, M-197): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.
+# Dokumen yang dikerjakan beberapa orang (M-187, M-197, M-473): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.
 _PARTY_TEXT = {"stock_opname": "Yang memulai, menghitung, atau mengajukan opname tidak boleh mengesahkannya sendiri",
                "transfer_shortage": "Pembuat, pengirim, dan penerima kiriman tidak boleh memutus barang yang kurang",
-               "stock_waste": "Yang mencatat bahan terbuang tidak boleh mengesahkan catatannya sendiri"}
+               "stock_waste": "Yang mencatat bahan terbuang tidak boleh mengesahkan catatannya sendiri",
+               "ar_invoice": "Yang membuat atau mengubah draf invoice tidak boleh mengirimnya sendiri",
+               "ar_invoice_send": "Yang membuat atau mengubah draf invoice tidak boleh mengirimnya sendiri"}
 
 
 def involved_in(doc: dict) -> set[str]:
-    """Pembuat + semua yang ikut mengerjakan dokumen (`sod_user_ids`: penghitung opname, pengirim & penerima kiriman)."""
+    """Pembuat + semua yang ikut mengerjakan dokumen (`sod_user_ids`: penghitung opname, pengirim & penerima kiriman,
+    pengubah draf invoice)."""
     return {i for i in (maker_of(doc), *((doc or {}).get("sod_user_ids") or [])) if i}
 
 

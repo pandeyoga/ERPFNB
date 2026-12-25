@@ -9,7 +9,7 @@ jest.mock("@/lib/api", () => ({
   __esModule: true, API_BASE: "/api", unwrap: (r) => r?.data?.data ?? null, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) },
 }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: (p) => mockPerms.includes(p) }) }));
-jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn() } }));
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
 jest.mock("react-router-dom", () => ({ Link: ({ to, children }) => <a href={to}>{children}</a>, useLocation: () => ({}), useNavigate: () => () => {} }), { virtual: true });
 jest.mock("@/components/shared/FileDropZone", () => ({ __esModule: true, default: ({ onUploaded }) => (
   <button type="button" data-testid="unggah" onClick={() => onUploaded({ id: "slip1" })}>unggah</button>) }));
@@ -68,4 +68,64 @@ test("hari dengan penjualan tetap wajib slip", async () => {
   await klik("unggah");
   await klik("dc-submit");
   expect(mockPost).toHaveBeenCalledWith("/outlet/daily-close/submit", expect.objectContaining({ deposit_slip_attachment_id: "slip1" }));
+});
+
+/* ── M-228: hitung uang tunai di laci ── */
+const laci = (over) => ({ key: "cash_count", title: "Uang tunai di laci dihitung", ok: false, required: true, status: "not_counted", label: "Belum dihitung", count: null, ...over });
+const hitungan = (over) => ({ counted: 90000, expected: 100000, difference: -10000, reason: null, counted_by_name: "Manajer Toko", times: 1, history: [],
+  counts: [{ counted_cash: 90000, opening_float: 0, label: null, shift_id: null, terminal_id: null }],
+  breakdown: [{ key: "sales", label: "Penjualan tunai", amount: 120000 }, { key: "urgent", label: "Urgent Purchase dibayar tunai", amount: -20000 }], ...over });
+const denganLaci = (item) => { const s = status({ slip: true }); s.items.push(item); return { ...s, can_close: s.items.every((i) => i.ok) }; };
+
+test("uang laci: pembanding tidak tampil sebelum dihitung; selisih minta alasan; sesudah itu hari siap ditutup", async () => {
+  mockStatus = denganLaci(laci());
+  const berubah = jest.fn();
+  await buka(berubah);
+  expect(screen.getByTestId("dc-cash-count")).toHaveTextContent("Jangan masukkan uang modal laci dan kas kecil");
+  expect(screen.queryByTestId("cash-count-summary")).toBeNull();
+  expect(screen.getByTestId("dc-cash-save")).toBeDisabled();
+  const selisih = laci({ status: "needs_reason", label: "Terhitung Rp 90.000, kurang Rp 10.000", count: hitungan() });
+  mockPost.mockResolvedValueOnce({ data: { data: selisih } });
+  fireEvent.change(screen.getByTestId("dc-cash-input"), { target: { value: "90000" } });
+  await klik("dc-cash-save");
+  expect(mockPost).toHaveBeenLastCalledWith("/outlet/daily-close/cash-count", {
+    outlet_id: "o1", date: "2026-12-20", cash_counts: [{ counted_cash: 90000 }], reason: null });
+  const ringkas = screen.getByTestId("cash-count-summary");
+  expect(ringkas).toHaveTextContent("Urgent Purchase dibayar tunai");
+  expect(ringkas.textContent.replace(/\u00A0/g, " ")).toContain("kurang Rp 10.000");
+  expect(screen.getByTestId("dc-cash-reason-save")).toBeDisabled();
+  mockPost.mockResolvedValueOnce({ data: { data: { ...selisih, ok: true, status: "counted", count: hitungan({ reason: "Salah kembalian" }) } } });
+  fireEvent.change(screen.getByTestId("dc-cash-reason"), { target: { value: "Salah kembalian" } });
+  await klik("dc-cash-reason-save");
+  expect(mockPost.mock.calls[1][1]).toMatchObject({ reason: "Salah kembalian", cash_counts: [{ counted_cash: 90000 }] });
+  expect(screen.queryByTestId("dc-cash-reason")).toBeNull();
+  expect(screen.getByTestId("cash-count-summary")).toHaveTextContent("Alasan: Salah kembalian");
+  expect(screen.getByTestId("dc-status-banner")).toHaveTextContent("Siap ditutup");
+  expect(berubah).toHaveBeenCalledTimes(2);
+});
+
+test("uang laci: nol adalah hitungan yang sah, dan hitungan bisa diulang", async () => {
+  mockStatus = denganLaci(laci({ status: "needs_reason", count: hitungan({ history: [{ at: null, counted: 80000, difference: -20000, reason: null }] }) }));
+  await buka();
+  expect(screen.getByTestId("cash-count-history").textContent.replace(/\u00A0/g, " ")).toContain("Hitungan sebelumnya: Rp 80.000");
+  await klik("dc-cash-recount");
+  fireEvent.change(screen.getByTestId("dc-cash-input"), { target: { value: "0" } });
+  expect(screen.getByTestId("dc-cash-count").textContent.replace(/\u00A0/g, " ")).toContain("Rp 0");
+  mockPost.mockResolvedValueOnce({ data: { data: laci({ ok: true, status: "counted", count: hitungan({ counted: 0, expected: 0, difference: 0 }) }) } });
+  await klik("dc-cash-save");
+  expect(mockPost.mock.calls[0][1].cash_counts).toEqual([{ counted_cash: 0 }]);
+  expect(screen.getByTestId("cash-count-summary")).toHaveTextContent("Cocok");
+});
+
+test("uang laci: orang lain lebih dulu menyimpan → checklist dimuat ulang; hari tanpa penjualan tidak meminta hitungan", async () => {
+  mockStatus = denganLaci(laci());
+  await buka();
+  const awal = mockGet.mock.calls.length;
+  mockPost.mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ message: "Hitungan baru saja disimpan orang lain" }] } } });
+  fireEvent.change(screen.getByTestId("dc-cash-input"), { target: { value: "5" } });
+  await klik("dc-cash-save");
+  expect(mockGet.mock.calls.length).toBe(awal + 1);
+  mockStatus = denganLaci(laci({ ok: true, required: false, status: "not_required" }));
+  await klik("dc-refresh");
+  expect(screen.queryByTestId("dc-cash-count")).toBeNull();
 });

@@ -589,6 +589,8 @@ async def ensure_indexes() -> None:
     await db.service_charge_periods.create_index(
         [("period", 1), ("outlet_id", 1)], unique=True, partialFilterExpression=_live_variable_pay,
         name="sc_period_outlet_live_unique")
+    # Satu lembar hari kerja per (periode, toko) — services/_hr/workdays.py
+    await db.service_charge_workdays.create_index([("period", 1), ("outlet_id", 1)], unique=True, name="scw_period_outlet_unique")
     await db.incentive_runs.create_index([("period", -1), ("status", 1)])
     # Pola sama untuk insentif: satu run hidup per (skema, periode, toko) — services/_hr/incentive.py
     await db.incentive_runs.create_index(

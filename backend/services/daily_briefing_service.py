@@ -21,8 +21,8 @@ from typing import Optional
 from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services import outlet_reads, sales_days
-from services._finance import reads as finance_reads
-from core.clock import period_now, today_local
+from services._finance import cash_balances, reads as finance_reads, store_results
+from core.clock import month_bounds, period_now, today_local
 from core.clock import now_iso as _now
 from services.period_compare import compare_window
 
@@ -57,7 +57,7 @@ def _format_idr(amount: float) -> str:
 
 
 def _sen(row: dict) -> int:
-    """Baris `outlet_reads.sales_totals` (Σ `grand_total_sen`, ADR-0012 F3) → integer sen; rupiah hanya di keluaran."""
+    """Baris `outlet_reads.sales_totals` (penjualan tanpa service charge & pajak) → integer sen; rupiah hanya di keluaran."""
     return int(row.get("total") or 0)
 
 
@@ -116,9 +116,9 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     # M-022/M-023: rentang hari yang sama (dulu tanggal 31 meluber ke awal bulan ini, dan hari ini yang belum
     # dilaporkan ikut dihitung di sisi bulan lalu)
     window = await compare_window(period_now())
-    mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.date_from, date_to=window.date_to, status=validated)
-    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.prev_from, date_to=window.prev_to,
-                                                          status=validated)
+    # M-042: Revenue bulan berjalan = Laba Rugi (rentang hari yang sama)
+    mtd_revenue = await store_results.revenue_sen(window.date_from, window.date_to)
+    last_mtd_revenue = await store_results.revenue_sen(window.prev_from, window.prev_to)
     mtd_delta_pct = (((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100)
                      if last_mtd_revenue > 0 and window.comparable else None)
 
@@ -154,8 +154,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
               for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    from services.cash_position_service import active_cash_balance_sen
-    cash_total = await active_cash_balance_sen()
+    cash_total = await cash_balances.total_cash_sen()      # M-005: saldo menurut pembukuan
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service
@@ -176,6 +175,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "last_mtd_revenue": cents_to_float(last_mtd_revenue),
         "mtd_delta_pct": mtd_delta_pct,
         "mtd_compare_label": window.label,
+        "opname": await store_results.opname_note(*month_bounds(period_now())),      # M-030
         "cash_total": cents_to_float(cash_total),
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
@@ -231,11 +231,12 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
 
 DATA HARI INI ({time_of_day}):
 - Greeting target: {owner_name}
-- Total revenue kemarin: {data['yesterday_text']}{f" ({delta_phrase})" if delta_phrase else ""}
+- Total revenue kemarin (tanpa service charge & pajak): {data['yesterday_text']}{f" ({delta_phrase})" if delta_phrase else ""}
 - Top outlet kemarin: {f"{top['outlet_name']} dengan {_format_idr(top['revenue'])}" if top else "belum ada laporan"}
 - Outlet yang perlu perhatian: {attn['outlet_name'] + ' (turun ' + str(round(abs(attn.get('delta_pct', 0)), 1)) + '%)' if attn else 'tidak ada'}
 - Revenue MTD: {_format_idr(data['mtd_revenue'])}{mtd_delta_phrase}
-- Cash position: {_format_idr(data['cash_total'])}
+- Laba bulan ini: {f"BELUM FINAL — {data['opname']['note']}" if not data["opname"]["final"] else "HPP sudah dibukukan"}
+- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}
 - AP jatuh tempo 7 hari: {ap_phrase or 'tidak ada urgensi'}
 - Stock alert: {stock_phrase or 'tidak ada'}
 - Anomali: {ano_phrase or 'tidak ada'}

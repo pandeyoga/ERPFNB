@@ -21,7 +21,7 @@ import { hasSodOverride } from "./cashBankShared";
 
 const STATUS = { siap: ["confirmed", "Siap"], perlu_cek: ["pending", "Perlu dicek"], duplikat: ["rejected", "Duplikat"], gagal: ["draft", "Gagal"] };
 const PAYMENTS = [
-  { value: "cash", label: "Kas" }, { value: "petty", label: "Kas kecil toko" },
+  { value: "cash", label: "Kas" },       // kas kecil toko dicatat di layar Petty Cash (kategori & batasnya ikut berlaku)
   { value: "bank", label: "Bank" }, { value: "ap", label: "Hutang usaha (belum dibayar)" },
 ];
 

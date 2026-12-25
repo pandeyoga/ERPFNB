@@ -14,7 +14,7 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import Field, StringConstraints
 
-from models.money_in import BodyIn, Code, Id, Money, OptDate, ReqId, Short, Text, _choice
+from models.money_in import BodyIn, Code, Id, IsoDate, Money, OptDate, ReqId, Short, Text, _choice
 
 _Name = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -103,3 +103,20 @@ class DailyCloseSubmitIn(BodyIn):
     close_date: OptDate = None
     deposit_slip_attachment_id: Optional[Id] = None
     notes: Optional[Text] = None
+
+
+class CashCountLineIn(BodyIn):
+    """Satu laci/shift. `opening_float` = uang modal yang ikut terhitung (dikurangkan server)."""
+    counted_cash: Money
+    opening_float: Optional[Money] = None
+    label: Optional[Short] = None
+    shift_id: Optional[Id] = None
+    terminal_id: Optional[Id] = None
+
+
+class CashCountIn(BodyIn):
+    """POST /api/outlet/daily-close/cash-count (M-228) — hitungan uang tunai di laci."""
+    outlet_id: ReqId
+    date: IsoDate
+    cash_counts: list[CashCountLineIn] = Field(min_length=1, max_length=50)
+    reason: Optional[Text] = None

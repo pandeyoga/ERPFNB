@@ -18,6 +18,7 @@ from core import db as core_db
 from core import idempotency, tx
 from tests.kasbon import pay_advance
 from tests.race import race, yield_db_ops
+from tests.staff_days import fill_days, validated_sales
 
 N = 4
 
@@ -244,6 +245,7 @@ def test_service_charge_calculate_approve_post_races(app, db, monkeypatch):
 
     async def go():
         await _base(db)
+        await fill_days("2026-11")
         yield_db_ops(monkeypatch)
         calc = await race(*(call(app, "POST", "/api/hr/service-charges/calculate", body) for _ in range(N)))
         n = await db.service_charge_periods.count_documents({"period": "2026-11", "outlet_id": "o-1",
@@ -275,6 +277,7 @@ def test_incentive_calculate_approve_post_races(app, db, monkeypatch):
 
     async def go():
         await _base(db)
+        await validated_sales(db, "2026-11-10", 10_000_000, maker=A, validator=B)
         sch = await hr_service.create_scheme({"code": "SALES1", "name": "Bonus penjualan", "scope_type": "outlet",
                                               "scope_id": "o-1", "rule_type": "pct_of_sales",
                                               "rule_data": {"pct": 0.01}, "employee_ids": ["e-1"]}, user=A)

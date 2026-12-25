@@ -6,7 +6,6 @@ from services._reservation._common import (  # noqa: F401
     _normalize_phone,
     _phone_variants,
     _get_or_create_member,
-    _notify_created,
     MANAGE_PERMS,
 )
 from services._reservation.crud import (  # noqa: F401

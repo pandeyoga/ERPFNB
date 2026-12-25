@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
-from services import journal_service, upload_service, urgent_purchase_accounts
+from services import journal_service, outlet_reads, petty_cash_rules, upload_service, urgent_purchase_accounts
 from utils.rupiah import rp
 from core.clock import now_iso as _now
 
@@ -229,6 +229,7 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         "customer_phone": (payload.get("customer_phone") or "").strip() or None,
         # Sprint C — Voucher fields
         "voucher_code": (payload.get("voucher_code") or "").strip().upper() or None,
+        "voucher_type": payload["voucher_type"],     # member | company (M-277), ditentukan server
         **dual("voucher_discount_amount", vd_c),
         "voucher_meta": payload.get("voucher_meta") or None,
         # M-461: pernyataan "tidak ada penjualan" hanya berlaku untuk pengajuan yang menyatakannya — isian berubah → ulang
@@ -329,7 +330,7 @@ def _check_submittable(s: dict, *, grand_total: Optional[float], no_sales: bool,
     # Validate payment vs grand total balance — P3/F3: persis dalam sen (dulu toleransi Rp 1 → kas harian bisa selisih)
     pay_c = sum(read_cents(p, "amount") for p in s.get("payment_breakdown") or [])
     if pay_c != grand_c:
-        raise ValidationError(f"Total pembayaran ({_rp(pay_c)}) tidak cocok dengan grand total ({_rp(grand_c)})")
+        raise ValidationError(f"Total pembayaran ({_rp(pay_c)}) tidak cocok dengan total diterima ({_rp(grand_c)})")
 
 
 async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[float] = None, no_sales: bool = False,
@@ -394,10 +395,17 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     claimed = False
     try:
         if s.get("reopen_history"):
-            await _release_dropped_vouchers(db, id_, keep=s.get("voucher_code"))
-        if s.get("voucher_code"):
-            claimed = await _claim_voucher(db, s["voucher_code"], id_)
-        je = await journal_service.post_for_daily_sales(s, user_id=user["id"])
+            await _release_dropped_vouchers(db, s, user=user)
+
+        async def post():
+            return await journal_service.post_for_daily_sales(s, user_id=user["id"])
+        if s.get("voucher_type") == "company":      # M-277: voucher perusahaan terpakai + jurnalnya terbit bersama penjualan
+            from services._hr.voucher import redeem_in_sales
+            je = await redeem_in_sales(s, post, user=user)
+        else:
+            if s.get("voucher_code"):
+                claimed = await _claim_voucher(db, s["voucher_code"], id_, s["outlet_id"])
+            je = await post()
     except Exception:
         # Release only what this request took, and only when no JE exists for the record.
         posted = await db.journal_entries.find_one(
@@ -405,7 +413,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
         if claimed and not posted:
             await db.redemptions.update_one(
                 {"voucher_code": s["voucher_code"], "claimed_reference_id": id_},
-                {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None}})
+                {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None}})
         if not posted:
             await db.daily_sales.update_one({"id": id_, "status": "validating"},
                                             {"$set": {"status": "submitted", "validating_at": None}})
@@ -435,13 +443,15 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
 
 async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: str, *, exclude_id: Optional[str]) -> float:
     code = (payload.get("voucher_code") or "").strip().upper()
+    payload["voucher_type"] = None
     if not code:
         return 0.0
-    from services.voucher_service import validate_voucher, get_voucher_rules
+    from services.voucher_service import COMPANY, validate_voucher, get_voucher_rules
     v = await validate_voucher(code, outlet_id=outlet_id, sales_date=sales_date,
                                customer_phone=payload.get("customer_phone"), for_discount=True, held_by=exclude_id)
     if not v.get("valid"):
         raise ValidationError(f"Voucher tidak bisa dipakai: {v.get('message')}", field="voucher_code")
+    payload["voucher_type"] = v["voucher_type"]
     db = get_db()
     other = await db.daily_sales.find_one({"voucher_code": code, "deleted_at": None,
                                            "status": {"$in": ["draft", "submitted", "validated"]},
@@ -456,16 +466,16 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
     else:
         amount = to_cents(v.get("discount_value") or 0, rounding=HALF_UP)
     cap = (await get_voucher_rules()).get("max_discount_amount")
-    if cap:
+    if cap and v["voucher_type"] != COMPANY:
         amount = min(amount, to_cents(cap, rounding=HALF_UP))
     return cents_to_float(min(amount, revenue))
 
 
-async def _claim_voucher(db, code: str, daily_sales_id: str) -> bool:
+async def _claim_voucher(db, code: str, daily_sales_id: str, outlet_id: str) -> bool:
     res = await db.redemptions.update_one(
         {"voucher_code": code, "status": "pending"},
         {"$set": {"status": "claimed", "claimed_at": _now(), "claimed_reference_type": "daily_sales",
-                  "claimed_reference_id": daily_sales_id, "updated_at": _now()}})
+                  "claimed_reference_id": daily_sales_id, "claimed_outlet_id": outlet_id, "updated_at": _now()}})
     if res.modified_count:
         return True
     if await db.redemptions.find_one({"voucher_code": code, "claimed_reference_id": daily_sales_id}):
@@ -473,13 +483,16 @@ async def _claim_voucher(db, code: str, daily_sales_id: str) -> bool:
     raise ValidationError(f"Voucher {code} sudah dipakai/kadaluarsa — hapus voucher lalu submit ulang")
 
 
-async def _release_dropped_vouchers(db, daily_sales_id: str, *, keep: Optional[str]) -> None:
+async def _release_dropped_vouchers(db, s: dict, *, user: dict) -> None:
     """M-462: laporan yang dibuka kembali tetap memegang vouchernya sampai disahkan lagi. Kode yang dihapus atau diganti saat
     diperbaiki baru dilepas di sini, supaya pelanggan bisa memakainya lagi."""
     await db.redemptions.update_many(
-        {"claimed_reference_type": "daily_sales", "claimed_reference_id": daily_sales_id, "status": "claimed",
-         "voucher_code": {"$ne": keep}},
-        {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "updated_at": _now()}})
+        {"claimed_reference_type": "daily_sales", "claimed_reference_id": s["id"], "status": "claimed",
+         "voucher_code": {"$ne": s.get("voucher_code")}},
+        {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None,
+                  "updated_at": _now()}})
+    from services._hr.voucher import release_from_sales
+    await release_from_sales(s, user=user)
 
 
 async def sales_notice_recipients(s: dict, *, exclude: str) -> list[str]:
@@ -539,8 +552,9 @@ async def daily_sales_detail(id_: str, *, user: dict) -> dict:
         names = {m["id"]: m.get("name") async for m in db.payment_methods.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})}
         for p in rows:
             p["payment_method_name"] = p.get("payment_method_name") or names.get(p.get("payment_method_id"))
-    from services.daily_close_service import close_summary   # siklus impor: daily_close_service memakai modul ini
-    d["daily_close"] = await close_summary(d.get("outlet_id"), d.get("sales_date"))   # slip setoran hari itu, bila sudah ditutup
+    from services import daily_close_service as closing   # siklus impor: daily_close_service memakai modul ini
+    d["daily_close"] = await closing.close_summary(d.get("outlet_id"), d.get("sales_date"))   # slip setoran hari itu, bila sudah ditutup
+    d["cash_count"] = await closing.cash_count_of(d)                                          # hitungan uang laci (M-228)
     return d
 
 
@@ -645,10 +659,21 @@ async def _pc_take(outlet_id: str, cents: int) -> int:
         cur = await get_db().petty_cash_balances.find_one({"_id": _pc_key(outlet_id)}, {"_id": 0})
         if cur is not None and cur.get("balance_sen") is None:
             raise ConflictError("Saldo kas kecil belum dimigrasi ke sen (money_sen.petty_cash_balances) — hubungi admin")
-        raise ValidationError(
-            f"Saldo kas kecil tidak cukup. Saldo sekarang {rp(cents_to_float(read_cents(cur or {}, 'balance')))}, "
-            f"butuh {rp(cents_to_float(cents))}.", field="amount")
+        raise _pc_short(cur or {}, cents)
     return doc["balance_sen"]
+
+
+async def _pc_assert_enough(outlet_id: str, cents: int) -> None:
+    """Belanja yang masih menunggu persetujuan tidak memesan saldo; saldo dicek lagi secara atomik saat disetujui."""
+    await _ensure_pc_balance(outlet_id)
+    cur = await get_db().petty_cash_balances.find_one({"_id": _pc_key(outlet_id)}, {"_id": 0}) or {}
+    if read_cents(cur, "balance") < cents:
+        raise _pc_short(cur, cents)
+
+
+def _pc_short(cur: dict, cents: int) -> ValidationError:
+    return ValidationError(f"Saldo kas kecil tidak cukup. Saldo sekarang {rp(cents_to_float(read_cents(cur, 'balance')))}, "
+                           f"butuh {rp(cents_to_float(cents))}.", field="amount")
 
 
 async def _pc_give(outlet_id: str, cents: int) -> int:
@@ -703,12 +728,15 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
     # POS-10: a closed day is frozen for petty cash too (it is part of the day's cash count)
     from services.daily_close_service import assert_day_open
     await assert_day_open(outlet_id, payload["txn_date"])
-    # FIN-05: purchase needs a GL account (always journaled); replenish/adjustment need approval + JE
+    # FIN-05: belanja selalu berjurnal; isi ulang/penyesuaian menunggu persetujuan dulu
     direction = "out" if payload.get("direction") == "out" else "in"
-    if payload["type"] == "purchase" and not payload.get("gl_account_id"):
-        raise ValidationError("Akun GL wajib diisi untuk pembelian petty cash", field="gl_account_id")
     amount_c = _c(payload["amount"])
     is_purchase = payload["type"] == "purchase"
+    # M-240: akun beban dari kategori. M-382: struk & batas dari Aturan Bisnis toko itu.
+    category = await petty_cash_rules.resolve_category(payload) if is_purchase else \
+        {"category_id": None, "category_name": None, "gl_account_id": None}
+    policy = await petty_cash_rules.policy_for(outlet_id, payload["txn_date"]) if is_purchase else None
+    await petty_cash_rules.assert_receipt(policy, payload.get("receipt_url"))
     doc = {
         "id": str(uuid.uuid4()),
         "outlet_id": outlet_id,
@@ -721,24 +749,40 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
         "item_id": payload.get("item_id"),
         "vendor_text": payload.get("vendor_text"),
         "vendor_id": payload.get("vendor_id"),
-        "category_id": payload.get("category_id"),
-        "gl_account_id": payload.get("gl_account_id"),
+        **category,
         "receipt_url": payload.get("receipt_url"),
         "notes": payload.get("notes"),
-        "status": "posted" if is_purchase else "pending_approval",
+        "status": "pending_approval", "approval_reasons": [],
         "balance_after": None, "balance_after_sen": None, **money_mark("petty_cash_transactions"),
         "journal_entry_id": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
     if not is_purchase:
-        # replenish/penyesuaian menunggu persetujuan: belum mengubah saldo & belum berjurnal (FIN-05 — jurnal dan saldo
-        # dibukukan saat approve_petty_cash). Dulu jurnal sudah diposting saat dibuat → GL ≠ saldo kas kecil.
-        await db.petty_cash_transactions.insert_one(doc)
-        await upload_service.link_receipt(doc["receipt_url"], source_type="petty_cash", source_id=doc["id"], user=user)
-        await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=doc["id"], action="create")
-        return serialize(doc)
+        return await _petty_cash_waiting(doc, user=user)
+    async with petty_cash_rules.limit_lock(outlet_id, policy):
+        reasons = await petty_cash_rules.approval_reasons(policy, outlet_id=outlet_id, on_date=doc["txn_date"], amount_sen=amount_c)
+        if reasons:
+            await _pc_assert_enough(outlet_id, amount_c)
+            return await _petty_cash_waiting({**doc, "approval_reasons": reasons}, user=user)
+        return await _post_petty_cash_purchase({**doc, "status": "posted"}, amount_c, user=user)
 
+
+async def _petty_cash_waiting(doc: dict, *, user: dict) -> dict:
+    """Simpan transaksi yang menunggu persetujuan dan kabari penyetujunya. Belum mengubah saldo & belum berjurnal (FIN-05 —
+    keduanya dibukukan saat `approve_petty_cash`). Dulu jurnal sudah diposting saat dibuat → GL ≠ saldo kas kecil."""
+    async def _write() -> list[str]:
+        await get_db().petty_cash_transactions.insert_one(dict(doc))
+        return await petty_cash_rules.enqueue_waiting(doc, user=user)
+    keys = await run_in_transaction(_write)
+    await outbox.flush(keys)
+    await upload_service.link_receipt(doc["receipt_url"], source_type="petty_cash", source_id=doc["id"], user=user)
+    await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=doc["id"], action="create")
+    return serialize(doc)
+
+
+async def _post_petty_cash_purchase(doc: dict, amount_c: int, *, user: dict) -> dict:
+    db, outlet_id = get_db(), doc["outlet_id"]
     # L-29 / A2-13 (audit 2026-12-12): saldo dipesan atomik ($inc bersyarat) → pembelian paralel tidak bisa membuat saldo
     # minus; baris + jurnal + saldo = satu transaksi (core/tx.py). Fallback standalone: kompensasi bila jurnal gagal
     # (dulu baris sudah "posted" walau jurnalnya gagal).
@@ -770,7 +814,7 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
 
 
 async def approve_petty_cash(id_: str, *, user: dict) -> dict:
-    """FIN-05: approve replenish/adjustment → post JE, then it counts toward the balance."""
+    """FIN-05: setujui isi ulang/penyesuaian/belanja di atas batas (M-382) → jurnal, lalu saldo berubah."""
     db = get_db()
     doc = await db.petty_cash_transactions.find_one({"id": id_, "deleted_at": None})
     if not doc:
@@ -781,7 +825,7 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
         raise ValidationError(f"Status saat ini: {doc.get('status')}")
     from services._approval.permissions import enforce_sod
     await enforce_sod("petty_cash", doc, user)          # P2-5: pengecualian hanya izin eksplisit finance.sod.override
-    cash_out = doc["type"] == "adjustment" and doc.get("direction") == "out"
+    cash_out = doc["type"] == "purchase" or (doc["type"] == "adjustment" and doc.get("direction") == "out")
     amount = read_cents(doc, "amount")
     await _ensure_pc_balance(doc["outlet_id"])
     # Klaim atomik pending_approval → approving → posted (core/claims): setujui ganda/bersamaan = 1 jurnal, sisanya 409
@@ -804,12 +848,13 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
         je, new_bal = await run_in_transaction(_effects)
         done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None,
                      **dual("balance_after", new_bal)})
+    await outbox.flush(await petty_cash_rules.enqueue_decided(doc, approved=True, user=user))
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="approve")
     return serialize(await db.petty_cash_transactions.find_one({"id": id_}))
 
 
 async def reject_petty_cash(id_: str, *, reason: str, user: dict) -> dict:
-    """Tolak isi ulang/penyesuaian yang menunggu: tanpa jurnal & tanpa perubahan saldo. Jalan keluar wajib sejak transaksi
+    """Tolak transaksi yang menunggu: tanpa jurnal & tanpa perubahan saldo. Jalan keluar wajib sejak transaksi
     yang menunggu menahan tutup harian (`daily_close_service`): salah input tidak boleh membuat hari tidak bisa ditutup."""
     if not (reason or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
@@ -817,6 +862,7 @@ async def reject_petty_cash(id_: str, *, reason: str, user: dict) -> dict:
         "petty_cash_transactions", id_, "pending_approval", "rejected",
         set_fields={"rejected_reason": reason.strip(), "rejected_by": user["id"], "rejected_at": _now()},
         message="Transaksi kas kecil sudah diproses — muat ulang halaman")
+    await outbox.flush(await petty_cash_rules.enqueue_decided(doc, approved=False, user=user, reason=reason.strip()))
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="reject",
                     before={"status": "pending_approval"}, after={"status": "rejected"}, reason=reason.strip())
     return serialize(doc)
@@ -1049,18 +1095,21 @@ _DS_STATUS_RANK = {"draft": 0, "pending_validation": 1, "validated": 2}   # stat
 
 
 def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional[dict]:
-    """Kartu penjualan beranda: satu toko → dokumen itu; agregat → jumlah grand total + status terburuk."""
+    """Kartu penjualan beranda: satu toko → dokumen itu; agregat → jumlah + status terburuk. `net_sales` = penjualan tanpa
+    service charge & pajak (M-042), `grand_total` = total diterima dari tamu."""
     if not docs:
         return None
     if single:
         ds = docs[0]
         card = {"id": ds.get("id"), "outlet_id": ds.get("outlet_id"),
+                "net_sales": cents_to_float(outlet_reads.net_sales_sen(ds)),
                 "grand_total": cents_to_float(read_cents(ds, "grand_total")), "status": ds.get("status") or "draft"}
         if with_count:
             card["transaction_count"] = int(ds.get("transaction_count") or ds.get("covers") or 0)
         return card
     statuses = [d.get("status") for d in docs if d.get("status")]
     card = {"id": None, "outlet_id": None,  # agregat tidak punya satu id
+            "net_sales": cents_to_float(sum(outlet_reads.net_sales_sen(d) for d in docs)),
             "grand_total": cents_to_float(sum(read_cents(d, "grand_total") for d in docs)),
             "status": min(statuses, key=lambda s: _DS_STATUS_RANK.get(s, 99)) if statuses else "draft"}
     if with_count:
@@ -1069,7 +1118,7 @@ def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional
     return card
 
 
-async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str) -> dict:
+async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str, with_held: bool = False) -> dict:
     """Angka beranda Portal Outlet (`GET /api/outlet/home`) untuk lingkup `scope_filter` ({} = semua toko,
     `{"outlet_id": x}` satu toko, `{"outlet_id": {"$in": [...]}}`) — lingkup ditentukan router dari akses pengguna.
 
@@ -1086,6 +1135,10 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
     outlets = None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope]
     pending_res = await pending_count(outlets)
     from services._inventory.transfer_shortage import incoming_count
+    held = []
+    if with_held:      # M-006: hanya manajer toko & keuangan (router); yang sudah melewati batas hari
+        from services.held_money_service import held_money
+        held = [r for r in (await held_money(outlet_ids=outlets))["rows"] if r["late"]]
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
@@ -1093,6 +1146,7 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
         "pending_reservation_count": pending_res,
+        "held_money": held,
         "incoming_transfer_count": await incoming_count(outlets),      # M-196: barang dalam perjalanan ke toko ini
     }
 

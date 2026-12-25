@@ -90,6 +90,12 @@ for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["execu
                       "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
     GRANTS.setdefault(_role, []).extend(_perms)
 
+# M-005/M-006 (keputusan pemilik 2026-12-25): Cash Position = saldo pembukuan & peringatan uang tertahan. Di instalasi
+# produksi izin ini dulu hanya ada di seed demo, jadi tim keuangan tidak bisa membuka layarnya.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.cash.read", "finance.cash.update"],
+                      "FINANCE_STAFF": ["finance.cash.read", "finance.cash.update"],
+                      "EXECUTIVE": ["finance.cash.read"], "GM": ["finance.cash.read"]}.items():
+    GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
 # Keputusan pemilik 2026-12-25 (M-357, M-365, SC): HR menghitung/menyetujui, uangnya disetujui & dikeluarkan keuangan.
 for _role, _perms in {"FINANCE_MANAGER": ["finance.advance.disburse", "finance.staff_pay.approve"],
                       "FINANCE_STAFF": ["finance.advance.disburse"]}.items():
@@ -114,6 +120,9 @@ for _role in ("OUTLET_MANAGER", "INVENTORY_MANAGER"):
     GRANTS.setdefault(_role, []).extend(["outlet.waste.approve"])
 # M-462 (keputusan pemilik 2026-12-25): membuka kembali penjualan yang sudah disahkan, selama bulannya belum ditutup
 GRANTS.setdefault("FINANCE_MANAGER", []).extend(["finance.sales.reopen"])
+# M-309 (keputusan pemilik 2026-12-25): pesan tamu dari situs → manajer toko yang dipilih tamu; pesan umum → pimpinan.
+for _role in ("OUTLET_MANAGER", "GM", "OWNER"):
+    GRANTS.setdefault(_role, []).extend(["crm.site_message.manage"])
 
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.

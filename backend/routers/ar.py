@@ -28,7 +28,7 @@ Endpoints:
 from typing import Optional
 import logging
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
 from core import idempotency
@@ -37,8 +37,8 @@ from core.security import current_user, group_scope_dep, require_perm
 from services import _ar as ar_service
 from services._ar.receipt import default_receipt_account, receipt_accounts
 from models.ar import AR_CHANNELS
-from models.money_in import (ArCustomerCreateIn, ArCustomerUpdateIn, ArInvoiceCreateIn, ArInvoiceUpdateIn,  # P1-10/P3 G9
-                             ArReceiptIn, ArReminderIn, ArWriteOffIn)
+from models.money_in import (ArCustomerCreateIn, ArCustomerUpdateIn, ArInvoiceCreateIn, ArInvoiceSendIn,  # P1-10/P3 G9
+                             ArInvoiceUpdateIn, ArReceiptIn, ArReminderIn, ArWriteOffIn)
 
 # P1-16: Piutang (pelanggan B2B, aging, rekonsiliasi, write-off) dikelola pusat lintas toko → hanya pengguna tingkat
 # Group (akun berlingkup toko → 403; dulu daftar/aging/detail invoice semua toko terbuka).
@@ -175,10 +175,13 @@ async def update_invoice(
 @router.post("/invoices/{invoice_id}/send")
 async def send_invoice(
     invoice_id: str,
+    body: Optional[ArInvoiceSendIn] = Body(None),
     user: dict = Depends(require_perm("finance.ar.send")),
 ):
-    """Mark invoice as sent."""
-    invoice = await ar_service.send_invoice(invoice_id, user_id=user["id"], user=user)
+    """Kirim draf persis seperti yang dilihat pengirimnya (`version` + `total_amount`)."""
+    body = body or ArInvoiceSendIn()
+    invoice = await ar_service.send_invoice(invoice_id, user_id=user["id"], user=user, version=body.version,
+                                            total_amount=body.total_amount)
     if not invoice:
         raise AuroraException('Invoice not found', code='INVOICE_NOT_FOUND', field='invoice_id')
     return ok_envelope(invoice)

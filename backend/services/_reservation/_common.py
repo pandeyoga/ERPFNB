@@ -161,7 +161,7 @@ async def _get_or_create_member(
 
 
 # ────────────────────────────────────────────────
-# Notification stubs
+# Notifikasi ke pengelola toko (pesan ke tamu: guest_message.py)
 # ────────────────────────────────────────────────
 
 MANAGE_PERMS = ("reservations.manage", "outlet.manager")      # yang boleh mengonfirmasi (routers/reservations.py)
@@ -195,25 +195,3 @@ async def _enqueue_site_reservation(doc: dict, outlet_name: str, user_ids: list[
              "link": f"/outlet/reservations?open={doc['id']}", "source_type": "reservation", "source_id": doc["id"]},
             key=f"reservation-new:{doc['id']}:{uid}", source_type="reservation", source_id=doc["id"]))
     return keys
-
-
-async def _notify_created(reservation: dict) -> None:
-    """Stub: log notification intent. Ready for WA/email API when keys are configured."""
-    db = get_db()
-    log_entry = {
-        "type": "reservation_created",
-        "channel": "whatsapp",
-        "recipient": reservation.get("customer_phone"),
-        "reservation_id": reservation.get("id"),
-        "sent_at": None,
-        "status": "pending",
-        "message": (
-            f"Halo {reservation.get('customer_name')}, reservasi Anda di "
-            f"{reservation.get('outlet_id')} pada {reservation.get('reservation_date')} "
-            f"pukul {reservation.get('reservation_time')} untuk {reservation.get('pax')} orang "
-            f"telah diterima. Status: menunggu konfirmasi."
-        ),
-        "created_at": _now(),
-    }
-    await db.notification_queue.insert_one(log_entry)
-    logger.info("Reservation notification queued for %s", reservation.get("id"))
