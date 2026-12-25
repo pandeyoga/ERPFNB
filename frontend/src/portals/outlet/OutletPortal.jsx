@@ -23,6 +23,7 @@ import LoyaltyPointsEntry from "./LoyaltyPointsEntry";
 import ReservationList from "./ReservationList";
 import ReservationForm from "./ReservationForm";
 import CRMHub from "./CRMHub";
+import SiteMessages from "./SiteMessages";
 import EndOfDayWorkflow from "./EndOfDayWorkflow";
 import OutletBudgetTracker from "./OutletBudgetTracker";
 import WorkdaysPage from "./WorkdaysPage";
@@ -86,6 +87,7 @@ export default function OutletPortal() {
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
         <Route path="voucher-redeem" element={g("loyalty.redemption.create", g("loyalty.read", <VoucherRedemption />))} />
         <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />
+        <Route path="site-messages" element={g("crm.site_message.manage", <SiteMessages />)} />
         <Route path="reservations" element={g(["reservations.read", "outlet.manager", "reservations.manage"], <ReservationList />)} />
         <Route path="reservations/new" element={g(["reservations.create", "outlet.manager", "reservations.manage"], <ReservationForm />)} />
         <Route path="reservations/:id/edit" element={g(["reservations.manage", "outlet.manager"], <ReservationForm />)} />

@@ -8,14 +8,14 @@ import BudgetBlockDialog from "@/components/shared/BudgetBlockDialog";
 export default function useBudgetBlock() {
   const [block, setBlock] = useState(null); // { verdict, outletId, prId }
 
-  /** true bila galatnya memang tahanan anggaran dan dialognya tampil; false = pemanggil menampilkan pesan galatnya. `order` = { outlet_id, source, lines, request_date, id? }. */
+  /** true bila galatnya memang tahanan anggaran dan dialognya tampil; false = pemanggil menampilkan pesan galatnya. `order` = { outlet_id, source, lines, request_date, needed_by?, id? }. */
   const handle = async (e, order) => {
     const err = e.response?.data?.errors?.[0];
     if (err?.code !== "OUTLET_BUDGET_BLOCK") return false;
     let verdict;
     try {
       verdict = unwrap(await api.post("/outlet-budget/precheck-pr", {
-        outlet_id: order.outlet_id, source: order.source, lines: order.lines, request_date: order.request_date,
+        outlet_id: order.outlet_id, source: order.source, lines: order.lines, request_date: order.request_date, needed_by: order.needed_by,
       }));
     } catch (_) {
       return false;                           // rincian sisa tidak terbaca → pemanggil menampilkan pesan server

@@ -10,9 +10,10 @@ from core.money import cents_to_float, dual, read_cents
 from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
 from services._money.spec import mark
+from services._reservation import guest_message as guest
 from services._reservation._common import (
     _normalize_phone, _now, _phone_variants, require_guest_phone, require_upcoming,
-    _enqueue_site_reservation, _get_or_create_member, _notify_created, _store_recipients, logger, reservation_day_lock,
+    _enqueue_site_reservation, _get_or_create_member, _store_recipients, logger, reservation_day_lock,
 )
 
 
@@ -177,11 +178,13 @@ async def create_reservation(
             created_by=created_by,
         ), **dual("deposit_amount", dep_sen), **mark("reservations")}
 
+        doc["guest_message"] = await guest.new_message("received") if trusted else await guest.site_message(phone)
         recipients = [] if trusted else await _store_recipients(outlet_id)
 
         async def _write() -> list[str]:
             await db.reservations.insert_one(dict(doc))
-            return await _enqueue_site_reservation(doc, outlet.get("name") or "toko", recipients)
+            return await _enqueue_site_reservation(doc, outlet.get("name") or "toko", recipients) \
+                + await guest.enqueue_message(doc["id"], doc["guest_message"])
         notif_keys = await run_in_transaction(_write)
     await outbox.flush(notif_keys)
     if dep_status == "paid":
@@ -190,10 +193,8 @@ async def create_reservation(
         await receive_deposit(doc["id"], user_id=created_by or "system", amount=cents_to_float(dep_sen),
                               method=payload.get("dp_payment_method") or None,
                               reference=payload.get("dp_reference"))
-        doc = await db.reservations.find_one({"id": doc["id"]}, {"_id": 0})
-    result = serialize(doc)
+    result = serialize(await db.reservations.find_one({"id": doc["id"]}, {"_id": 0}) or doc)   # termasuk hasil kirim WA
     result["member_created"] = member_created
-    await _notify_created(result)
     return result
 
 
@@ -310,8 +311,18 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
     dep_from = updates.pop("_dep_from", None)
     if dep_from is not None:
         flt["deposit_status"] = dep_from  # DP tidak berubah (diterima) di antara baca & tulis
-    # money-ok: field umum daftar-putih tanpa uang; DP hanya lewat money.dual di atas (deposit_amount + _sen)
-    res = await db.reservations.update_one(flt, {"$set": updates})
+    # M-258: tamu dikabari bila tanggal, jam, atau jumlah tamunya benar-benar berubah
+    moved = any(k in updates and updates[k] != cur.get(k) for k in ("reservation_date", "reservation_time", "pax"))
+    msg = await guest.new_message("changed") if moved and cur.get("status") not in ("cancelled", "completed", "no_show") else None
+    if msg:
+        updates["guest_message"] = msg
+
+    async def _write():
+        # money-ok: field umum daftar-putih tanpa uang; DP hanya lewat money.dual di atas (deposit_amount + _sen)
+        res = await db.reservations.update_one(flt, {"$set": updates})
+        return res, await guest.enqueue_message(reservation_id, msg) if msg and res.matched_count else []
+    res, keys = await run_in_transaction(_write)
+    await outbox.flush(keys)
     if dep_from is not None and not res.matched_count:
         from core.exceptions import ConflictError
         raise ConflictError("Status DP berubah saat menyimpan — muat ulang halaman")

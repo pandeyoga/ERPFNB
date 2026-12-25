@@ -133,7 +133,7 @@ const outletCRMHubTour = {
     {
       target: "[data-testid='crm-quick-actions']",
       title: "Quick Actions",
-      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — tukar poin/voucher\n• **Daftar Reservasi** — lihat semua",
+      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — pakai voucher member atau voucher perusahaan\n• **Daftar Reservasi** — lihat semua",
       placement: "bottom",
     },
     {
@@ -464,7 +464,7 @@ const outletLoyaltyPointsTour = {
   steps: [
     { target: "[data-testid='cashier-phone-input']", title: "Cari Member", content: "Masukkan **nomor HP** member lalu cari — sistem menampilkan data & saldo poin member.", placement: "bottom", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='cashier-amount-input']", title: "Nilai Transaksi", content: "Isi **nominal belanja** — preview poin yang akan didapat muncul otomatis sesuai rule.", placement: "bottom" },
-    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Konfirmasi sukses akan ditampilkan.", placement: "top", variant: "tip" },
+    { target: "[data-testid='cashier-add-points-button']", title: "Tambah Poin", content: "Klik untuk **akumulasi poin** ke akun member. Member baru juga dikirimi **tautan untuk membuat sandi** lewat WhatsApp; hasil kirimnya terlihat di layar ini.", placement: "top", variant: "tip" },
   ],
 };
 

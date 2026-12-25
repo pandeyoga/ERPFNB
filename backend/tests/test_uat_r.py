@@ -472,12 +472,13 @@ def test_r11_tanggal_lampau_dan_nomor_hp_asal_ditolak_di_form_staf_dan_tamu(app,
     assert n == 2
 
 
-def test_r15_belum_ada_pengirim_pesan_reservasi():
-    """Selama tidak ada yang mengirim isi `notification_queue`, layar tidak boleh menjanjikan pesan konfirmasi."""
+def test_r15_situs_hanya_menjanjikan_whatsapp_bila_aktif():
+    """M-258: kalimat WhatsApp di formulir tamu bergantung pada jawaban server, bukan janji tetap."""
     import pathlib
     akar = pathlib.Path(__file__).resolve().parents[2]
     form = (akar / "frontend/src/pages/public/Reservation.jsx").read_text(encoding="utf-8")
     assert "akan dikirim ke nomor ini" not in form and "akan menghubungi nomor" not in form
+    assert "/api/public/contact-channels" in form and "submitted.whatsapp_sent" in form
 
 
 # ═════════════════════════════ IJ-12 / IJ-13 — struk & voucher di kasir ═════════════════════════════

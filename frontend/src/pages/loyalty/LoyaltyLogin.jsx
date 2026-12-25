@@ -361,6 +361,12 @@ export default function LoyaltyLogin() {
               </TabsContent>
             </Tabs>
 
+            <div className="mt-4 text-center text-sm">
+              <Link to="/loyalty/password" className="hover:underline" style={{ color: "#C9A876" }} data-testid="loyalty-login-forgot-link">
+                Lupa sandi atau belum punya sandi?
+              </Link>
+            </div>
+
             {/* Divider */}
             <div className="my-5 flex items-center gap-3">
               <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />

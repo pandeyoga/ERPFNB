@@ -110,6 +110,13 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
                 {bucketLabel(requestBucket)}
               </Badge>
             </div>
+            {verdict?.budget?.period_key && (
+              <div>
+                <span className="text-muted-foreground">Periode budget:</span>{" "}
+                <strong data-testid="block-period">{verdict.budget.period_key}</strong>{" "}
+                <span className="text-xs text-muted-foreground">(saat diajukan, bukan tanggal mundur di dokumennya)</span>
+              </div>
+            )}
             <div>
               <span className="text-muted-foreground">Nilai pembelian ini:</span>{" "}
               <strong>{fmtRp(verdict?.pr_total)}</strong>

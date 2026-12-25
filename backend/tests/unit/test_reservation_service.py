@@ -23,6 +23,9 @@ from services._reservation._common import _normalize_phone, _phone_variants
 from core.exceptions import NotFoundError
 
 
+WA_ACTIVE = "services._reservation.guest_message.whatsapp_service.is_configured"     # M-258: pesan ke tamu
+
+
 def _make_mock_db():
     """Helper: buat mock_db dengan semua AsyncMock yang dibutuhkan reservation service."""
     mock_db = MagicMock()
@@ -118,8 +121,7 @@ class TestReservationCRUD:
                 with patch("services._reservation._common.get_db", return_value=mock_db):
                     with patch("services._reservation.crud._get_or_create_member",
                                new=AsyncMock(return_value=(None, False))):
-                        with patch("services._reservation.crud._notify_created",
-                                   new=AsyncMock(return_value=None)):
+                        with patch(WA_ACTIVE, new=AsyncMock(return_value=False)):
                             result = await create_reservation(payload, created_by="manager@fnbgroup.id")
 
                             assert result["customer_name"] == "John Doe"
@@ -194,8 +196,9 @@ class TestReservationCRUD:
         updates = {"pax": 4, "notes": "Updated notes"}
 
         # Actual signature: update_reservation(reservation_id, payload, *, user_id: str)
-        with patch("services._reservation.crud.get_db", return_value=mock_db):
-            result = await update_reservation("res-001", updates, user_id="manager@fnbgroup.id")
+        with patch("core.db.get_db", return_value=mock_db), patch("services._reservation.crud.get_db", return_value=mock_db), \
+                patch(WA_ACTIVE, new=AsyncMock(return_value=False)):
+            await update_reservation("res-001", updates, user_id="manager@fnbgroup.id")
             mock_db.reservations.update_one.assert_called_once()
 
     @pytest.mark.asyncio

@@ -109,13 +109,14 @@ export default function VoucherRedemption() {
   }
 
   // ── Verify voucher ──────────────────────────────────────────────────────────
-  async function verifyCode(code) {
+  async function verifyCode(code, voucherType) {
     const c = (code || "").trim().toUpperCase();
     if (!c) { toast.error("Kode voucher kosong. Ketik kode yang ditunjukkan pelanggan."); return; }
     setVerifying(true);
     setActiveCode(c);
     try {
-      const res = await api.get(`/outlet/vouchers/verify/${encodeURIComponent(c)}`);
+      const res = await api.get(`/outlet/vouchers/verify/${encodeURIComponent(c)}`,
+        voucherType ? { params: { voucher_type: voucherType } } : undefined);
       const data = unwrap(res);
       setVerifyResult(data);
       setStep(STEP.VERIFY);
@@ -130,7 +131,8 @@ export default function VoucherRedemption() {
   async function claimVoucher() {
     setClaiming(true);
     try {
-      const res = await api.post("/outlet/vouchers/claim", { code: activeCode, outlet_id: outletId || undefined });
+      const res = await api.post("/outlet/vouchers/claim", {
+        code: activeCode, outlet_id: outletId || undefined, voucher_type: verifyResult?.voucher_type || undefined });
       const data = unwrap(res);
       setClaimResult(data);
       if (data?.success) {
@@ -160,13 +162,15 @@ export default function VoucherRedemption() {
     setTimeout(() => codeInputRef.current?.focus(), 100);
   }
 
+  const isCompany = verifyResult?.voucher_type === "company";     // terbitan perusahaan: tanpa pemilik & tanpa poin
+
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="voucher-redemption-station">
       <PageHeader
         icon={QrCode}
         title="Voucher Redemption"
-        subtitle="Verifikasi dan klaim voucher loyalty customer."
+        subtitle="Voucher member dan voucher perusahaan, berlaku di semua toko dan sekali pakai."
         className="mb-0 md:mb-0"
         actions={step !== STEP.LOOKUP && step !== STEP.SUCCESS && (
           <Button
@@ -349,8 +353,8 @@ export default function VoucherRedemption() {
 
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       <div className="p-3 rounded-lg bg-muted/30 border">
-                        <div className="text-xs text-muted-foreground">Poin Digunakan</div>
-                        <div className="font-semibold mt-0.5">{(verifyResult.points_used || 0).toLocaleString()} pts</div>
+                        <div className="text-xs text-muted-foreground">{isCompany ? "Jenis" : "Poin Digunakan"}</div>
+                        <div className="font-semibold mt-0.5">{isCompany ? "Voucher perusahaan" : `${(verifyResult.points_used || 0).toLocaleString()} pts`}</div>
                       </div>
                       <div className="p-3 rounded-lg bg-muted/30 border">
                         <div className="text-xs text-muted-foreground">Berlaku Hingga</div>
@@ -392,7 +396,16 @@ export default function VoucherRedemption() {
               </Card>
 
               {/* Action buttons */}
-              {verifyResult.valid ? (
+              {verifyResult.choices ? (
+                <div className="grid sm:grid-cols-2 gap-2" data-testid="voucher-type-choices">
+                  {verifyResult.choices.map((v) => (
+                    <Button key={v.voucher_type} size="lg" variant="outline" disabled={verifying}
+                      onClick={() => verifyCode(activeCode, v.voucher_type)} data-testid={`voucher-type-${v.voucher_type}`}>
+                      {v.voucher_type === "company" ? v.reward_name : `Voucher member: ${v.reward_name}`}
+                    </Button>
+                  ))}
+                </div>
+              ) : verifyResult.valid ? (
                 <Button
                   size="lg"
                   className="w-full"
@@ -425,14 +438,17 @@ export default function VoucherRedemption() {
                       <QrCode className="h-6 w-6 text-primary" />
                     </div>
                     <h3 className="text-sm md:text-base font-semibold">Konfirmasi Klaim Voucher</h3>
-                    <p className="text-sm text-muted-foreground mt-1">Pastikan customer menerima reward sebelum klik Klaim.</p>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {isCompany ? "Potong tagihan pelanggan dulu, lalu klik Konfirmasi Klaim. Sesudah itu voucher tidak bisa dipakai lagi di toko mana pun."
+                        : "Pastikan customer menerima reward sebelum klik Klaim."}
+                    </p>
                   </div>
 
                   <div className="rounded-lg bg-muted/40 border p-3 space-y-2">
                     <Row label="Kode Voucher" value={<span className="font-semibold tracking-wider">{activeCode}</span>} />
                     <Row label="Reward" value={verifyResult?.reward_name} />
                     <Row label="Yang Diberikan" value={verifyResult?.benefit_label || "-"} />
-                    <Row label="Customer" value={verifyResult?.customer?.full_name || "-"} />
+                    {!isCompany && <Row label="Customer" value={verifyResult?.customer?.full_name || "-"} />}
                     <Row label="Berlaku Hingga" value={verifyResult?.expiry ? fmtDate(verifyResult.expiry) : "Tidak ada batas"} />
                     {outletId && <Row label="Toko" value={currentOutlet?.name || "-"} />}
                   </div>
@@ -492,6 +508,11 @@ export default function VoucherRedemption() {
                       value={<span className="text-xs text-muted-foreground tabular-nums">{claimResult.reference_id?.slice(0, 8)}…</span>}
                     />
                   </div>
+                  {claimResult.voucher_type === "company" && (
+                    <p className="text-sm text-muted-foreground mb-4" data-testid="company-voucher-note">
+                      Di laporan penjualan hari ini, catat penjualan sesudah potongan. Kodenya tidak perlu diisi lagi di sana.
+                    </p>
+                  )}
 
                   <Button
                     size="lg"

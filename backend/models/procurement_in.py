@@ -101,6 +101,7 @@ class PrecheckPrIn(_LooseIn):
     outlet_id: Optional[Id] = None
     source: Optional[Short] = None
     request_date: OptDate = None
+    needed_by: OptDate = None
     lines: list[_PrecheckLineIn] = Field(default_factory=list, max_length=500)
 
 

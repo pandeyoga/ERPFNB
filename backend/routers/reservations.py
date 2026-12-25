@@ -10,7 +10,7 @@ Outlet staff endpoints (auth required):
   PUT  /api/reservations/{id}           — update
   DELETE /api/reservations/{id}         — soft delete
   POST /api/reservations/{id}/status    — transition status
-  POST /api/reservations/{id}/notify    — send notification stub
+  POST /api/reservations/{id}/notify    — kirim (ulang) pesan WhatsApp ke tamu
 
 Reports:
   GET  /api/reservations/reports/executive   — exec summary
@@ -24,14 +24,14 @@ from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Query
 
-from core.exceptions import ok_envelope, AuroraException
+from core.exceptions import ok_envelope, AuroraException, ValidationError
 from core.security import current_user, enforce_outlet_scope, require_any_perm, resolve_outlet_filter
 from models.money_in import DepositUpdateIn  # P1-10: body bermodel (validasi di batas)
 from models.public_forms import PublicReservationIn
 from models.reservation_in import (ReservationCreateIn, ReservationNotifyIn,  # G9 (P3)
                                    ReservationRescheduleIn, ReservationSettingsIn, ReservationStatusIn,
                                    ReservationUpdateIn)
-from services import _reservation as reservation_service
+from services import _reservation as reservation_service, whatsapp_service
 
 router = APIRouter(tags=["reservations"])
 
@@ -57,6 +57,7 @@ async def create_public_reservation(body: PublicReservationIn):
         "status": result["status"],
         "member_created": result.get("member_created", False),
         "member_id": result.get("member_id"),
+        "whatsapp_sent": (result.get("guest_message") or {}).get("status") == "sent",      # hanya bila sungguh terkirim
         "message": "Reservasi Anda sudah kami terima dan menunggu konfirmasi outlet.",
     })
 
@@ -90,6 +91,7 @@ async def list_reservations(
         page=page,
         per_page=per_page,
     )
+    meta["whatsapp_active"] = await whatsapp_service.is_configured()       # M-258: tamu dikabari otomatis atau tidak
     return ok_envelope({"items": items, "meta": meta})
 
 
@@ -204,8 +206,9 @@ async def update_reservation_status(
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     await _scoped_reservation(reservation_id, user)
-    new_status, reason = body.status, body.reason
-    from core.exceptions import ValidationError
+    new_status, reason = body.status, (body.reason or "").strip()
+    if new_status == "cancelled" and not reason:
+        raise ValidationError("Isi alasan pembatalan, mis. tamu membatalkan lewat telepon.", field="reason")
     try:
         result = await reservation_service.update_status(
             reservation_id, new_status, user_id=user["id"], reason=reason
@@ -223,11 +226,11 @@ async def send_notification(
     body: Optional[ReservationNotifyIn] = Body(None),
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
+    """Kirim (ulang) pesan WhatsApp sesuai status reservasi; `success` hanya bila layanan WhatsApp menerimanya (M-258)."""
     await _scoped_reservation(reservation_id, user)
-    payload = body.to_payload() if body else {}
-    channel = payload.get("channel") or "whatsapp"
-    result = await reservation_service.send_confirmation(reservation_id, channel=channel)
-    return ok_envelope(result)
+    if body and body.channel not in (None, "whatsapp"):
+        raise ValidationError("Pesan ke tamu hanya lewat WhatsApp.", field="channel")
+    return ok_envelope(await reservation_service.send_confirmation(reservation_id))
 
 
 @router.post("/api/reservations/{reservation_id}/reschedule")
@@ -239,7 +242,6 @@ async def reschedule_reservation(
     """Reschedule reservation to a new date/time."""
     await _scoped_reservation(reservation_id, user)
     new_date, new_time, reason = body.new_date, body.new_time, body.reason
-    from core.exceptions import ValidationError
     try:
         result = await reservation_service.reschedule_reservation(
             reservation_id, new_date, new_time, user_id=user["id"], reason=reason
@@ -267,7 +269,6 @@ async def update_deposit(
     deposit_status = payload.get("deposit_status")
     if not deposit_status:
         raise AuroraException("Field 'deposit_status' diperlukan", code="VALIDATION_ERROR", field="deposit_status")
-    from core.exceptions import ValidationError
     try:
         result = await reservation_service.update_deposit(
             reservation_id,

@@ -1,13 +1,15 @@
 """Semua pembelian toko dalam satu periode anggaran — M-082 (keputusan pemilik: anggaran menghitung SEMUA pembelian).
 
 Tiap belanja dihitung sekali, dalam integer sen sebelum pajak:
-- PR (dapur/bar/floor/permintaan lain) sejak diajukan, menurut tanggal pengajuannya, senilai perkiraannya.
-- PO dari PR menggantikan perkiraan bagian PR yang dipesannya (jatuh di periode & bagian PR itu), bukan menambah.
+- PR (dapur/bar/floor/permintaan lain) sejak diajukan, senilai perkiraannya.
+- PO dari PR menggantikan perkiraan bagian PR yang dipesannya, bukan menambah: yang lebih murah mengurangi PR itu, kelebihan
+  harganya dihitung di bagian yang sama pada periode PO.
 - PO tanpa PR toko ini, dan barang datang (GR) tanpa PO, masuk "permintaan lain".
-- Belanja mendadak (urgent purchase) sejak diajukan, menurut tanggal belanja; yang ditolak keluar lagi.
+- Belanja mendadak (urgent purchase) sejak diajukan; yang ditolak keluar lagi.
+Periodenya = `budget_date` yang dicatat saat diajukan (`_common.budget_day`: tanggal dokumen, tidak pernah sebelum hari
+pengajuan); dokumen lama tanpa itu memakai tanggal dokumennya.
 Kas kecil tidak termasuk. PO draf, ditolak, atau batal tidak dihitung; PO yang sisanya ditutup = yang benar-benar datang."""
 from collections import defaultdict
-from datetime import date, timedelta
 from fractions import Fraction
 from typing import Iterable
 
@@ -57,43 +59,57 @@ async def _linked_prs(pos: Iterable[dict], outlet_id: str) -> dict[str, dict]:
     return {p["id"]: p for p in await procurement_reads.prs_by_ids(ids) if p.get("outlet_id") == outlet_id}
 
 
+def _po_diffs(po: dict, value: int, linked: dict[str, dict]) -> list[tuple[dict, int]]:
+    """[(PR toko ini, selisih sen)]: nilai PO dibagi ke PR sumbernya menurut perkiraannya (tanpa harga: menurut jumlahnya),
+    dikurangi perkiraan yang sudah dihitung di PR itu."""
+    parts = [(linked[pid], *allocated_estimate(linked[pid], po["id"])) for pid in po.get("pr_ids") or [] if pid in linked]
+    weights = [est for _, est, _ in parts] if any(est for _, est, _ in parts) else [qty for _, _, qty in parts]
+    if not any(weights):
+        return []
+    return [(pr, share - round_sen(est * 100)) for (pr, est, _), share in zip(parts, allocate(value, weights))]
+
+
 async def _pr_spend(outlet_id: str, start: str, end: str) -> tuple[dict[str, int], int]:
+    """Perkiraan PR, dikurangi bagian yang ternyata dipesan lebih murah."""
     out: dict[str, int] = defaultdict(int)
-    prs = await procurement_reads.find_prs(outlet=outlet_id, status=PR_COMMITTED, date_from=start, date_to=end)
+    prs = await procurement_reads.find_prs(outlet=outlet_id, status=PR_COMMITTED, budget_from=start, budget_to=end)
     for pr in prs:
         out[bucket_of(pr.get("source"))] += pr_estimate_sen(committed_lines(pr))
-    mine = {p["id"]: p for p in prs}
+    mine = {p["id"] for p in prs}
     po_ids = {a.get("po_id") for p in prs for a in p.get("po_allocations") or []}
     pos = await procurement_reads.find_pos(ids=list(po_ids), status=PO_COMMITTED, projection=_PO_FIELDS) if po_ids else []
     values, linked = await po_values(pos), await _linked_prs(pos, outlet_id)
-    for po in pos:      # nilai PO dibagi ke PR sumbernya menurut perkiraannya (tanpa harga: menurut jumlahnya)
-        parts = [(pid, *allocated_estimate(linked[pid], po["id"])) for pid in po.get("pr_ids") or [] if pid in linked]
-        weights = [est for _, est, _ in parts] if any(est for _, est, _ in parts) else [qty for _, _, qty in parts]
-        if not any(weights):
-            continue
-        for (pid, est, _), share in zip(parts, allocate(values[po["id"]], weights)):
-            if pid in mine:
-                out[bucket_of(mine[pid].get("source"))] += share - round_sen(est * 100)
+    for po in pos:
+        for pr, diff in _po_diffs(po, values[po["id"]], linked):
+            if diff < 0 and pr["id"] in mine:
+                out[bucket_of(pr.get("source"))] += diff
     return out, len(prs)
 
 
-async def _direct_spend(outlet_id: str, start: str, end: str) -> tuple[int, int]:
-    """PO tanpa PR toko ini + GR tanpa PO."""
-    pos = await procurement_reads.find_pos(outlet=outlet_id, status=PO_COMMITTED, date_from=start, date_to=end, projection=_PO_FIELDS)
-    linked = await _linked_prs(pos, outlet_id)
-    direct = [p for p in pos if not any(i in linked for i in p.get("pr_ids") or [])]
-    grs = [g for g in await procurement_reads.find_grs(outlet=outlet_id, status=GrStatus.POSTED, date_from=start, date_to=end)
-           if not g.get("po_id")]
-    return sum((await po_values(direct)).values()) + sum(read_cents(g, "subtotal") for g in grs), len(direct) + len(grs)
+async def _po_spend(outlet_id: str, start: str, end: str) -> tuple[dict[str, int], int]:
+    """PO tanpa PR toko ini + kelebihan PO di atas perkiraan PR-nya (bagian PR itu) + GR tanpa PO."""
+    out: dict[str, int] = defaultdict(int)
+    pos = await procurement_reads.find_pos(outlet=outlet_id, status=PO_COMMITTED, budget_from=start, budget_to=end, projection=_PO_FIELDS)
+    values, linked = await po_values(pos), await _linked_prs(pos, outlet_id)
+    n = 0
+    for po in pos:
+        if not any(i in linked for i in po.get("pr_ids") or []):
+            out["other"] += values[po["id"]]
+            n += 1
+        for pr, diff in _po_diffs(po, values[po["id"]], linked):
+            out[bucket_of(pr.get("source"))] += max(diff, 0)
+    for g in await procurement_reads.find_grs(outlet=outlet_id, status=GrStatus.POSTED, date_from=start, date_to=end):
+        if not g.get("po_id"):
+            out["other"] += read_cents(g, "subtotal")
+            n += 1
+    return out, n
 
 
 async def purchases_sen(outlet_id: str, start: str, end: str) -> tuple[dict[str, int], int]:
     """({bagian: sen}, jumlah dokumen) untuk semua pembelian toko pada `start`..`end` (inklusif)."""
     by_pr, n_pr = await _pr_spend(outlet_id, start, end)
-    direct, n_direct = await _direct_spend(outlet_id, start, end)
-    urgent = await outlet_reads.find_urgent_purchases(outlet=outlet_id, status=URGENT_COMMITTED, date_from=start,
-                                                      date_before=(date.fromisoformat(end) + timedelta(days=1)).isoformat())
-    out = {k: by_pr.get(k, 0) for k in SPENT_KEYS}
-    out["other"] += direct
+    by_po, n_po = await _po_spend(outlet_id, start, end)
+    urgent = await outlet_reads.find_urgent_purchases(outlet=outlet_id, status=URGENT_COMMITTED, budget_from=start, budget_to=end)
+    out = {k: by_pr.get(k, 0) + by_po.get(k, 0) for k in SPENT_KEYS}
     out["urgent"] = sum(read_cents(u, "total") for u in urgent)
-    return out, n_pr + n_direct + len(urgent)
+    return out, n_pr + n_po + len(urgent)

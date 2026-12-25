@@ -1,7 +1,7 @@
-/** Isi Beranda di bawah kotak chat (audit 30 Nov, F1): tombol "Pesan bahan" untuk staf toko (M-214), "Perlu tindakan" (persetujuan, usulan AI, temuan) dan
+/** Isi Beranda di bawah kotak chat (audit 30 Nov, F1): tombol "Pesan bahan" (M-214) & "Bahan terbuang" (M-194) untuk staf toko, "Perlu tindakan" (persetujuan, usulan AI, temuan) dan
  *  checklist "Siapkan perusahaan" untuk admin di instalasi baru. Data: GET /api/home/summary (tanpa biaya model). */
 import { Link } from "react-router-dom";
-import { CheckCircle2, ChevronRight, Circle, ClipboardList, Plus, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronRight, Circle, ClipboardList, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
@@ -17,9 +17,9 @@ const TONE = {
 /** Bagian yang pesanannya dibuat pengguna ini. Super admin (`*`) tidak dihitung: ia bisa membukanya, tetapi bukan pemesan. */
 const ownOrderKinds = (user) => DAILY_ORDER_KINDS.filter((k) => (user?.permissions || []).includes(k.perm));
 
-/** Pekerjaan utama staf dapur/bar/floor: satu ketukan dari Beranda ke formulir pesanannya.
+/** Pekerjaan utama staf dapur/bar/floor: satu ketukan dari Beranda ke formulir pesanan & catatan bahan terbuangnya.
  *  ds-ok: tombol besar (`lg`) karena dipakai di HP di dapur (M-214). */
-function OrderShortcut({ kinds }) {
+function OrderShortcut({ kinds, canWaste }) {
   const list = `/outlet/daily-orders?type=${kinds[0].id}`;
   return (
     <div className="grid gap-2 sm:grid-cols-2" data-testid="home-order">
@@ -29,6 +29,11 @@ function OrderShortcut({ kinds }) {
       <Button asChild size="lg" variant="outline">
         <Link to={list} data-testid="home-order-list"><ClipboardList aria-hidden /> Lihat pesanan</Link>
       </Button>
+      {canWaste && (
+        <Button asChild size="lg" variant="outline" className="sm:col-span-2">
+          <Link to="/outlet/inventory/waste?new=1" data-testid="home-waste-new"><Trash2 aria-hidden /> Catat bahan terbuang</Link>
+        </Button>
+      )}
     </div>
   );
 }
@@ -100,7 +105,9 @@ function SetupChecklist({ steps }) {
 export default function HomeWelcome({ summary }) {
   const { user } = useAuth();
   const orderKinds = ownOrderKinds(user);
-  const shortcut = orderKinds.length > 0 && <OrderShortcut kinds={orderKinds} />;
+  const shortcut = orderKinds.length > 0 && (
+    <OrderShortcut kinds={orderKinds} canWaste={(user?.permissions || []).includes("outlet.waste.create")} />
+  );
   // Tombol pesan tidak menunggu ringkasan: koneksi di dapur bisa lambat
   if (!summary) return shortcut ? <div className="w-full max-w-3xl mx-auto">{shortcut}</div> : null;
   const setup = summary.setup || [];

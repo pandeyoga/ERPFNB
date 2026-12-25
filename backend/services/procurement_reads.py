@@ -14,7 +14,7 @@ from typing import Any, Optional
 from core.db import get_db
 from core.enums import GrStatus, PoStatus
 from services.master_refs import item_labels
-from utils.query_parts import put, put_not, put_range
+from utils.query_parts import put, put_budget_range, put_not, put_range
 
 
 def _date(q: dict, field: str, *, on=None, date_from=None, date_to=None, date_before=None, prefix=None) -> dict:
@@ -32,13 +32,14 @@ async def _page(cur, sort: Optional[list], limit: int) -> list[dict]:
 # ───────────────────────────── purchase request ─────────────────────────────
 
 def _pr_q(*, pr_id: Optional[str] = None, status: Any = None, outlet: Any = None, source: Any = None, on=None,
-          date_from=None, date_to=None, date_before=None) -> dict:
-    """`source` = asal PR (mis. "kdo"/"bdo"/"fdo" untuk order dapur/bar/floor)."""
+          date_from=None, date_to=None, date_before=None, budget_from=None, budget_to=None) -> dict:
+    """`source` = asal PR (mis. "kdo"/"bdo"/"fdo" untuk order dapur/bar/floor); `budget_from`/`budget_to` = hari anggarannya."""
     q: dict = {"deleted_at": None}
     put(q, "id", pr_id)
     put(q, "status", status)
     put(q, "outlet_id", outlet)
     put(q, "source", source)
+    put_budget_range(q, "request_date", budget_from, budget_to)
     return _date(q, "request_date", on=on, date_from=date_from, date_to=date_to, date_before=date_before)
 
 
@@ -83,7 +84,7 @@ async def count_prs(**crit) -> int:
 
 def _po_q(*, po_id: Optional[str] = None, ids: Optional[list] = None, status: Any = None, status_not: Any = None,
           vendor: Any = None, outlet: Any = None, on=None, date_from=None, date_to=None, date_before=None,
-          include_deleted: bool = False) -> dict:
+          budget_from=None, budget_to=None, include_deleted: bool = False) -> dict:
     q: dict = {} if include_deleted else {"deleted_at": None}
     put(q, "id", po_id)
     if ids is not None:
@@ -92,6 +93,7 @@ def _po_q(*, po_id: Optional[str] = None, ids: Optional[list] = None, status: An
     put_not(q, "status", status_not)
     put(q, "vendor_id", vendor)
     put(q, "outlet_id", outlet)
+    put_budget_range(q, "order_date", budget_from, budget_to)
     return _date(q, "order_date", on=on, date_from=date_from, date_to=date_to, date_before=date_before)
 
 

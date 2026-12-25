@@ -38,8 +38,22 @@ async def gr_vendor_item_price(payload: dict, *, dispatch_key: str) -> None:
     await vendor_item_service.upsert_from_gr(payload["gr"], user_id=payload.get("user_id") or "system")
 
 
+async def reservation_guest_message(payload: dict, *, dispatch_key: str) -> None:
+    """M-258 — pesan WhatsApp ke tamu tentang reservasinya; hasilnya ditulis di reservasi itu."""
+    from services._reservation import guest_message
+    await guest_message.deliver(payload, dispatch_key=dispatch_key)
+
+
+async def member_password_link(payload: dict, *, dispatch_key: str) -> None:
+    """M-289 — tautan sandi member; rahasianya dibuat di sini, tidak pernah ada di payload."""
+    from services import member_password
+    await member_password.deliver(payload, dispatch_key=dispatch_key)
+
+
 HANDLERS = {
     "notification.push": notification_push,
     "anomaly.gr_live": gr_anomaly_check,
     "vendor_item.gr_price": gr_vendor_item_price,
+    "whatsapp.member_password": member_password_link,
+    "whatsapp.reservation_guest": reservation_guest_message,
 }

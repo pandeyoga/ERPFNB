@@ -2,7 +2,7 @@
 
 Tanpa jaringan. Dokumen dibuat lewat route/fungsi produsen yang asli, dengan peran bawaan instalasi produksi."""
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
 
 import mongomock_motor
 import pytest
@@ -308,6 +308,119 @@ def test_m082_semua_jalur_diperiksa_batas_yang_sama(app, db, jalur):
         # dapur masih punya sisa bagiannya sendiri, tetapi total toko sudah habis
         r = await call(app, "POST", "/api/outlet/kdo", {"outlet_id": "o-1", "lines": [baris(1, est_cost=10_000)]}, user=u["dapur"])
         assert r.status_code == 422 and "sisa budget toko (Rp 0)" in pesan(r)
+    run(go())
+
+
+def akhir_bulan_lalu() -> str:
+    return (today_local().replace(day=1) - timedelta(days=1)).isoformat()
+
+
+async def anggaran_bulan(tgl: str, **kw) -> None:
+    """Anggaran bulan yang memuat `tgl`."""
+    from models.outlet_budget import month_key, month_range
+    from services import outlet_budget_service
+    awal, akhir = month_range(date.fromisoformat(tgl))
+    await outlet_budget_service.set_budget({"outlet_id": "o-1", "period_type": "monthly", "period_key": month_key(awal),
+                                            "period_start": awal.isoformat(), "period_end": akhir.isoformat(), **kw}, user={"id": "u-exec"})
+
+
+async def total_bulan(tgl: str) -> float:
+    from models.outlet_budget import month_range
+    from services import outlet_budget_service
+    awal, akhir = month_range(date.fromisoformat(tgl))
+    return (await outlet_budget_service.compute_actuals("o-1", awal.isoformat(), akhir.isoformat()))["total"]
+
+
+@pytest.mark.parametrize("jalur", ["kdo", "bdo", "fdo", "pr", "draf diajukan", "draf diubah lalu diajukan", "belanja mendadak", "po"])
+def test_m082_tanggal_mundur_tidak_mengambil_sisa_bulan_lalu(app, db, jalur):
+    """Penguji mandiri: anggaran bulan ini habis, tetapi pesanan bertanggal bulan lalu lolos memakai sisa bulan lalu."""
+    async def go():
+        lalu = akhir_bulan_lalu()
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT, "bdo_budget": 1 * JT, "fdo_budget": 1 * JT})
+        await anggaran_bulan(lalu, kdo_budget=50 * JT, bdo_budget=50 * JT, fdo_budget=50 * JT)
+        await minta(app, u, baris(1, est_cost=2_500_000))                         # sisa toko bulan ini 500 rb
+
+        async def ajukan(nilai):
+            isi = {"outlet_id": "o-1", "request_date": lalu, "lines": [baris(1, est_cost=nilai)]}
+            if jalur in ("kdo", "bdo", "fdo"):
+                siapa = u["dapur"] if jalur == "kdo" else u["mgr"]
+                return await call(app, "POST", f"/api/outlet/{jalur}", isi, user=siapa)
+            if jalur == "pr":
+                return await call(app, "POST", PR, isi, user=u["staff"])
+            if jalur.startswith("draf"):
+                pr = await ok(app, "POST", PR, {**isi, "status": "draft"}, user=u["staff"])
+                if jalur == "draf diajukan":
+                    return await call(app, "POST", f"{PR}/{pr['id']}/submit", user=u["staff"])
+                return await call(app, "PUT", f"{PR}/{pr['id']}", {**isi, "status": "submitted"}, user=u["staff"])
+            if jalur == "po":
+                po = await ok(app, "POST", PO, {"vendor_id": "v-1", "outlet_id": "o-1", "order_date": lalu,
+                                                "lines": [baris(1, unit_cost=nilai)]}, user=u["staff"])
+                return await call(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"])
+            return await call(app, "POST", UP, belanja(nilai, purchase_date=lalu), user=u["mgr"])
+
+        r = await ajukan(500_001)
+        assert r.status_code == 422 and r.json()["errors"][0]["code"] == "OUTLET_BUDGET_BLOCK", r.text
+        assert f"Walau bertanggal {lalu}, yang dipakai budget periode {hari()[:7]}" in pesan(r), pesan(r)
+        # yang muat tetap diterima dengan tanggal aslinya, tetapi memotong bulan ini — jadi tidak bisa diulang-ulang
+        r = await ajukan(500_000)
+        assert r.status_code == 200, r.text
+        assert lalu in (r.json()["data"].get("request_date"), r.json()["data"].get("order_date"), r.json()["data"].get("purchase_date"))
+        assert (await total_bulan(hari()), await total_bulan(lalu)) == (3 * JT, 0)
+        assert (await ajukan(1_000)).status_code == 422
+    run(go())
+
+
+def test_m082_pesanan_bulan_depan_memakai_anggaran_bulan_depan(app, db):
+    async def go():
+        depan = (today_local().replace(day=28) + timedelta(days=10)).isoformat()
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT})
+        await anggaran_bulan(depan, kdo_budget=2 * JT)
+        isi = {"outlet_id": "o-1", "request_date": depan, "lines": [baris(1, est_cost=1_500_000)]}
+        # barangnya dibutuhkan bulan ini → tetap anggaran bulan ini walau tanggal pesanannya dimajukan
+        cek = await ok(app, "POST", "/api/outlet-budget/precheck-pr", {**isi, "source": "kdo", "needed_by": hari()}, user=u["dapur"])
+        assert cek["block"] and cek["remaining"] == 1 * JT
+        r = await call(app, "POST", "/api/outlet/kdo", {**isi, "needed_by": hari()}, user=u["dapur"])
+        assert r.status_code == 422, r.text
+        await ok(app, "POST", "/api/outlet/kdo", {**isi, "needed_by": depan}, user=u["dapur"])
+        assert (await total_bulan(hari()), await total_bulan(depan)) == (0, 1_500_000)
+    run(go())
+
+
+def test_m082_kelebihan_po_dari_pr_bulan_lalu_memotong_bulan_po(app, db, monkeypatch):
+    """PR bulan lalu tetap di anggaran bulan lalu; kenaikan harganya baru terjadi sekarang, jadi memakai sisa bulan ini."""
+    async def go():
+        from services._outlet_budget import _common
+        lalu = akhir_bulan_lalu()
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT})
+        await anggaran_bulan(lalu, kdo_budget=50 * JT)
+        with monkeypatch.context() as m:
+            m.setattr(_common, "_today", lambda: date.fromisoformat(lalu))
+            pr = await minta(app, u, baris(100, est_cost=10_000), siapa="dapur", path="/api/outlet/kdo", request_date=lalu)
+        await setujui_pr(app, u, pr)
+        assert (await total_bulan(lalu), await total_bulan(hari())) == (1 * JT, 0)
+        po, r = await buat_po(app, u, [baris(100, unit_cost=20_001)], [pr["id"]])                 # +1.000.100, sisa 1 jt
+        assert r.status_code == 422 and "Kelebihan harga PO" in pesan(r), r.text
+        await ok(app, "POST", f"{PO}/{po['id']}/cancel", {"reason": "harga terlalu tinggi"}, user=u["staff"])
+        po, r = await buat_po(app, u, [baris(100, unit_cost=15_000)], [pr["id"]])                 # +500 rb
+        assert r.status_code == 200, r.text
+        assert (await total_bulan(lalu), await total_bulan(hari())) == (1 * JT, 500_000)
+        # yang ternyata lebih murah mengembalikan sisa di bulan PR-nya, bukan menambah sisa bulan ini
+        await ok(app, "POST", f"{PO}/{po['id']}/reject", {"reason": "dapat harga lain"}, user=u["pm"])
+        _, r = await buat_po(app, u, [baris(100, unit_cost=8_000)], [pr["id"]])
+        assert r.status_code == 200, r.text
+        assert (await total_bulan(lalu), await total_bulan(hari())) == (800_000, 0)
+    run(go())
+
+
+def test_m082_dokumen_lama_tanpa_hari_anggaran_memakai_tanggalnya(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 5 * JT})
+        pr = await minta(app, u, baris(1, est_cost=1 * JT))
+        up = await ok(app, "POST", UP, belanja(200_000), user=u["mgr"])
+        po, _ = await buat_po(app, u, [baris(1, unit_cost=300_000)])
+        for coll, d in (("purchase_requests", pr), ("urgent_purchases", up), ("purchase_orders", po)):
+            await db[coll].update_one({"id": d["id"]}, {"$unset": {"budget_date": ""}})
+        assert await terpakai() == {"other": 1_300_000, "urgent": 200_000}
     run(go())
 
 

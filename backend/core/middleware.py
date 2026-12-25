@@ -204,7 +204,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     PUBLIC_FORM_PATHS = (
         "/api/public/reservations",
         "/api/public/jobs/apply",
+        "/api/public/contact",              # M-309: formulir kontak situs
         "/api/loyalty/register",
+        "/api/loyalty/password/",           # M-289: lupa sandi & buat sandi dari tautan
         "/api/public/analytics/track",
         "/api/admin/cms/analytics/track",   # S-17 / R3-11: duplikat publik (tanpa login) — kuota sama dengan versi publik
         "/api/errors/client",               # S-17: laporan galat klien tanpa login

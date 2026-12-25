@@ -57,6 +57,7 @@ export const outletNav = {
       icon: Sparkles,
       items: [
         { id: "crm-hub", name: "Dashboard CRM", path: "/outlet/crm", matchPaths: ["/outlet/reservations", "/outlet/voucher-redeem", "/outlet/loyalty"] },
+        { id: "site-messages", name: "Pesan dari Situs", path: "/outlet/site-messages" },
       ],
     },
     {

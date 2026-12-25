@@ -228,14 +228,15 @@ function IssueVoucherDialog({ open, onOpenChange, outlets, onIssued }) {
                       data-testid="hr-voucher-expire" />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="hr-voucher-outlet">Outlet</Label>
+              <Label htmlFor="hr-voucher-outlet">Beban dicatat di</Label>
               <Select value={form.outlet_id || "none"} onValueChange={(v) => setForm(f => ({ ...f, outlet_id: v === "none" ? "" : v }))}>
-                <SelectTrigger id="hr-voucher-outlet" data-testid="hr-voucher-outlet"><SelectValue placeholder="— semua outlet —" /></SelectTrigger>
+                <SelectTrigger id="hr-voucher-outlet" data-testid="hr-voucher-outlet"><SelectValue placeholder="Group" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">— semua outlet —</SelectItem>
+                  <SelectItem value="none">Group</SelectItem>
                   {outlets.map(o => (<SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>))}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">Voucher tetap bisa dipakai di semua toko, sekali pakai.</p>
             </div>
           </div>
           <label className="flex items-start gap-2 text-sm">

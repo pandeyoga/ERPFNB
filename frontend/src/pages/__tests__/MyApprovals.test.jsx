@@ -114,3 +114,21 @@ test("penyetuju tanpa akses modul membuka dokumennya lewat Pusat Persetujuan; to
   expect(screen.getByTestId("quick-approve-po1")).toHaveAccessibleName("Setujui PO-2612-0007");
   expect(screen.getByTestId("quick-reject-po1")).toHaveAccessibleName("Tolak PO-2612-0007");
 });
+
+test("selisih harga barang datang (M-160): catatan wajib, terkirim sebagai note, tanpa tombol Tolak", async () => {
+  mockItem = { entity_type: "gr_price_variance", entity_id: "gr1", label: "Selisih Harga Barang Datang", title: "GR-2612-0004", status: "variance",
+    amount: 30000, amount_label: "Selisih", link: "/procurement/gr/gr1", party: "Pemasok Uji", approve_label: "Setujui selisih", can_reject: false,
+    note_label: "Catatan persetujuan", summary: "Beras 10 kg: harga PO Rp 12.000, harga invoice Rp 15.000. Invoice INV-7", created_at: "2026-12-14T03:00:00+00:00" };
+  mockPerms = ["procurement.gr.match_approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  expect(await screen.findByTestId("queue-summary-gr1")).toHaveTextContent("harga PO Rp 12.000, harga invoice Rp 15.000");
+  expect(screen.queryByTestId("quick-reject-gr1")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId("quick-approve-gr1")); });
+  const dialog = await screen.findByTestId("approve-confirm-dialog");
+  expect(dialog).toHaveTextContent("tetap sebesar harga PO");
+  expect(screen.getByTestId("approve-confirm-dialog-confirm")).toBeDisabled();
+  await act(async () => { fireEvent.change(dialog.querySelector("textarea"), { target: { value: "Harga pasar naik" } }); });
+  await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action",
+    { entity_type: "gr_price_variance", entity_id: "gr1", action: "approve", note: "Harga pasar naik" });
+});

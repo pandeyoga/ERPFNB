@@ -50,6 +50,7 @@ export default function Reservation() {
   const [submitted, setSubmitted] = useState(null); // {reservation_id, member_created}
   const [error, setError] = useState("");
   const [settings, setSettings] = useState(null);
+  const [waActive, setWaActive] = useState(false);     // kalimat WhatsApp hanya bila layanannya sungguh aktif (M-258)
 
   // Min date = tomorrow
   const minDate = new Date();
@@ -72,6 +73,10 @@ export default function Reservation() {
         setOutletsState("failed");
         logger.error("Failed to load reservation outlets", { error: err.message });
       });
+    fetch("/api/public/contact-channels")
+      .then(r => r.json())
+      .then(d => setWaActive(d.data?.whatsapp_active === true))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -171,7 +176,9 @@ export default function Reservation() {
             )}
           </div>
           <p className="text-stone-400 text-sm mb-6">
-            Simpan ID reservasi ini. Untuk memastikan statusnya, hubungi outlet dan sebutkan ID-nya.
+            {submitted.whatsapp_sent
+              ? "Rinciannya sudah kami kirim ke WhatsApp Anda. Kabar konfirmasi dikirim ke nomor yang sama."
+              : "Tim toko akan menghubungi Anda. Simpan ID reservasi ini dan sebutkan bila Anda menghubungi toko."}
           </p>
           <div className="flex gap-3">
             <Link to="/" className="flex-1 py-2 px-4 bg-stone-700 text-white rounded-lg text-center text-sm hover:bg-stone-600 transition-colors">
@@ -379,7 +386,7 @@ export default function Reservation() {
                     className="w-full bg-stone-800 border border-stone-600 rounded-lg pl-9 pr-3 py-2.5 text-white text-sm placeholder-stone-500 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
-                <p className="text-stone-500 text-xs mt-1">Dipakai outlet bila perlu menghubungi Anda</p>
+                <p className="text-stone-500 text-xs mt-1">{waActive ? "Konfirmasi reservasi dikirim ke WhatsApp nomor ini" : "Dipakai tim toko untuk menghubungi Anda"}</p>
               </div>
               <div>
                 <label className="text-stone-400 text-sm mb-1 block">Email (opsional)</label>

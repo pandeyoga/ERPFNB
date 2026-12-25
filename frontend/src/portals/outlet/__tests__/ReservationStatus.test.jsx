@@ -5,11 +5,12 @@ import ReservationList from "../ReservationListPkg";
 
 const mockPost = jest.fn();
 let mockRow;
+let mockWaActive;
 jest.mock("@/lib/api", () => ({
   __esModule: true,
   default: {
     get: (url) => Promise.resolve({ data: { success: true, data: url === "/reservations"
-      ? { items: [mockRow], meta: { total: 1, status_counts: {} } } : mockRow } }),
+      ? { items: [mockRow], meta: { total: 1, status_counts: {}, whatsapp_active: mockWaActive } } : mockRow } }),
     post: (...a) => mockPost(...a),
   },
 }));
@@ -32,6 +33,7 @@ jest.mock("@/components/shared/confirmDialog", () => ({
 
 beforeEach(() => {
   mockPost.mockReset().mockResolvedValue({ data: { success: true } });
+  mockWaActive = true;
   mockConfirm.mockReset().mockResolvedValue(false);
   mockPrompt.mockReset().mockResolvedValue(null);
   mockRow = { id: "r-1", reservation_date: "2026-12-25", reservation_time: "19:00", customer_name: "Sari", customer_phone: "0812",
@@ -61,6 +63,32 @@ test("pembatalan tidak menjanjikan DP kembali otomatis", async () => {
   await waitFor(() => expect(mockPrompt).toHaveBeenCalled());
   const text = mockPrompt.mock.calls[0][0].description;
   expect(text).toMatch(/Rp\s?300\.000 belum dikembalikan otomatis.*Menunggu Pengembalian/);
+});
+
+test("kabar WhatsApp ke tamu (M-258): sebab gagal terlihat, bisa dikirim ulang, dan alasan batal wajib", async () => {
+  mockUser.permissions = ["outlet.daily_orders", "reservations.manage"];
+  mockRow.guest_message = { id: "m-1", event: "confirmed", status: "failed", error: "Kuota pesan WhatsApp habis.", at: "2026-12-25T03:00:00+00:00" };
+  mockPost.mockResolvedValue({ data: { success: true, data: { success: true, message: "Pesan sudah dikirim ke WhatsApp tamu.",
+    guest_message: { id: "m-2", event: "confirmed", status: "sent", error: null, at: "2026-12-25T03:05:00+00:00" } } } });
+  render(<ReservationList />);
+  const line = await screen.findByTestId("guest-message");
+  expect(line).toHaveTextContent("Kabar konfirmasi gagal terkirim. Kuota pesan WhatsApp habis. Hubungi tamunya langsung.");
+  fireEvent.click(screen.getByTestId("btn-resend-guest-message"));
+  await waitFor(() => expect(screen.getByTestId("guest-message")).toHaveTextContent("terkirim lewat WhatsApp, 25 Des 2026 10:05"));
+  expect(mockPost).toHaveBeenCalledWith("/reservations/r-1/notify");
+  fireEvent.click(screen.getByRole("button", { name: "Batalkan" }));
+  await waitFor(() => expect(mockPrompt).toHaveBeenCalled());
+  expect(mockPrompt.mock.calls[0][0].required).not.toBe(false);
+});
+
+test("WhatsApp belum aktif: dikatakan apa adanya; tanpa izin kelola tidak ada tombol kirim", async () => {
+  mockUser.permissions = ["outlet.daily_orders", "reservations.read"];
+  mockWaActive = false;
+  mockRow.guest_message = { id: "m-1", event: "received", status: "not_configured", at: "2026-12-25T03:00:00+00:00" };
+  render(<ReservationList />);
+  expect(await screen.findByTestId("reservation-wa-off")).toHaveTextContent("WhatsApp belum aktif");
+  expect(await screen.findByTestId("guest-message")).toHaveTextContent("tamu belum dikabari");
+  expect(screen.queryByTestId("btn-resend-guest-message")).toBeNull();
 });
 
 test("Buat dan Edit hanya tampil bagi yang berhak membukanya", async () => {
