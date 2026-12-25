@@ -178,8 +178,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     pending_count = await approval_service.pending_count(user if user and user.get("id") else None)
 
     # 6) Cash position snapshot
-    from services.cash_position_service import active_cash_balance_sen
-    cash_total = cents_to_float(await active_cash_balance_sen())
+    cash_total = cents_to_float(await cash_balances.total_cash_sen())      # M-005: saldo menurut pembukuan
 
     return {
         "date": today.isoformat(),
@@ -188,8 +187,8 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         "yesterday_by_outlet": yesterday_by_outlet,
         "yesterday_report": yesterday_report,
         "mtd_revenue": mtd_revenue,
-        "opname": opname,
         "mtd_period": today.strftime("%Y-%m"),
+        "opname": opname,
         "ap_due_total": ap_due_total,
         "ap_due_count": len(ap_due_rows),
         "anomaly_count": anomalies_24h["count"],
@@ -213,7 +212,7 @@ def render_telegram_text(payload: dict) -> str:
     lines = []
     lines.append("*🌅 FnB Group — Daily Digest*")
     lines.append(f"_{date_label(payload['yesterday'])}_\n")
-    lines.append(f"💵 *Cash Position:* {fmt_rp(payload['cash_total'])}")
+    lines.append(f"💵 *Saldo kas & bank (pembukuan):* {fmt_rp(payload['cash_total'])}")
     lines.append(f"💰 *Revenue Kemarin:* {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("")
@@ -244,7 +243,7 @@ def render_inapp(payload: dict) -> dict:
     return {
         "title": f"\U0001f305 Daily Digest \u2014 {date_label(payload['yesterday'])}",
         "body": (
-            f"Cash {fmt_rp(payload['cash_total'])} | "
+            f"Kas & bank {fmt_rp(payload['cash_total'])} | "
             f"Revenue kemarin {_yesterday_text(payload, fmt_rp)} | "
             f"Revenue bulan ini {fmt_rp(payload['mtd_revenue'])} | "
             f"AP 7d {fmt_rp(payload['ap_due_total'])} | "
@@ -262,7 +261,7 @@ def render_whatsapp_text(payload: dict) -> str:
     
     lines = []
     lines.append(f"*FnB Group \u2014 Daily Digest*\n_{date_label(payload['yesterday'])}_\n")
-    lines.append(f"\U0001f4b5 Cash Position: {fmt_rp(payload['cash_total'])}")
+    lines.append(f"\U0001f4b5 Saldo kas & bank (pembukuan): {fmt_rp(payload['cash_total'])}")
     lines.append(f"\U0001f4b0 Revenue Kemarin: {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("\n*Per Outlet:*")
@@ -283,15 +282,15 @@ def render_whatsapp_text(payload: dict) -> str:
 def render_email_html(payload: dict) -> tuple[str, str]:
     """Return (subject, html) for the digest email."""
     fmt_rp = lambda v: f"Rp {int(v):,}".replace(",", ".")
+    subject = f"FnB Group \u2014 Daily Digest {date_label(payload['yesterday'])}"
     opname_row = (f'<tr><td colspan="2" style="padding:6px 0;color:#92400e">{escape(payload["opname"]["badge"])}. '
                   f'{escape(payload["opname"]["note"])}</td></tr>') if payload["opname"]["note"] else ""
-    subject = f"FnB Group \u2014 Daily Digest {date_label(payload['yesterday'])}"
     html = f"""
     <div style="font-family:system-ui,Segoe UI,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 6px">\U0001f305 FnB Group \u2014 Daily Digest</h2>
       <div style="color:#64748b;margin-bottom:16px">{date_label(payload['yesterday'])}</div>
       <table style="width:100%;border-collapse:collapse">
-        <tr><td style="padding:6px 0">\U0001f4b5 Cash Position</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
+        <tr><td style="padding:6px 0">\U0001f4b5 Saldo kas &amp; bank (pembukuan)</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4b0 Revenue Kemarin</td><td style="text-align:right"><b>{escape(_yesterday_text(payload, fmt_rp))}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4c8 Revenue bulan ini</td><td style="text-align:right"><b>{fmt_rp(payload['mtd_revenue'])}</b></td></tr>
         {opname_row}

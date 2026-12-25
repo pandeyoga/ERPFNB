@@ -154,8 +154,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
               for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    from services.cash_position_service import active_cash_balance_sen
-    cash_total = await active_cash_balance_sen()
+    cash_total = await cash_balances.total_cash_sen()      # M-005: saldo menurut pembukuan
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service
@@ -175,8 +174,8 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "mtd_revenue": cents_to_float(mtd_revenue),
         "last_mtd_revenue": cents_to_float(last_mtd_revenue),
         "mtd_delta_pct": mtd_delta_pct,
-        "opname": await store_results.opname_note(*month_bounds(period_now())),      # M-030
         "mtd_compare_label": window.label,
+        "opname": await store_results.opname_note(*month_bounds(period_now())),      # M-030
         "cash_total": cents_to_float(cash_total),
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
@@ -236,7 +235,8 @@ DATA HARI INI ({time_of_day}):
 - Top outlet kemarin: {f"{top['outlet_name']} dengan {_format_idr(top['revenue'])}" if top else "belum ada laporan"}
 - Outlet yang perlu perhatian: {attn['outlet_name'] + ' (turun ' + str(round(abs(attn.get('delta_pct', 0)), 1)) + '%)' if attn else 'tidak ada'}
 - Revenue MTD: {_format_idr(data['mtd_revenue'])}{mtd_delta_phrase}
-- Cash position: {_format_idr(data['cash_total'])}
+- Laba bulan ini: {f"BELUM FINAL — {data['opname']['note']}" if not data["opname"]["final"] else "HPP sudah dibukukan"}
+- Saldo kas & bank menurut pembukuan: {_format_idr(data['cash_total'])}
 - AP jatuh tempo 7 hari: {ap_phrase or 'tidak ada urgensi'}
 - Stock alert: {stock_phrase or 'tidak ada'}
 - Anomali: {ano_phrase or 'tidak ada'}
