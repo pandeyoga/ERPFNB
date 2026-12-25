@@ -442,6 +442,29 @@ async def opname_current(outlet_id: str, item_id: str, row: dict) -> tuple[Optio
     return (b["id"], _f(b.get("qty_remaining"))) if b else (None, 0.0)
 
 
+async def lowest_since(outlet_id: str, batch_ids: Iterable[str], day: str) -> dict[str, float]:
+    """{batch_id: sisa terendah} dari akhir `day` sampai sekarang, menurut tanggal mutasi. Dihitung mundur dari sisa SEKARANG,
+    karena batch dari sebelum pelacakan dinyalakan (`sync_item`) tidak punya mutasi masuk."""
+    ids = set(batch_ids)
+    if not ids:
+        return {}
+    db = get_db()
+    left = {b["id"]: _f(b.get("qty_remaining")) async for b in db[COLL].find({"id": {"$in": list(ids)}}, {"_id": 0, "id": 1, "qty_remaining": 1})}
+    days: dict[str, dict[str, float]] = {}
+    async for m in db.inventory_movements.find(
+            {"deleted_at": None, "outlet_id": outlet_id, "movement_date": {"$gt": day + "\uffff"}, "batches.batch_id": {"$in": list(ids)}},
+            {"_id": 0, "movement_date": 1, "batches": 1}):
+        by = days.setdefault(m["movement_date"][:10], {})
+        for a in m["batches"]:
+            by[a["batch_id"]] = by.get(a["batch_id"], 0.0) + _f(a.get("qty"))
+    low = dict(left)
+    for d in sorted(days, reverse=True):
+        for b in left:
+            left[b] = round(left[b] - days[d].get(b, 0.0), 6)
+            low[b] = min(low[b], left[b])
+    return {b: max(q, 0.0) for b, q in low.items()}
+
+
 # ───────────────────────────── baca ─────────────────────────────
 
 async def warn_days() -> int:
