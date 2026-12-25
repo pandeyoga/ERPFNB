@@ -136,8 +136,9 @@ async def bank_comparison(rows: list[dict], typed: list[dict]) -> dict[str, dict
 
 def bank_summary(rows: list[dict], banks: dict[str, dict]) -> dict:
     """Pembanding bank dalam satu kalimat (`text`) untuk beranda pemilik, digest, dan briefing: `{"balance", "date", "differs",
-    "missing", "text"}`. `date` = saldo bank yang paling lama; `missing` = rekening yang saldo banknya belum ada."""
-    found = [(r["name"], banks[r["key"]]) for r in rows if r["key"] in banks]
+    "missing", "text"}`. `date` = saldo bank yang paling lama; `missing` = rekening yang saldo banknya belum ada.
+    Kas di tangan dan kas kecil tidak ikut: angkanya ketikan, bukan dari bank."""
+    found = [(r["name"], banks[r["key"]]) for r in rows if r["key"] in banks and r["type"] not in _SPLIT]
     missing = sum(r["type"] not in _SPLIT and r["key"] not in banks for r in rows)
     if not found:
         return {"balance": None, "date": None, "differs": 0, "missing": missing, "text": "Belum ada saldo dari bank untuk dibandingkan."}

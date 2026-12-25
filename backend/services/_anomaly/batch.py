@@ -61,13 +61,14 @@ async def scan_ap_cash(*, period: Optional[str] = None,
                        user_id: Optional[str] = None) -> list[dict]:
     """Scan AP/cash outflow spike for current month per-outlet + consolidated."""
     period = period or _biz_period()
+    rule_day = min(_today_iso(), f"{period}-31")      # aturan yang mulai di tengah bulan sudah berlaku
     db = get_db()
     events: list[dict] = []
 
     async def _scan_scope(outlet_id: Optional[str], brand_id: Optional[str],
                          label: str, src_id: str):
         thresholds = await resolve_thresholds(
-            outlet_id=outlet_id, brand_id=brand_id, on_date=period + "-01",
+            outlet_id=outlet_id, brand_id=brand_id, on_date=rule_day,
         )
         d = await detect_ap_cash_spike(
             outlet_id=outlet_id, brand_id=brand_id, period=period,
