@@ -9,7 +9,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
 import { ScopeNote, StoreFilter } from "@/components/shared/ScopeControls";
@@ -198,7 +198,7 @@ function DailyChart({ daily, opening }) {
         })}
       </svg>
       <div className="text-xs text-muted-foreground mt-1">
-        Sumbu Y: Rp {(min / 1e6).toFixed(0)}jt — {(max / 1e6).toFixed(0)}jt · garis putus-putus = saldo awal
+        Sumbu Y: Rp {fmtNumber(min / 1e6)}jt — {fmtNumber(max / 1e6)}jt · garis putus-putus = saldo awal
       </div>
     </div>
   );

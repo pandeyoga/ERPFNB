@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 
 function RankBadge({ rank }) {
@@ -57,18 +57,18 @@ function Candidates({ data, onSelect, compact = false }) {
             <div className="flex items-center justify-between gap-2">
               <div className="font-semibold text-sm truncate">{c.vendor_name}</div>
               <div className="text-[11px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded border bg-violet-500/10 text-violet-800 dark:text-violet-300 border-violet-500/30 tabular-nums">
-                {(c.score * 100).toFixed(0)}%
+                {fmtPct(c.score * 100, 0)}
               </div>
             </div>
             <div className="text-xs text-muted-foreground tabular-nums mt-0.5 flex flex-wrap gap-x-2">
               <span>avg {fmtRp(c.metrics?.avg_cost || 0)}</span>
               <span>last {fmtRp(c.metrics?.last_cost || 0)}</span>
               {c.metrics?.lead_time_avg != null && (
-                <span>{c.metrics.lead_time_avg}d lead</span>
+                <span>{fmtNumber(c.metrics.lead_time_avg, 1)}d lead</span>
               )}
               <span>{c.metrics?.gr_count || 0} GR</span>
               {c.metrics?.scorecard > 0 && (
-                <span>★ {c.metrics.scorecard.toFixed(1)}/5</span>
+                <span>★ {fmtNumber(c.metrics.scorecard, 1)}/5</span>
               )}
             </div>
             {!compact && c.rationale && (
@@ -201,10 +201,10 @@ export function AIVendorRecommendationModal({ itemId, prId, topK = 3, onSelect, 
             )}
             {!loading && data?.weights && (
               <div className="mt-3 text-xs text-muted-foreground text-center">
-                Bobot: harga {(data.weights.price * 100).toFixed(0)}% ·
-                lead time {(data.weights.lead_time * 100).toFixed(0)}% ·
-                scorecard {(data.weights.scorecard * 100).toFixed(0)}% ·
-                recency {(data.weights.recency * 100).toFixed(0)}%
+                Bobot: harga {fmtPct(data.weights.price * 100, 0)} ·
+                lead time {fmtPct(data.weights.lead_time * 100, 0)} ·
+                scorecard {fmtPct(data.weights.scorecard * 100, 0)} ·
+                recency {fmtPct(data.weights.recency * 100, 0)}
               </div>
             )}
           </div>

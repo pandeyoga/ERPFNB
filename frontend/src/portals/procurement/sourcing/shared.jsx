@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtRp, todayJakartaISO, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,7 +83,7 @@ export function DeltaPct({ value, alert = 10, className }) {
     : value < 0 ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground";
   return (
     <span className={cn("text-xs font-medium tabular-nums whitespace-nowrap", tone, className)}>
-      {value > 0 ? "+" : ""}{value.toFixed(1)}% vs acuan
+      {fmtPctChange(value)} vs acuan
     </span>
   );
 }

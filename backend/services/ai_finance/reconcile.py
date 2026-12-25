@@ -25,6 +25,7 @@ from core.db import get_db
 from core.enums import ShortageStatus
 from core.money import HALF_UP, MoneyError, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import NotFoundError, ValidationError
+from utils.rupiah import angka, persen
 
 WIB = timezone(timedelta(hours=7))
 TOL = 1000.0           # toleransi nominal (Rp)
@@ -238,7 +239,7 @@ async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = No
                 # money-ok: harga per satuan PO vs GR (ADR-0004 / ADR-0012 §4 — tarif desimal, tidak dijumlah)
                 pc, gc = float(pl.get("unit_cost") or 0), float(ln.get("unit_cost") or 0)
                 if pc and gc > pc * (1 + price_tol):
-                    issues.append(f"{ln.get('item_name')}: harga GR {_rp(gc)} > PO {_rp(pc)} (+{(gc / pc - 1) * 100:.1f}%)")
+                    issues.append(f"{ln.get('item_name')}: harga GR {_rp(gc)} > PO {_rp(pc)} (+{persen((gc / pc - 1) * 100)})")
                 if float(ln.get("qty_received") or 0) > float(pl.get("qty") or 0) + 1e-6:
                     issues.append(f"{ln.get('item_name')}: diterima {ln.get('qty_received')} > dipesan {pl.get('qty')}")
         ap = aps.get(g["id"])
@@ -468,7 +469,7 @@ async def transfers(user: dict, *, days: int = 60, stale_days: int = 2) -> dict:
         for ln in t.get("lines") or []:
             sent, rec = float(ln.get("qty") or 0), ln.get("qty_received")
             if t.get("status") == "received" and rec is not None and abs(float(rec) - sent) > 1e-6:
-                issues.append(f"{ln.get('item_name') or ln.get('item_id')}: kirim {sent:g}, terima {float(rec):g}")
+                issues.append(f"{ln.get('item_name') or ln.get('item_id')}: kirim {angka(sent, 3)}, terima {angka(rec, 3)}")
         if t.get("shortage_status") in ShortageStatus.IN_TRANSIT:
             issues.append("barang kurang belum diputus manajer gudang")
         elif t.get("status") == "received" and not t.get("journal_entry_receive_id") and t.get("journal_entry_send_id"):
@@ -553,7 +554,7 @@ async def non_cash(user: dict, *, attachment_id: Optional[str] = None, rows: Opt
         if abs(diff_sen) > TOL_SEN:
             issues.append(f"kotor laporan {_rp_sen(r['kotor'])} vs POS {_rp(pos)} (selisih {_rp(diff)}) — cek void/refund, salah metode bayar, atau tanggal cut-off")
         if mdr_pct and mdr_pct > mdr_max_pct:
-            issues.append(f"MDR {mdr_pct}% di atas {mdr_max_pct}%")
+            issues.append(f"MDR {persen(mdr_pct, 2)} di atas {persen(mdr_max_pct, 2)}")
         out.append({"status": "cocok" if not issues else "selisih", "tanggal": d, "pos": pos, "kotor": cents_to_float(r["kotor"]),
                     "mdr": cents_to_float(r["mdr"]), "bersih": cents_to_float(r["bersih"]), "selisih": diff, "mdr_pct": mdr_pct,
                     "keterangan": "; ".join(issues) or "sesuai"})

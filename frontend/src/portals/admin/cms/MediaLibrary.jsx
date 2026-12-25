@@ -17,14 +17,15 @@ import {
 import { toast } from "sonner";
 import EmptyState from "@/components/shared/EmptyState";
 import api from "@/lib/api";
+import { fmtNumber } from "@/lib/format";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
 
 function formatBytes(bytes) {
   if (!bytes) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024) return `${fmtNumber(bytes / 1024, 1)} KB`;
+  return `${fmtNumber(bytes / 1024 / 1024, 2)} MB`;
 }
 
 function MediaCard({ item, onDelete, onCopy, viewMode }) {

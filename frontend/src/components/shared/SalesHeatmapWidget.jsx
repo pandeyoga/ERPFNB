@@ -129,10 +129,10 @@ export default function SalesHeatmapWidget({ period, brandIds, outletIds }) {
                     <span className="font-semibold text-xs tabular-nums">
                       {metric === "revenue"
                         ? value >= 1_000_000
-                          ? `${(value / 1_000_000).toFixed(1)}M`
+                          ? `${fmtNumber(value / 1_000_000, 1)}M`
                           : value >= 1_000
-                          ? `${(value / 1_000).toFixed(0)}K`
-                          : value.toFixed(0)
+                          ? `${fmtNumber(value / 1_000)}K`
+                          : fmtNumber(value)
                         : value}
                     </span>
                   </div>

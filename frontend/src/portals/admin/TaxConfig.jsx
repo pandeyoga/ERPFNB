@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/shared/StatusPill";
+import { fmtPct } from "@/lib/format";
 
 const TAX_TYPES = [
   {
@@ -173,7 +174,7 @@ export default function TaxConfig({ embedded = false } = {}) {
                     "px-2 py-0.5 rounded-md text-sm font-semibold tabular-nums",
                     enabled ? cn("bg-foreground/[0.06]", accent) : "bg-foreground/[0.04] text-muted-foreground"
                   )}>
-                    Tarif {(rate * 100).toFixed(0)}%
+                    Tarif {fmtPct(rate * 100, 0)}
                   </span>
                 )}
                 {t.id === "pph21" && (

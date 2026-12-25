@@ -50,7 +50,7 @@ def test_pricelist_flags_increase_shrinkflation_and_cheaper_vendor(db):
             {"name": "Daging sapi has dalam", "code": "B1", "pack": "1 kg", "price": 165000},
             {"name": "Keju Mozarella", "pack": "2 kg", "price": 240000}])
         milk, beef, cheese = a["baris"]
-        assert milk["harga_per_satuan"] == 19000 and milk["rekomendasi"] == "negosiasi" and "naik 11.8%" in milk["temuan"][0]
+        assert milk["harga_per_satuan"] == 19000 and milk["rekomendasi"] == "negosiasi" and "naik 11,8%" in milk["temuan"][0]
         assert milk["dampak_per_bulan"] == round((19000 - 17000) * 100)          # 300 L / 3 bulan
         assert beef["rekomendasi"] == "pertimbangkan pindah" and any("CV Murah" in t for t in beef["temuan"])
         assert cheese["status"] == "item_baru" and a["draf_pesan_negosiasi"].startswith("Selamat siang")

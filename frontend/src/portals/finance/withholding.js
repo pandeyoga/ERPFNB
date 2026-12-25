@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import api, { unwrap } from "@/lib/api";
-import { todayJakartaISO } from "@/lib/format";
+import { todayJakartaISO, fmtPct } from "@/lib/format";
 
 const EMPTY = { pph23: [], pph42: [] };
 
@@ -40,6 +40,6 @@ export function withholdingProblem({ whType, status, selected, rate }) {
   if (status === "loading") return "Memuat jenis & tarif PPh…";
   if (status === "error") return "Jenis & tarif PPh gagal dimuat, jadi potongan belum bisa dihitung. Coba muat lagi, atau pilih \"Tidak ada withholding\".";
   if (!selected) return "Pilih Jenis Transaksi PPh yang berlaku pada tanggal pembayaran.";
-  if (!(rate > 0) && selected.rate_pct > 0) return `Tarif PPh wajib lebih dari 0% (${selected.label}: ${selected.rate_pct}%).`;
+  if (!(rate > 0) && selected.rate_pct > 0) return `Tarif PPh wajib lebih dari 0% (${selected.label}: ${fmtPct(selected.rate_pct, 2)}).`;
   return null;
 }

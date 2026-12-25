@@ -17,8 +17,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import OpnameNote from "@/components/shared/OpnameNote";
-import CompareNote, { signedPct } from "./CompareNote";
-import { fmtRp } from "@/lib/format";
+import CompareNote from "./CompareNote";
+import { fmtRp, fmtPct, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -46,7 +46,7 @@ function Delta({ value, pct, flat = false }) {
     <span className={cn("inline-flex items-center justify-end gap-1 font-mono tabular-nums", positive ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
       {positive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
       {value != null ? <>{positive ? "+" : ""}{fmtRp(value)}</> : "—"}
-      {pct != null && <span className="text-xs">({signedPct(pct)})</span>}
+      {pct != null && <span className="text-xs">({fmtPctChange(pct)})</span>}
     </span>
   );
 }
@@ -56,7 +56,7 @@ function DeltaPct({ pct, good }) {
   if (pct == null) return <span className="text-xs text-muted-foreground">—</span>;
   return (
     <span className={cn("font-mono tabular-nums text-xs", good ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
-      {signedPct(pct)}
+      {fmtPctChange(pct)}
     </span>
   );
 }
@@ -207,13 +207,13 @@ export default function ProfitWalk({ embedded = false }) {
                  delta={stageByLabel["Revenue"]?.delta_pct} deltaLabel="vs compare" />
         <KpiCard label="Gross Profit" value={fmtRp(summary.gross_profit || 0)} icon={BarChart3} color="aurora-2"
                  delta={stageByLabel["Gross Profit"]?.delta_pct}
-                 deltaLabel={summary.gp_margin_pct != null ? `${summary.gp_margin_pct}% margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
+                 deltaLabel={summary.gp_margin_pct != null ? `${fmtPct(summary.gp_margin_pct, 2)} margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
         <KpiCard label="Net Profit" value={fmtRp(summary.net_profit || 0)} icon={TrendingUp}
                  color={(summary.net_profit || 0) >= 0 ? "aurora-4" : "destructive"}
                  delta={summary.net_delta_pct}
-                 deltaLabel={summary.net_margin_pct != null ? `${summary.net_margin_pct}% margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
+                 deltaLabel={summary.net_margin_pct != null ? `${fmtPct(summary.net_margin_pct, 2)} margin` : data.opname?.final === false ? data.opname.badge : "vs compare"} />
         <KpiCard label="Δ Net vs Compare"
-                 value={summary.net_delta_pct != null ? signedPct(summary.net_delta_pct) : "—"}
+                 value={summary.net_delta_pct != null ? fmtPctChange(summary.net_delta_pct) : "—"}
                  icon={Sparkles} color={(summary.net_delta_pct || 0) >= 0 ? "aurora-4" : "destructive"}
                  hint={`Pembanding: ${fmtRp(summary.compare_net_profit || 0)}`} />
       </div>

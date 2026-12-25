@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { fmtNumber } from "@/lib/format";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
@@ -119,7 +120,7 @@ function ImportTab({ collections, onSuccess }) {
         {file ? (
           <div>
             <p className="font-medium text-foreground">{file.name}</p>
-            <p className="text-sm text-muted-foreground">{(file.size / 1024).toFixed(1)} KB</p>
+            <p className="text-sm text-muted-foreground">{fmtNumber(file.size / 1024, 1)} KB</p>
           </div>
         ) : (
           <div>

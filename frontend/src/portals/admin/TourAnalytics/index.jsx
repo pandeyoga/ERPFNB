@@ -46,6 +46,7 @@ import { getTourMetadata } from "@/contexts/tour/tourMap";
 import { toast } from "sonner";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
+import { fmtPct } from "@/lib/format";
 
 const PERIODS = [
   { value: "7", label: "7 hari" },
@@ -54,10 +55,8 @@ const PERIODS = [
   { value: "365", label: "1 tahun" },
 ];
 
-function fmtPct(v) {
-  if (v == null || isNaN(v)) return "—";
-  return (v * 100).toFixed(1) + "%";
-}
+/** Laju 0–1 dari server → persen. */
+const ratePct = (v) => (v == null || isNaN(v) ? "—" : fmtPct(v * 100));
 
 function fmtNum(v) {
   if (v == null || isNaN(v)) return "0";
@@ -163,7 +162,7 @@ export default function TourAnalytics({ embedded = false }) {
         <CompactStatCard label="Tour Dimulai" value={fmtNum(totals.total_starts || 0)} icon={Play} color="aurora-3" loading={loading} />
         <CompactStatCard label="Selesai" value={fmtNum(totals.total_completes || 0)} icon={CheckCircle2} color="aurora-4" loading={loading} />
         <CompactStatCard label="Diskip" value={fmtNum(totals.total_skips || 0)} icon={XCircle} color="aurora-5" loading={loading} />
-        <CompactStatCard label="Completion Rate" value={fmtPct(totals.completion_rate)} icon={TrendingUp} color="aurora-2" loading={loading} />
+        <CompactStatCard label="Completion Rate" value={ratePct(totals.completion_rate)} icon={TrendingUp} color="aurora-2" loading={loading} />
         <CompactStatCard label="Unique Users" value={fmtNum(totals.unique_users || 0)} icon={Users} color="aurora-1" loading={loading} />
       </div>
 
@@ -285,7 +284,7 @@ function PerformerCard({ title, subtitle, icon: Icon, color, tours, emptyText, o
               </div>
               <div className="text-right">
                 <p className="text-sm font-bold tabular-nums">
-                  {fmtPct(t.completion_rate)}
+                  {ratePct(t.completion_rate)}
                 </p>
                 <p className="text-xs text-muted-foreground">selesai</p>
               </div>
@@ -308,7 +307,7 @@ function CompletionBadge({ rate }) {
       : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300";
   return (
     <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium tabular-nums ${cls}`}>
-      {fmtPct(rate)}
+      {ratePct(rate)}
     </span>
   );
 }
@@ -321,7 +320,7 @@ function SkipBadge({ rate }) {
       : rate <= 0.4
       ? "text-amber-800 dark:text-amber-400"
       : "text-red-700 dark:text-red-400 font-medium";
-  return <span className={`text-xs tabular-nums ${cls}`}>{fmtPct(rate)}</span>;
+  return <span className={`text-xs tabular-nums ${cls}`}>{ratePct(rate)}</span>;
 }
 
 // ============================================================
@@ -368,7 +367,7 @@ function TourDetailDialog({ tourId, days, onClose }) {
               <CompactStatCard size="sm" label="Starts" value={fmtNum(detail.starts)} />
               <CompactStatCard size="sm" label="Completes" value={fmtNum(detail.completes)} tone="success" />
               <CompactStatCard size="sm" label="Skips" value={fmtNum(detail.skips)} tone="warning" />
-              <CompactStatCard size="sm" label="Completion" value={fmtPct(detail.completion_rate)} tone="info" />
+              <CompactStatCard size="sm" label="Completion" value={ratePct(detail.completion_rate)} tone="info" />
             </div>
 
             {/* Step views drop-off */}

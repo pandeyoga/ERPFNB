@@ -22,7 +22,7 @@ import ApprovalProgress from "@/components/shared/ApprovalProgress";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
@@ -296,7 +296,7 @@ export default function PODetail() {
                 return <span key={p}>{i > 0 && ", "}{to ? <Link to={to} className="text-primary hover:underline">{no}</Link> : no}</span>;
               }) },
             { label: "Cek harga", hidden: !(priceSummary.above || priceSummary.overOffer), testId: "po-info-price-check",
-              value: <span className="text-amber-800 dark:text-amber-400">{[priceSummary.above > 0 && `${priceSummary.above} baris > acuan +${alertPct}%`,
+              value: <span className="text-amber-800 dark:text-amber-400">{[priceSummary.above > 0 && `${priceSummary.above} baris > acuan +${fmtPct(alertPct, 2)}`,
                 priceSummary.overOffer > 0 && `${priceSummary.overOffer} di atas penawaran vendor`].filter(Boolean).join(" · ")}</span> },
           ]} />
         </PageHeader>

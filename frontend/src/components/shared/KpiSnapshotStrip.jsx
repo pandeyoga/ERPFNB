@@ -77,7 +77,7 @@ export default function KpiSnapshotStrip() {
   return (
     <div className="flex items-center gap-2 overflow-x-auto pb-1.5 -mb-1.5">
       <Tile label="Cash" value={fmtJt(data.cash)}
-            sub={data.runway ? `${data.runway}d runway` : null}
+            sub={data.runway ? `${fmtNumber(data.runway, 1)}d runway` : null}
             icon={Wallet}
             tone={data.health === "red" ? "bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400" : data.health === "amber" ? "bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400" : "bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"} />
       <Tile label="Rev MTD" value={fmtJt(data.revenue)} icon={TrendingUp} tone="bg-aurora-1/15 text-aurora-1" />

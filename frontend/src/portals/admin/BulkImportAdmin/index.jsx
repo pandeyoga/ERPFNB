@@ -34,6 +34,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 
 import { ENTITY_ICONS, ENTITY_COLORS, STEP_LABELS, MAX_ROWS, downloadErrorCSV } from "./constants";
+import { fmtNumber } from "@/lib/format";
 
 /** Daftar baris Excel beserta keterangannya: nomor baris, kode dan nama, lalu alasannya. */
 function RowNotes({ rows, field, label, prefix }) {
@@ -358,7 +359,7 @@ export default function BulkImport({ embedded = false } = {}) {
                   <FileText className="w-9 h-9 text-green-700 dark:text-green-400 mx-auto mb-2" />
                   <p className="font-medium text-green-700 dark:text-green-400">{file.name}</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {(file.size / 1024).toFixed(1)} KB — klik untuk ganti file
+                    {fmtNumber(file.size / 1024, 1)} KB — klik untuk ganti file
                   </p>
                 </>
               ) : (

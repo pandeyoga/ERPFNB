@@ -262,7 +262,7 @@ export default function OwnerCockpit() {
             icon={Wallet}
             color={cash.health === "red" ? "aurora-6" : cash.health === "amber" ? "aurora-5" : "aurora-4"}
             tone={cash.health === "red" ? "danger" : cash.health === "amber" ? "warning" : "default"}
-            sub={cash.days_runway ? `Pembukuan · cukup ${cash.days_runway} hari tanpa penjualan` : "Menurut pembukuan"}
+            sub={cash.days_runway ? `Pembukuan · cukup ${fmtNumber(cash.days_runway, 1)} hari tanpa penjualan` : "Menurut pembukuan"}
             onClick={() => navigate("/owner/cash")}
           />
           <CompactStatCard

@@ -13,12 +13,11 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Button } from "@/components/ui/button";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtNumber, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtNumber, todayJakartaISO, fmtPct } from "@/lib/format";
 import { toast } from "sonner";
 import { fetchAll } from "@/lib/api";
 
-/** Persentase absolut (fmtPct menambah tanda "+" karena dirancang untuk delta → "+100.0%"). */
-const pct = (v) => (v == null || isNaN(v) ? "—" : `${Number(v).toFixed(1)}%`);
+const pct = (v) => (v == null || isNaN(v) ? "—" : fmtPct(v));
 
 /** Endpoint /reports/vendor-scorecard hanya menerima date_from/date_to — param `period`
  *  sebelumnya diabaikan backend sehingga filter YTD/QTD/MTD tidak berpengaruh. */
@@ -138,7 +137,7 @@ export default function VendorScorecardList() {
                 const score = v.score ?? v.composite_score ?? null;
                 return (
                   <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-md border ${scoreColor(score)}`} data-testid={`scorecard-score-${v.vendor_id}`}>
-                    <Star className="h-3 w-3" /> {score != null ? `${Number(score).toFixed(0)}·${scoreLabel(score)}` : "N/A"}
+                    <Star className="h-3 w-3" /> {score != null ? `${fmtNumber(score)}·${scoreLabel(score)}` : "N/A"}
                   </span>
                 );
               } },
@@ -177,9 +176,9 @@ function VendorScoreDrilldown({ v, scoreLabel }) {
     // Backend mengirim defect_rate_pct / avg_lead_time_days (nama lama tetap sebagai fallback)
     { label: "Kurang kirim", value: (v.defect_rate_pct ?? v.defect_rate) != null ? pct(v.defect_rate_pct ?? v.defect_rate) : "—" },
     { label: "Ditolak saat GR", value: v.reject_rate_pct != null ? pct(v.reject_rate_pct) : "—" },
-    { label: "Rata-rata lead time", value: (v.avg_lead_time_days ?? v.avg_lead_time) != null ? `${Number(v.avg_lead_time_days ?? v.avg_lead_time).toFixed(1)} hari` : "—" },
+    { label: "Rata-rata lead time", value: (v.avg_lead_time_days ?? v.avg_lead_time) != null ? `${fmtNumber(v.avg_lead_time_days ?? v.avg_lead_time, 1)} hari` : "—" },
     { label: "Stabilitas harga", value: pct(v.price_stability_pct) },
-    { label: "Skor gabungan", value: score != null ? `${Number(score).toFixed(0)} · ${scoreLabel(score)}` : "N/A" },
+    { label: "Skor gabungan", value: score != null ? `${fmtNumber(score)} · ${scoreLabel(score)}` : "N/A" },
   ];
   return (
     <div className="space-y-2" data-testid={`scorecard-breakdown-${v.vendor_id}`}>

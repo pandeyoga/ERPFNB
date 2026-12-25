@@ -23,7 +23,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { TrendingUp, TrendingDown } from "lucide-react";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtNumber, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const sumOf = (rows) => rows.reduce((s, r) => s + r.total, 0);
@@ -112,7 +112,7 @@ export default function SalesTrendChart({ series = [], height = 180, comparison,
             data-testid="sales-trend-growth"
           >
             {up ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-            {`${up ? "+" : ""}${growth.pct.toFixed(1).replace(".", ",")}% ${growth.text}`}
+            {`${fmtPctChange(growth.pct)} ${growth.text}`}
           </div>
         </div>
       )}
@@ -143,8 +143,8 @@ export default function SalesTrendChart({ series = [], height = 180, comparison,
               tick={{ fontSize: 12 }}
               width={52}
               tickFormatter={(v) => {
-                if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-                if (v >= 1_000) return `${(v / 1_000).toFixed(0)}K`;
+                if (v >= 1_000_000) return `${fmtNumber(v / 1_000_000, 1)}M`;
+                if (v >= 1_000) return `${fmtNumber(v / 1_000)}K`;
                 return v;
               }}
             />

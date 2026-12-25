@@ -7,6 +7,7 @@ from core.db import get_db
 from core.money import read_cents
 from services import gl_mapping
 from services._journal._common import _post_journal
+from utils.rupiah import persen
 
 
 def _period_end(period: Optional[str]) -> str:
@@ -219,7 +220,7 @@ async def post_for_withholding_payment(
             "coa_name": (coa_wh or {}).get("name"),
             "dr_sen": 0, "cr_sen": wh_amount,
             # wh_rate tersimpan sebagai pecahan (0,005 → "0.5%"; dulu dibulatkan jadi "0%"/"1%")
-            "memo": f"Withholding {payment.get('wh_type','')} ({round(float(payment.get('wh_rate') or 0) * 100, 4):g}%)",
+            "memo": f"Withholding {payment.get('wh_type','')} ({persen(float(payment.get('wh_rate') or 0) * 100, 4)})",
         })
 
     return await _post_journal(

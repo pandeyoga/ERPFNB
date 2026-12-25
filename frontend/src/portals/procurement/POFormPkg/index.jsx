@@ -24,7 +24,7 @@ import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
 import { AIVendorRecommendationModal } from "@/components/shared/AIVendorRecommendation";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, todayJakartaISO, fmtNumber } from "@/lib/format";
+import { fmtRp, todayJakartaISO, fmtNumber, fmtPct, fmtPctChange } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import {
@@ -618,7 +618,7 @@ export default function POForm() {
         {(priceSummary.above > 0 || priceSummary.overOffer > 0) && (
           <span className="text-xs text-amber-800 dark:text-amber-400 mr-2" data-testid="po-price-warning">
             <AlertTriangle className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />
-            {[priceSummary.above > 0 && `${priceSummary.above} baris > acuan +${alertPct}%`,
+            {[priceSummary.above > 0 && `${priceSummary.above} baris > acuan +${fmtPct(alertPct, 2)}`,
               priceSummary.overOffer > 0 && `${priceSummary.overOffer} baris di atas penawaran vendor`].filter(Boolean).join(" · ")}
           </span>
         )}
@@ -675,7 +675,7 @@ export default function POForm() {
                 </div>
                 {v.deviation_pct != null && (
                   <div className={`text-xs font-medium ${v.deviation_pct > 10 ? "text-red-700 dark:text-red-400" : v.deviation_pct < 0 ? "text-green-700 dark:text-green-400" : "text-orange-800 dark:text-orange-400"}`}>
-                    {v.deviation_pct > 0 ? "+" : ""}{v.deviation_pct.toFixed(1)}% vs ref
+                    {fmtPctChange(v.deviation_pct)} vs ref
                   </div>
                 )}
                 <div className={`text-xs mt-0.5 ${v.availability_status === "available" ? "text-green-700 dark:text-green-400" : "text-red-700 dark:text-red-400"}`}>

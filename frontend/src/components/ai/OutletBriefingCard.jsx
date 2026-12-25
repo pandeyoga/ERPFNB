@@ -7,7 +7,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPctChange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export default function OutletBriefingCard() {
@@ -29,7 +29,7 @@ export default function OutletBriefingCard() {
           { key: "penjualan", label: "Penjualan", numeric: true, render: (r) => (r.penjualan == null ? "—" : fmtRp(r.penjualan)) },
           { key: "perubahan_pct", label: "vs 4 minggu", numeric: true, render: (r) => (r.perubahan_pct == null ? "—" : (
             <span className={cn(r.perubahan_pct <= -10 ? "text-rose-700 dark:text-rose-400" : r.perubahan_pct >= 10 ? "text-emerald-700 dark:text-emerald-400" : "")}>
-              {r.perubahan_pct > 0 ? "+" : ""}{r.perubahan_pct}%</span>)) },
+              {fmtPctChange(r.perubahan_pct, 2)}</span>)) },
           { key: "reservasi_hari_ini", label: "Reservasi", numeric: true, hideOnMobile: true, render: (r) => (r.reservasi_hari_ini ? `${r.reservasi_hari_ini} (${r.pax_hari_ini} pax)` : "—") },
           { key: "perhatian", label: "Perlu perhatian", render: (r) => <span className="text-xs">{r.perhatian.join(" · ") || "—"}</span> },
         ]}

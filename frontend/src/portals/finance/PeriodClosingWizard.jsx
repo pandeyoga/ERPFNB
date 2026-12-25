@@ -13,7 +13,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, fmtPct } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { canOpenPath } from "@/lib/unifiedNav";
@@ -138,7 +138,7 @@ export default function PeriodClosingWizard() {
       {/* Progress strip */}
       <div data-testid="wiz-progress-strip" className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <CompactStatCard size="sm" label="Cek OK" icon={CheckCircle2} color="aurora-4" tone="success"
-          value={`${progressPct}%`}
+          value={fmtPct(progressPct, 2)}
           sub={`${summary.ok || 0}/${checks.length} cek${summary.infos ? ` · ${summary.infos} perlu dilihat` : ""}`}
           testId="wiz-stat-ok" />
         <CompactStatCard size="sm" label="Belum beres" icon={AlertTriangle} color="aurora-5"

@@ -16,7 +16,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtRp, isoDateJakarta } from "@/lib/format";
+import { fmtRp, isoDateJakarta, fmtPct, fmtPctChange } from "@/lib/format";
 
 const WASTE = "/outlet/inventory/waste";
 const TABS = [{ value: "usage", label: "Teoretis vs aktual" }, { value: "waste", label: "Waste" }, { value: "transfer", label: "Saran transfer" }];
@@ -88,7 +88,7 @@ export default function UsageAnalysisPage() {
                 { key: "toko", label: "Toko", hideOnMobile: true },
                 { key: "teoretis", label: "Teoretis", numeric: true, render: (r) => `${num(r.teoretis)} ${r.satuan || ""}` },
                 { key: "aktual", label: "Aktual", numeric: true, render: (r) => `${num(r.aktual)} ${r.satuan || ""}` },
-                { key: "selisih_pct", label: "Selisih", numeric: true, render: (r) => (r.selisih_pct == null ? "—" : `${r.selisih_pct > 0 ? "+" : ""}${r.selisih_pct}%`) },
+                { key: "selisih_pct", label: "Selisih", numeric: true, render: (r) => (r.selisih_pct == null ? "—" : fmtPctChange(r.selisih_pct, 2)) },
                 { key: "nilai_selisih", label: "Nilai", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.nilai_selisih || 0) },
                 { key: "status", label: "Status", render: (r) => <StatusPill status={PILL[r.status][0]} label={PILL[r.status][1]} /> },
               ]}
@@ -102,7 +102,7 @@ export default function UsageAnalysisPage() {
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             <CompactStatCard label="Total waste" value={fmtRp(s.total_waste || 0)} tone={s.total_waste ? "warning" : "success"} />
             <CompactStatCard label="Total pembelian" value={fmtRp(s.total_pembelian || 0)} />
-            <CompactStatCard label="Waste / pembelian" value={s.total_pembelian ? `${((s.total_waste / s.total_pembelian) * 100).toFixed(1)}%` : "—"} />
+            <CompactStatCard label="Waste / pembelian" value={s.total_pembelian ? fmtPct((s.total_waste / s.total_pembelian) * 100) : "—"} />
           </div>
           <Card className="p-0 overflow-hidden">
             <DataTable rows={(data?.rows || []).map((r, i) => ({ ...r, _k: i }))} keyField="_k" loading={!data} rowTestIdPrefix="waste-row"
