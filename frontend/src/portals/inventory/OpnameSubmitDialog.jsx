@@ -17,9 +17,10 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
   if (!preview) return null;
   const { counted_items: counted, total_items: total, gain_value: gain, loss_value: loss, net_value: net, large,
     needs_approval: waits, abs_value: size, approval_limit_idr: limit, unpriced = [], pending_waste: waste = [],
-    book_date: bookDate, counted_on: countedOn, period, today, late_items: lateItems = 0, late_value: lateValue = 0, moved = [] } = preview;
-  const left = total - counted;
-  const pending = large.filter((r) => !sure[r.item_id]).length;
+    book_date: bookDate, counted_on: countedOn, period, today, late_items: lateItems = 0, late_value: lateValue = 0, moved = [],
+    partial_batches: partial = [] } = preview;
+  const left = total - counted - partial.length;
+  const pending = large.filter((r) => !sure[r.item_id]).length + partial.filter((r) => !sure[`batch:${r.item_id}`]).length;
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="glass-card max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="opn-submit-dialog">
@@ -66,6 +67,34 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
             <b>{left} barang belum dihitung.</b> Jumlahnya dianggap sama dengan catatan, jadi stoknya tidak berubah. Pilih
             {" "}<b>Periksa lagi</b> bila masih ada yang harus dihitung.
           </p>
+        )}
+        {partial.length > 0 && (
+          <section aria-labelledby="opn-partial-title" data-testid="opn-submit-partial">
+            <h3 id="opn-partial-title" className="text-sm font-semibold flex items-center gap-1.5 text-amber-800 dark:text-amber-400">
+              <AlertTriangle className="h-4 w-4" aria-hidden /> {partial.length} barang baru dihitung sebagian batchnya
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Batch yang kosong dianggap sama dengan catatan, dan barangnya belum dihitung selesai. Isi 0 bila batchnya sudah habis. Centang bila memang
+              tidak dihitung sekarang.
+            </p>
+            <ul className="mt-2 divide-y divide-border/50 border-y border-border/50">
+              {partial.map((r) => (
+                <li key={r.item_id}>
+                  <label className="flex items-start gap-3 py-2 cursor-pointer text-sm">
+                    <Checkbox className="mt-0.5" checked={!!sure[`batch:${r.item_id}`]} disabled={busy}
+                      onCheckedChange={(v) => setSure((s) => ({ ...s, [`batch:${r.item_id}`]: v === true }))}
+                      aria-label={`Batch ${r.item_name} yang lain tidak dihitung sekarang`} data-testid={`opn-partial-${r.item_id}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium">{r.item_name}: {r.missing} dari {r.total} batch belum dihitung</span>
+                      <span className="block text-xs text-muted-foreground tabular-nums">
+                        {r.batches.map((b) => `${b.batch_no || "Tanpa nomor"}${b.expiry_date ? ` (exp ${fmtDate(b.expiry_date)})` : ""}, catatan ${fmtQty(b.system_qty)} ${r.unit || ""}`.trim()).join("; ")}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {moved.length > 0 && (
           <section aria-labelledby="opn-moved-title" data-testid="opn-submit-moved">
@@ -114,9 +143,9 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
           </section>
         )}
         <DialogFooter className="items-center">
-          {pending > 0 && <span className="text-xs text-muted-foreground sm:mr-auto">{pending} hitungan belum dicentang</span>}
+          {pending > 0 && <span className="text-xs text-muted-foreground sm:mr-auto">{pending} barang belum dicentang</span>}
           <Button variant="outline" onClick={onClose} disabled={busy} data-testid="opn-submit-cancel">Periksa lagi</Button>
-          <Button onClick={() => onConfirm(large.map((r) => r.item_id))} disabled={busy || pending > 0} data-testid="opn-submit-confirm">
+          <Button onClick={() => onConfirm([...new Set([...large, ...partial].map((r) => r.item_id))])} disabled={busy || pending > 0} data-testid="opn-submit-confirm">
             {busy ? "Mengajukan…" : waits === false ? "Bukukan opname" : "Ajukan opname"}
           </Button>
         </DialogFooter>

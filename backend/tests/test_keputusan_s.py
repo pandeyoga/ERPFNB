@@ -21,7 +21,8 @@ BOS = {"id": "u-bos", "email": "bos@contoh.com", "full_name": "Orang bos", "outl
 # kode → (peran bawaan, toko)
 PEOPLE = {"manager": ("OUTLET_MANAGER", ["o1"]), "manager2": ("OUTLET_MANAGER", ["o2"]), "staff": ("OUTLET_STAFF", ["o1"]),
           "staff2": ("OUTLET_STAFF", ["o2"]), "dapur": ("KITCHEN_STAFF", ["o1"]), "bar": ("BAR_STAFF", ["o1"]),
-          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]), "gudang2": ("INVENTORY_MANAGER", ["*"])}
+          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]),
+          "gudang2": ("INVENTORY_MANAGER", ["o1", "o2"])}                 # tingkat Group lewat daftar semua toko (data contoh)
 
 
 def run(c):
@@ -426,6 +427,32 @@ def test_m187_pratinjau_memberi_tahu_barang_tanpa_harga(app, db):
     run(go())
 
 
+def test_opname_batch_yang_belum_dihitung_ditanyakan_sebelum_diajukan(app, db):
+    """Satu dari tiga batch diisi: barangnya belum selesai dihitung, dan pengajuannya menyebut batch yang tertinggal."""
+    async def go():
+        for no_, qty, exp in (("A", 10, "2027-01-01"), ("B", 5, "2027-02-01"), ("C", 4, "2027-03-01")):
+            await buy("o1", "susu", qty, batch_no=no_, expiry_date=exp)
+        s = await ok(app, "POST", O + "/start", {"outlet_id": "o1"}, by="staff")
+        ids = {b["batch_no"]: b["batch_id"] for b in s["lines"][0]["batches"]}
+
+        async def fill(**qty) -> dict:
+            return await ok(app, "PATCH", f"{O}/{s['id']}/lines", {"lines": [
+                {"item_id": "susu", "batch_id": ids[k], "counted_qty": v} for k, v in qty.items()]}, by="staff")
+        assert (await fill(A=9))["counted_items"] == 0
+        pv = await ok(app, "GET", f"{O}/{s['id']}/submit-preview", by="staff")
+        row, = pv["partial_batches"]
+        assert (pv["counted_items"], row["item_name"], row["missing"], row["total"]) == (0, "Susu UHT", 2, 3)
+        assert [(b["batch_no"], b["expiry_date"], b["system_qty"]) for b in row["batches"]] == [("B", "2027-02-01", 5), ("C", "2027-03-01", 4)]
+        msg = await no(app, "POST", f"{O}/{s['id']}/submit", {}, by="staff", status=409, code="OPNAME_PARTIAL_BATCHES")
+        assert "Susu UHT (2 dari 3 batch)" in msg and await stock("o1", "susu") == 19
+        assert (await fill(B=5, C=0))["counted_items"] == 1                      # 0 = batchnya habis, sudah dihitung
+        assert (await ok(app, "GET", f"{O}/{s['id']}/submit-preview", by="staff"))["partial_batches"] == []
+        await fill(C=None)
+        done = await ok(app, "POST", f"{O}/{s['id']}/submit", {"confirmed_item_ids": ["susu"]}, by="staff")
+        assert (done["status"], done["counted_items"]) == ("posted", 0) and await stock("o1", "susu") == 18
+    run(go())
+
+
 # ───────────────────────────── bulan opname: bulan lalu dibukukan ke bulan lalu (M-030) ─────────────────────────────
 
 @pytest.fixture()
@@ -737,7 +764,8 @@ def test_m196_manajer_toko_kirim_manajer_tujuan_terima(app, db):
         assert await stock("o1") == 40 and await transit(db) == (600_000, 600_000)
         note, = await told(db, "manager2", "Barang dalam perjalanan")
         assert "Toko Satu" in note["body"] and note["link"] == f"/inventory/transfers/{t['id']}"
-        assert not await told(db, "gudang", "Barang dalam perjalanan")            # toko tujuan sudah punya orangnya
+        for g in ("gudang", "gudang2"):
+            assert not await told(db, g, "Barang dalam perjalanan"), g            # toko tujuan sudah punya orangnya
         assert (await ok(app, "GET", "/api/outlet/home", by="manager2"))["incoming_transfer_count"] == 1
         assert (await ok(app, "GET", "/api/outlet/home", by="manager"))["incoming_transfer_count"] == 0
         user = await person("manager2")
@@ -747,6 +775,11 @@ def test_m196_manajer_toko_kirim_manajer_tujuan_terima(app, db):
         assert got["viewer"]["can_receive"] and (got["from_outlet_name"], got["people"]["sent_by"]) == ("Toko Satu", "Orang manager")
         r = await ok(app, "POST", f"{T}/{t['id']}/receive", by="manager2")
         assert r["status"] == "received" and not r.get("shortage_status")
+        # yang kalah cepat membaca kata di layar, bukan kode status
+        assert await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409) == (
+            "Kiriman ini sekarang berstatus Diterima, jadi tidak bisa diterima lagi. Muat ulang halaman.")
+        await db.transfers.update_one({"id": t["id"]}, {"$set": {"status": "receiving"}})
+        assert "berstatus Proses Terima" in await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409)
         assert await stock("o2") == 60 and await transit(db) == (0, 0)
     run(go())
 

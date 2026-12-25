@@ -236,7 +236,7 @@ def test_l48_opname_selisih_per_batch_yang_dihitung(db):
         s2 = await inv.start_opname({"outlet_id": "o1"}, user=A)
         await inv.update_opname_lines(s2["id"], [{"item_id": "susu", "batch_no": "Z", "expiry_date": _d(30),
                                                   "counted_qty": 1}], user=A)
-        await inv.submit_opname(s2["id"], user=A)
+        await inv.submit_opname(s2["id"], user=A, confirmed_item_ids=["susu"])     # batch X & Y sengaja tidak dihitung
         assert (await _batches(db, "o1", "susu"))[("Z", _d(30))] == 1
         await _assert_consistent(db, "o1", "susu")
     run(go())

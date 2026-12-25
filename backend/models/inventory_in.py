@@ -81,7 +81,8 @@ class OpnameLineIn(BodyIn):
 
 
 class OpnameSubmitIn(BodyIn):
-    """POST /api/inventory/opname/{id}/submit — barang berselisih besar yang sudah dipastikan benar (M-189)."""
+    """POST /api/inventory/opname/{id}/submit — barang berselisih besar atau baru dihitung sebagian batchnya yang sudah
+    dipastikan benar (M-189)."""
     confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=5000)
 
 
