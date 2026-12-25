@@ -117,7 +117,7 @@ async def closing_checks(period: str) -> dict:
                                 "disesuaikan)", fix_link="/inventory/opname"))
     hpp = await opname_note(*month_bounds(period))        # M-030: HPP Rp 0 dengan penjualan = laba belum final
     checks.append(_check("opname_booked", "HPP semua toko sudah dibukukan (stok opname)", "ok" if hpp["final"] else "warn",
-                         count=len(hpp["outlets"]), detail=hpp["note"] or "Semua toko yang berjualan sudah punya HPP bulan ini",
+                         count=len(hpp["outlets"]), detail=hpp["note"] or "Semua toko yang berjualan sudah opname semua barangnya bulan ini",
                          fix_link="/inventory/opname"))
     manual = await get_db().journal_entries.count_documents(
         {"deleted_at": None, "period": period, "source_type": "manual", "status": "posted"})

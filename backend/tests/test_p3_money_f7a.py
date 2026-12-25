@@ -204,8 +204,9 @@ GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, ja
     "vs_actual_multi": "45:24359189.96:25e930e861d547f5",
 }
 # Keputusan pemilik 2026-12-25 (paket F): cek tutup buku +1 (opname, M-030), revenue & laba kotor dari Laba Rugi (M-042).
+# `checks`: Toko 2 berjualan dan punya jurnal HPP lain tetapi tidak pernah opname, jadi kini ikut ditandai (M-030, dulu 26.0).
 GOLDEN_GL.update({
-    "checks": "23:26.0:1ef7d796a3bdba46",
+    "checks": "23:28.0:f7ca3ca0e46cffc9",
     "rb_cogs": "16:18350354.72:67560a1d05e0c2c9",
     "exec_home": "17:7756757.01:a672c6c317713874",
 })
