@@ -260,6 +260,12 @@ export const ROUTE_PERMS = {
   "/inventory/opname/:id": [
     "inventory.opname"
   ],
+  "/inventory/receiving": [
+    "procurement.gr.receive"
+  ],
+  "/inventory/receiving/new": [
+    "procurement.gr.receive"
+  ],
   "/inventory/transfers/:id": [
     "inventory.transfer"
   ],
@@ -320,6 +326,12 @@ export const ROUTE_PERMS = {
     "finance.cash.update",
     "outlet.daily_close.execute",
     "outlet.petty_cash.read"
+  ],
+  "/outlet/receiving": [
+    "procurement.gr.receive"
+  ],
+  "/outlet/receiving/new": [
+    "procurement.gr.receive"
   ],
   "/outlet/reservations": [
     "outlet.manager",
