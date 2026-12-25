@@ -158,6 +158,46 @@ def test_m126_harga_tidak_diketahui_naik_ke_jenjang_tertinggi(app, db, nilai, ta
     run(go())
 
 
+def test_m126_pr_tanpa_harga_tidak_bisa_menjadi_po_rp_0(app, db):
+    """Penguji mandiri: PR yang harganya belum diketahui menjadi PO Rp 0 dan masuk jenjang terendah."""
+    async def go():
+        u = await siap(db)
+        pr = await minta(app, u, baris(500), {"item_name": "Truffle", "qty": 2, "unit": "kg"})
+        await setujui_pr(app, u, pr)
+        isi = {"vendor_id": "v-1", "outlet_id": "o-1", "pr_ids": [pr["id"]]}
+        for kosong in ({"unit_cost": 0}, {}):
+            r = await call(app, "POST", PO, {**isi, "lines": [baris(500, unit_cost=9_000), {"item_name": "Truffle", "qty": 2, "unit": "kg", **kosong}]},
+                           user=u["staff"])
+            assert (r.status_code, r.json()["errors"][0]["code"], r.json()["errors"][0]["field"]) == (400, "PO_PRICE_MISSING", "lines[1].unit_cost"), r.text
+            assert "Harga Truffle belum diisi" in pesan(r) and "Isi harga dari supplier" in pesan(r)
+        assert await db.purchase_orders.count_documents({}) == 0
+        assert (await db.purchase_requests.find_one({"id": pr["id"]}))["status"] == "approved"        # PR tetap bisa dipesan
+        po, r = await buat_po(app, u, [baris(500, unit_cost=9_000), {"item_name": "Truffle", "qty": 2, "unit": "kg", "unit_cost": 5 * JT}], [pr["id"]])
+        assert r.status_code == 200, r.text
+    run(go())
+
+
+def test_m126_po_rp_0_lama_ditahan_dan_naik_ke_jenjang_tertinggi(app, db):
+    async def go():
+        from services import approval_service
+        u = await siap(db)
+        draf, _ = await buat_po(app, u, [baris(10, unit_cost=9_000)], ajukan=False)
+        nunggu, r = await buat_po(app, u, [baris(10, unit_cost=9_000)])
+        assert r.status_code == 200, r.text
+        from core.money import dual
+        for po in (draf, nunggu):       # dokumen seperti buatan versi lama: harga kosong diterima sebagai Rp 0
+            await db.purchase_orders.update_one({"id": po["id"]}, {"$set": {
+                "lines.0.unit_cost": 0, **dual("lines.0.total", 0), **dual("subtotal", 0), **dual("grand_total", 0)}})
+        for aksi in ("submit", "send"):
+            r = await call(app, "POST", f"{PO}/{draf['id']}/{aksi}", user=u["staff"] if aksi == "submit" else u["pm"])
+            assert r.status_code == 400 and "Batalkan PO ini, lalu buat lagi" in pesan(r), r.text
+        state = await ok(app, "GET", f"{PO}/{nunggu['id']}/approval-state", user=u["pm"])
+        wf = await approval_service.get_workflow("purchase_order")
+        assert state["unknown_prices"] == ["Beras"]
+        assert state["tier"]["min_amount"] == max(t.get("min_amount") or 0 for t in wf["rule_data"]["tiers"])
+    run(go())
+
+
 def test_m126_antrean_notifikasi_dan_wa_menyebut_harga_belum_diketahui(app, db):
     async def go():
         from services.wa_bot import limits
@@ -435,6 +475,30 @@ def test_m082_po_dari_pr_hanya_diperiksa_kelebihannya(app, db):
         po, r = await buat_po(app, u, [baris(90, unit_cost=11_000)], [pr["id"]])        # +90 rb: cukup
         assert r.status_code == 200, r.text
         assert await terpakai() == {"kdo": 990_000}
+    run(go())
+
+
+def test_m082_po_yang_ditahan_bisa_dimintakan_tambahan_dan_tokonya_tahu(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT, "other_budget": 0})
+        po, r = await buat_po(app, u, [baris(120, unit_cost=10_000)])
+        assert r.status_code == 422, r.text
+        await call(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"])
+        v = await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"])
+        assert (v["block"], v["pr_total"], v["remaining"], v["shortfall"], v["effective_bucket"]) == (True, 1_200_000, 1 * JT, 200_000, "other")
+        assert (await call(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["dapur"])).status_code == 403
+        kabar = [n async for n in db.notifications.find({"title": f"{po['doc_no']} ditahan budget toko"})]
+        assert u["mgr"]["id"] in {n["user_id"] for n in kabar} and u["mgr2"]["id"] not in {n["user_id"] for n in kabar}
+        assert len({n["id"] for n in kabar}) == len({n["user_id"] for n in kabar})          # satu kabar walau diajukan dua kali
+        assert all(n["link"] == "/outlet/budget" and "Rp 1.200.000" in n["body"] for n in kabar)
+        # manajer toko minta tambahan → disetujui → PO yang sama bisa diajukan
+        req = await ok(app, "POST", "/api/outlet-budget/increase-requests", {
+            "outlet_id": "o-1", "budget_id": v["budget_id"], "bucket": v["effective_bucket"], "requested_amount": v["shortfall"],
+            "reason": "beras untuk pesanan katering"}, user=u["mgr"])
+        await ok(app, "POST", f"/api/outlet-budget/increase-requests/{req['id']}/approve", {}, user=u["exec"])
+        assert (await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"]))["block"] is False
+        await ok(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"])
+        assert (await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"]))["applicable"] is False
     run(go())
 
 

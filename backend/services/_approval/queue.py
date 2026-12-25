@@ -58,14 +58,21 @@ def _leave_name(d: dict) -> str:
     return {t["code"]: t["name"] for t in LEAVE_TYPES}.get(d.get("leave_type"), "Cuti")
 
 
-def _adjustment_summary(d: dict) -> str:
+def _adjustment_summary(d: dict, reason: Optional[str] = None) -> str:
     """"Terbuang: Susu UHT −2 liter, dan 1 barang lain" — nominal saja tidak menunjukkan arah tambah/kurang stok (M-193)."""
     lines = d.get("lines") or []
     parts = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln.get('qty_delta'), sign=True)} {ln.get('unit') or ''}".strip()
              for ln in lines[:2]]
     if len(lines) > 2:
         parts.append(f"dan {len(lines) - 2} barang lain")
-    return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
+    return f"{reason or reason_label(d.get('reason'))}: {', '.join(parts)}"
+
+
+def _waste_summary(d: dict) -> str:
+    """"Salah masak: Susu UHT −2 liter": sebab yang dipilih pencatat, bukan alasan baku penyesuaiannya (M-194)."""
+    from services._inventory.store_waste import CAUSES
+    cause = CAUSES.get(d.get("waste_cause"))
+    return _adjustment_summary(d, cause[0] if cause else None)
 
 
 def _opname_summary(d: dict) -> str:
@@ -291,8 +298,9 @@ ENTITY_QUERY_PROFILES = {
         "collection": "adjustments",
         "statuses": ["submitted"],
         "status_field": "status",
+        "status_label": "Menunggu disahkan",
         "amount_label": "Nilai",
-        "summary": _adjustment_summary,
+        "summary": _waste_summary,
         "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('adjustment_date') or '')}",
         "link": lambda d: f"/outlet/inventory/waste?id={d.get('id')}",
         "secondary": "outlet_id",
@@ -331,7 +339,7 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/finance/ar?tab=ar-invoices",
         "secondary": "customer_name",
     },
-    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim. Tidak ada "tolak": draf diperbaiki pembuatnya
+    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim, atau mengembalikannya dengan alasan
     "ar_invoice_send": {
         "collection": "ar_invoices",
         "statuses": ["draft"],
@@ -339,12 +347,12 @@ ENTITY_QUERY_PROFILES = {
         "amount_label": "Total Invoice",
         "describe": lambda d: f"{d.get('invoice_no')} · {d.get('customer_name') or ''}".rstrip(" ·"),
         "summary": lambda d: f"Tanggal invoice {date_label(d.get('invoice_date'))}, jatuh tempo {date_label(d.get('due_date'))}",
-        "link": lambda d: "/finance/ar?tab=ar-invoices",
+        "link": lambda d: f"/finance/ar?tab=ar-invoices&invoice={d.get('id')}",
         "secondary": "customer_name",
         "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
         "approve_label": "Kirim invoice",
         "version": lambda d: int(d.get("draft_version") or 0),     # dikirim balik saat memutus: isi berubah → 409
-        "can_reject": False,
+        "reject_label": "Kembalikan",
     },
     # M-467: Payment yang sudah dibayar diajukan batal; orang kedua yang berhak menyetujui Payment mengesahkan
     "payment_cancellation": {
@@ -653,6 +661,7 @@ async def build_queue(
                 "current_step_idx": step_idx,
                 "current_step_label": step.get("label") or f"Step {step_idx + 1}",
                 "status": entity.get(sf),
+                "status_label": profile.get("status_label"),            # sebutan status di layar modulnya bila berbeda
                 "outlet_id": entity.get("outlet_id"),
                 "secondary_id": entity.get(profile["secondary"]),
                 "created_at": entity.get("created_at"),
@@ -667,7 +676,7 @@ async def build_queue(
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
-                "can_reject": profile.get("can_reject", True),
+                "reject_label": profile.get("reject_label"),           # selain "Tolak": mis. dikembalikan ke pembuatnya
                 "version": profile["version"](entity) if profile.get("version") else None,
                 "note_label": profile.get("note_label"),                # catatan wajib saat menyetujui
                 "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`

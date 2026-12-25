@@ -77,7 +77,7 @@ def test_m467_right_path_reopens_debt_and_cancels_withholding(app, db):
         assert await notes_for(db, u["fm"], "menunggu Anda sahkan") and not await notes_for(db, u["staff"], "menunggu Anda")
         assert await _queue(app, u["staff"], ET) == []
         [row] = await _queue(app, u["fm"], ET)
-        assert (row["entity_id"], row["amount"], row["requested_by_name"], row["can_reject"]) == (p["id"], 2_000_000, "Orang staff", True)
+        assert (row["entity_id"], row["amount"], row["requested_by_name"], row["reject_label"]) == (p["id"], 2_000_000, "Orang staff", None)
         assert "Transfer gagal" in row["summary"] and row["party"] == "Pemasok Uji"
 
         r = await call(app, "POST", "/api/approvals/quick-action", {"entity_type": ET, "entity_id": p["id"], "action": "approve"},
@@ -232,6 +232,7 @@ def test_m467_payment_run_member_only_its_own_share(app, db):
 def test_m467_reconciled_payment_must_be_released_first(app, db):
     """Dipasangkan di sesi terbuka maupun sudah di-commit → ditolak dengan petunjuk; dicocokkan SESUDAH diajukan juga ditolak."""
     async def go():
+        from services import payment_service as ps
         from services._bank_recon import session as rec
         from core.exceptions import ConflictError, NotFoundError
         u, acc, _ = await world(db)
@@ -248,8 +249,39 @@ def test_m467_reconciled_payment_must_be_released_first(app, db):
         await rec.reverse_commit(s["id"], user=u["staff"])
         await rec.unmatch_row(s["id"], "r1", user=u["staff"])
         assert (await confirm(app, u, p["id"])).status_code == 200
+        never = await approved(db, u, acc, 750_000)                                       # batal sebelum dibayar: tidak pernah keluar
+        await ps.cancel_payment(never["id"], user=u["staff"], reason="Salah input")
         with pytest.raises((NotFoundError, ConflictError), match="dibatalkan"):
-            await rec.set_manual_match(s["id"], "r1", "payment_request", p["id"], user=u["staff"])
+            await rec.set_manual_match(s["id"], "r1", "payment_request", never["id"], user=u["staff"])
+    run(go())
+
+
+def test_m467_both_sides_of_a_cancelled_payment_are_matched(app, db):
+    """S5: mutasi bank memuat transfer keluar DAN dana yang kembali → keduanya punya pasangan (Payment dan jurnal pembaliknya),
+    sesi bisa selesai. Payment pengganti senilai sama didahulukan dari yang dibatalkan."""
+    async def go():
+        from services._bank_recon import session as rec
+        u, acc, _ = await world(db)
+        p = await paid(db, u, acc, 1_000_000)
+        await ask(app, u, p["id"])
+        assert (await confirm(app, u, p["id"])).status_code == 200
+        back = (await pay_doc(db, p["id"]))["cancellation_je_id"]
+        rows = [{"id": "keluar", "date": today_str(), "description": "TRF", "amount": -1_000_000},
+                {"id": "kembali", "date": today_str(), "description": "RETUR", "amount": 1_000_000}]
+        s = await rec.create_session_from_rows(bank_account_id=acc["id"], filename="m.csv", user=u["staff"], rows=rows)
+        assert {r["id"]: r["match_target_id"] for r in s["rows"]} == {"keluar": p["id"], "kembali": back}
+        await rec.unmatch_row(s["id"], "keluar", user=u["staff"])
+        [cand] = [c for c in await rec.get_match_candidates(s["id"], "keluar") if c["target_id"] == p["id"]]
+        assert cand["amount"] == -1_000_000 and cand["description"].startswith("Dibatalkan")
+        await rec.set_manual_match(s["id"], "keluar", "payment_request", p["id"], user=u["staff"], check_amount=True)
+        await rec.commit_session(s["id"], user=u["staff"])
+        assert (await pay_doc(db, p["id"]))["reconciled_session_id"] == s["id"]
+        await rec.reverse_commit(s["id"], user=u["staff"])
+
+        again = await paid(db, u, acc, 1_000_000)
+        s = await rec.create_session_from_rows(bank_account_id=acc["id"], filename="n.csv", user=u["staff"], rows=[
+            {"id": "k2", "date": today_str(), "description": "TRF lagi", "amount": -1_000_000}])
+        assert s["rows"][0]["match_target_id"] == again["id"]
     run(go())
 
 

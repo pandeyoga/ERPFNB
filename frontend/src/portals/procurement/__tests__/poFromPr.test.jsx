@@ -153,3 +153,25 @@ test("jumlah 0 ditolak dengan nama barang & nomor baris; pajak 11 = 11% di layar
   await act(async () => { fireEvent.click(screen.getByTestId("po-save")); });
   expect(mockPost.mock.calls[0][1].lines[0].tax_rate).toBe(0.11);
 });
+
+test("barang PR yang harganya belum diketahui: ditandai di PO dan menahan simpan, tidak menjadi Rp 0", async () => {
+  mockPrs = [{ ...mockPrs[0], id: "p9", lines: [{ item_name: "truffle", qty: 2, unit: "kg", est_cost: 0, price_source: "unknown" }] }];
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/prs/p9" ? mockPrs[0] : [] } }));
+  mockSearch = "pr=p9";
+  render(<POForm />);
+  await screen.findAllByTestId("po-line-price-missing-0");
+  await act(async () => { fireEvent.click(screen.getByTestId("pilih-vendor")); });
+  expect((await screen.findAllByTestId("po-line-price-missing-0"))[0]).toHaveTextContent("Harga belum diisi");
+  await act(async () => { fireEvent.click(screen.getByTestId("po-save")); });
+  expect(mockPost.mock.calls.filter(([u]) => u === "/procurement/pos")).toHaveLength(0);
+  expect(mockToastError).toHaveBeenLastCalledWith(expect.stringMatching(/Harga truffle belum diisi/));
+  fireEvent.change(screen.getAllByTestId("po-line-unit-cost-0")[0], { target: { value: "5000000" } });
+  expect(screen.queryAllByTestId("po-line-price-missing-0")).toHaveLength(0);
+  await act(async () => { fireEvent.click(screen.getByTestId("po-save")); });
+  expect(mockPost.mock.calls.filter(([u]) => u === "/procurement/pos")).toHaveLength(1);
+});
+
+test("PR berharga + PR yang harganya belum diketahui: rata-rata hanya dari yang berharga", () => {
+  const pr = (id, est_cost) => ({ id, doc_no: id, outlet_id: "o1", lines: [{ item_id: "i1", item_name: "kopi", qty: 10, unit: "kg", est_cost }] });
+  expect(consolidateByOutlet([pr("a", 10000), pr("b", 0)])[0].lines[0]).toMatchObject({ qty: 20, unit_cost: 10000, total_cost: 200000 });
+});

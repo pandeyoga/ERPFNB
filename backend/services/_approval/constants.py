@@ -30,6 +30,7 @@ ENTITY_FILTERS: dict[str, dict] = {
     "service_charge": {"allocations.0": {"$exists": True}},
     "incentive_run": {"allocations.0": {"$exists": True}},
     "gr_price_variance": {"status": GrStatus.POSTED},
+    "ar_invoice_send": {"returned_at": None},
 }
 
 
@@ -37,7 +38,12 @@ def entity_view(entity_type: str, doc: dict) -> dict:
     """Dokumen seperti dibaca aturan persetujuan (`authority.decide`, antrean). Satu dokumen bisa menunggu keputusan yang
     bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
     if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
-        return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+        waiting = doc.get("status") == ArStatus.DRAFT and not doc.get("returned_at")      # dikembalikan = giliran pembuatnya
+        return {**doc, "status": "submitted"} if waiting else doc
+    if entity_type == "transfer_shortage":          # M-197: yang melaporkan kurang = penerimanya, di toko tujuan
+        return {**doc, "created_by": doc.get("received_by") or doc.get("created_by"), "outlet_id": doc.get("to_outlet_id"),
+                "created_by_name": None, "submitted_at": doc.get("shortage_at"),
+                "sod_user_ids": sorted({i for i in (*(doc.get("sod_user_ids") or []), doc.get("created_by"), doc.get("sent_by")) if i})}
     if entity_type == "gr_price_variance":          # M-160: GR-nya sudah diposting; yang menunggu = selisih harga invoicenya
         waiting = doc.get("status") == GrStatus.POSTED and doc.get("match_status") == "variance"
         return {**doc, "status": "submitted"} if waiting else doc

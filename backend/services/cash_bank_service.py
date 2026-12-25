@@ -134,15 +134,15 @@ async def _gl_totals(coa_ids: list[str]) -> dict[str, Optional[int]]:
 
 
 async def _compare_with_bank(rows: list[dict]) -> None:
-    """M-005: total layar Rekening = saldo resmi. Tambah saldo menurut bank per rekening (`bank`) dan baris akun kas/bank di
-    pembukuan yang belum didaftarkan sebagai rekening (`unregistered`)."""
+    """M-005: total layar Rekening = saldo resmi. Tambah saldo menurut bank per rekening (`bank_compare`; `bank` = nama
+    banknya) dan baris akun kas/bank di pembukuan yang belum didaftarkan sebagai rekening (`unregistered`)."""
     from services import cash_position_service
     from services._finance import cash_balances
     book = await cash_balances.cash_rows()
     banks = await cash_balances.bank_comparison(book, await cash_position_service.list_accounts())
     own = {b["bank_account_id"]: banks.get(b["key"]) for b in book if b["bank_account_id"] and not b["split"]}
     for r in rows:
-        r["bank"] = own.get(r["id"])
+        r["bank_compare"] = own.get(r["id"])
     loose: dict[str, dict] = {}
     for b in book:
         if b["bank_account_id"]:

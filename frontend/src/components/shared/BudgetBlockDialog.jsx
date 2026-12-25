@@ -1,5 +1,5 @@
 /**
- * Pembelian toko (pesanan harian, PR, belanja mendadak) ditahan anggaran: tampilkan sisanya, dan pemegang izin
+ * Pembelian toko (pesanan harian, PR, belanja mendadak, PO) ditahan anggaran: tampilkan sisanya, dan pemegang izin
  * `outlet_budget.request_increase` bisa langsung meminta tambahan.
  */
 import { useState } from "react";
@@ -24,9 +24,10 @@ import { BUCKET_COLORS, bucketLabel, submitIncreaseRequest } from "@/lib/outletB
  *   verdict: object — from precheckPR (has bucket, pr_total, remaining, shortfall, budget_id, reason)
  *   outletId: string
  *   relatedPrId: string?
+ *   storeTold: bool        — server sudah mengabari manajer toko (PO bagian pembelian)
  *   onSubmitted: fn(req)  — called after request submitted
  */
-export default function BudgetBlockDialog({ open, onClose, verdict, outletId, relatedPrId, onSubmitted }) {
+export default function BudgetBlockDialog({ open, onClose, verdict, outletId, relatedPrId, storeTold = false, onSubmitted }) {
   const { can } = useAuth();
   const mayRequest = can("outlet_budget.request_increase");
   const [amount, setAmount] = useState("");
@@ -118,7 +119,7 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
               </div>
             )}
             <div>
-              <span className="text-muted-foreground">Nilai pembelian ini:</span>{" "}
+              <span className="text-muted-foreground">{verdict?.excess ? "Kelebihan PO ini dari perkiraan PR-nya:" : "Nilai pembelian ini:"}</span>{" "}
               <strong>{fmtRp(verdict?.pr_total)}</strong>
             </div>
             {verdict?.remaining != null && (
@@ -164,7 +165,9 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
             </>
           ) : budget_id ? (
             <div className="text-sm text-muted-foreground" data-testid="block-no-permission">
-              Hubungi manajer toko untuk mengajukan tambahan budget di menu Outlet › Budget Toko.
+              {storeTold
+                ? "Manajer toko sudah diberi tahu untuk meminta tambahan budget. PO ini tetap draf; ajukan lagi setelah tambahannya disetujui."
+                : "Hubungi manajer toko untuk mengajukan tambahan budget di menu Outlet › Budget Toko."}
             </div>
           ) : (
             <div className="text-sm text-muted-foreground">

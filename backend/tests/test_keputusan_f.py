@@ -82,10 +82,11 @@ def test_revenue_is_the_profit_and_loss_figure_on_every_screen(db, app):  # noqa
         text = od.render_telegram_text(payload)
         assert "Revenue bulan ini:* Rp 1.400.000" in text and "Revenue Kemarin:* Rp 1.400.000" in text
 
-        from tests.test_keputusan_p import add_employee
-        await add_employee(db, "e-1", outlet=O1)                          # skema insentif wajib punya penerima (M-365)
+        await db.employees.insert_one({"id": "e-1", "code": "E-1", "full_name": "Penerima", "outlet_id": O1, "status": "active",
+                                       "deleted_at": None})
         sch = await incentive.create_scheme({"code": "INS", "name": "Insentif", "scope_type": "outlet", "scope_id": O1,
-                                             "rule_type": "pct_of_sales", "rule_data": {"pct": 0.01}, "employee_ids": ["e-1"]}, user=B)
+                                             "rule_type": "pct_of_sales", "rule_data": {"pct": 0.01}, "employee_ids": ["e-1"]},
+                                            user=B)
         assert (await incentive.calculate_incentive({"scheme_id": sch["id"], "period": DEC}, user=B))["base_sales"] == 900_000
     run(go())
 
@@ -141,7 +142,9 @@ def test_cash_balance_is_the_books_on_every_screen(db, app):  # noqa: F811
         await db.bank_accounts.update_one({"id": ctx["kas"]["id"]}, {"$set": {"deleted_at": "2026-12-24"}})
         full = await cb.list_accounts(compare_bank=True)
         assert sum(a["balance"] for a in full) == 1_400_000 and [a.get("unregistered", False) for a in full] == [False, True]
-        assert full[0]["bank"]["difference"] == 50_000 and len(await cb.list_accounts()) == 1
+        assert full[0]["bank_compare"]["difference"] == 50_000 and len(await cb.list_accounts()) == 1
+        # nama bank rekening tidak ditimpa angka pembanding: layar Ubah menyimpan balik isi baris ini
+        assert full[0]["bank"] == ctx["bank"]["bank"] == "BCA"
 
         await db["_cache_kv"].delete_many({})
         assert (await _data(app, "/api/finance/cash/position", "satu"))["net_liquid_cash"] == 300_000   # tokonya saja

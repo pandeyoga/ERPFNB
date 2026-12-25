@@ -248,6 +248,13 @@ async def submit_po(id_: str, user: dict = Depends(require_perm("procurement.po.
     return ok_envelope(await procurement_service.submit_po_for_approval(id_, user=user))
 
 
+@router.get("/pos/{id_}/budget-check")
+async def po_budget_check(id_: str, user: dict = Depends(require_any_perm("procurement.po.create", "procurement.po.send"))):
+    """M-082: sisa & kekurangan anggaran toko untuk PO draf ini, sebelum atau sesudah pengajuannya ditahan."""
+    await _po_in_scope(id_, user)
+    return ok_envelope(await procurement_service.po_budget_check(id_))
+
+
 @router.post("/pos/{id_}/approve")
 async def approve_po(id_: str, body: Optional[NoteIn] = Body(None),
                       user: dict = Depends(approval_service.require_approver("purchase_order"))):

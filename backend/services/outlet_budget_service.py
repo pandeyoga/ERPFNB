@@ -33,6 +33,7 @@ from services._outlet_budget import (  # noqa: F401
     list_increase_requests,
     approve_increase_request,
     reject_increase_request,
+    tell_store_held,
     # Monitoring
     monitor_overview,
     heatmap,

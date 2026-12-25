@@ -196,12 +196,12 @@ export default function CashBankAccounts() {
           )}
         </div>
       )) },
-    { key: "bank", label: "Menurut bank", numeric: true,
-      render: (a) => (!a.bank ? "—" : (
+    { key: "bank_compare", label: "Menurut bank", numeric: true,
+      render: (a) => (!a.bank_compare ? "—" : (
         <div data-testid={`cb-account-bank-${a.code}`}>
-          <div>{fmtRp(a.bank.balance)}</div>
-          <div className="text-xs text-muted-foreground">{a.bank.date ? `per ${fmtDate(a.bank.date)}` : ""}</div>
-          {!!a.bank.difference && <div className="text-xs text-amber-800 dark:text-amber-400">Selisih {fmtRp(a.bank.difference)}</div>}
+          <div>{fmtRp(a.bank_compare.balance)}</div>
+          <div className="text-xs text-muted-foreground">{a.bank_compare.date ? `per ${fmtDate(a.bank_compare.date)}` : ""}</div>
+          {!!a.bank_compare.difference && <div className="text-xs text-amber-800 dark:text-amber-400">Selisih {fmtRp(a.bank_compare.difference)}</div>}
         </div>
       )) },
     { key: "active", label: "Status", render: (a) => (a.unregistered

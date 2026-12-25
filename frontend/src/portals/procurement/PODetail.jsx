@@ -33,6 +33,7 @@ import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
 import RowActions from "@/components/shared/RowActions";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "./priceCheck";
+import useBudgetBlock from "@/hooks/useBudgetBlock";
 
 export default function PODetail() {
   const { id } = useParams();
@@ -50,6 +51,7 @@ export default function PODetail() {
   const [reason, setReason] = useState("");
   const [acting, setActing] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const budget = useBudgetBlock();
   // Cek harga untuk penyetuju: acuan pada tanggal order (wilayah toko tujuan) & penawaran vendor
   const { checks: priceChecks, alertPct } = usePriceCheck({ lines: po?.lines || [], outletId: po?.outlet_id, vendorId: po?.vendor_id, on: po?.order_date });
   const priceSummary = priceCheckSummary(priceChecks, alertPct);
@@ -78,6 +80,7 @@ export default function PODetail() {
       await api.post(`/procurement/pos/${id}/send`);
       toast.success("PO dikirim"); load();
     } catch (e) {
+      if (await budget.handle(e, { po_id: id, outlet_id: po.outlet_id })) return;
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengirim PO");
     } finally { setActing(false); }
   }
@@ -116,6 +119,7 @@ export default function PODetail() {
       await api.post(`/procurement/pos/${id}/submit`);
       toast.success("PO diajukan untuk approval"); load();
     } catch (e) {
+      if (await budget.handle(e, { po_id: id, outlet_id: po.outlet_id })) return;
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengajukan PO");
     } finally { setActing(false); }
   }
@@ -502,6 +506,7 @@ export default function PODetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {budget.dialog}
     </div>
   );
 }

@@ -63,9 +63,9 @@ export const STAFF_PAY_EFFECT = "Sesudah disetujui, bukukan di Keuangan › Uang
 const QUEUE_EFFECTS = {
   ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
   payment_cancellation: CANCEL_PAYMENT_EFFECT,
+  gr_price_variance: "Hutangnya bisa dibayar, tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
   service_charge: STAFF_PAY_EFFECT,
   incentive_run: STAFF_PAY_EFFECT,
-  gr_price_variance: "Hutangnya bisa dibayar, tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
 };
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
