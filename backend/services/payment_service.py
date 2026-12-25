@@ -162,6 +162,7 @@ async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
 def funds_source(doc: dict) -> dict:
     """Uang yang keluar bila Payment ini dibayar (sesudah dipotong PPh) dan rekeningnya → `cash_bank_service.funds_*`."""
     return {"account_id": doc.get("bank_account_id"), "exclude_payments": [doc["id"]],
+            "promises": doc.get("status") != PayStatus.APPROVED,       # sudah disetujui → tinggal dibayar: saldo nyata saja
             "amount": cents_to_float(read_cents(doc, "amount") - read_cents(doc, "wh_amount"))}
 
 
@@ -637,7 +638,7 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     from services import cash_bank_service as cb
     src = funds_source(doc)
     async with cb.funds_guard(bank_account_id, src["amount"], user=user, entity=("payment_request", pay_id),
-                              reason=payload.get("low_funds_reason"), exclude_payments=[pay_id]) as low:   # M-019
+                              reason=payload.get("low_funds_reason"), promises=False) as low:              # M-019
         doc.update(cb.low_funds_fields(doc, low))
         # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
         claim = await db.payment_requests.update_one(

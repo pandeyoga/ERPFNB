@@ -458,6 +458,38 @@ def test_m019_counts_other_approved_payments_net_of_wht(app, db):
     run(go())
 
 
+def test_m019_paying_an_approved_payment_compares_with_the_real_balance(app, db):
+    """R3: Payment lain yang sudah disetujui tidak membuat pembayaran yang uangnya cukup ditanyai alasan — satu per satu
+    maupun lewat Payment Run. Menyetujui, voucher, dan pemindahan tetap menghitung janji itu."""
+    async def go():
+        from core.clock import today_str
+        from services import cash_bank_service as cb, payment_runs_service as runs
+        u = await setup(db)
+        acc, other = await bank(db, u, 5_000_000), await bank(db, u, 0, code="KAS-1", gl="1101")
+        big = await payment(db, u, acc, 4_000_000)
+        assert (await call(app, "POST", f"/api/finance/payments/{big['id']}/approve", {}, user=u["fm"])).status_code == 200
+        small, batch = await payment(db, u, acc, 2_000_000), await payment(db, u, acc, 1_000_000)
+        for p in (small, batch):
+            _short(await call(app, "POST", f"/api/finance/payments/{p['id']}/approve", {}, user=u["fm"]))
+            r = await call(app, "POST", f"/api/finance/payments/{p['id']}/approve", {"low_funds_reason": "Setoran besok"}, user=u["fm"])
+            assert r.status_code == 200, r.text
+        t = await cb.create_transfer({"from_account_id": acc["id"], "to_account_id": other["id"], "amount": 1}, user=u["staff"])
+        _short(await call(app, "POST", f"/api/finance/cash-bank/transfers/{t['id']}/approve", {}, user=u["fm"]))
+
+        r = await call(app, "GET", f"/api/finance/payments/{small['id']}", user=u["staff"])
+        assert r.json()["data"]["funds"]["short"] is False
+        r = await call(app, "POST", f"/api/finance/payments/{small['id']}/mark-paid", {}, user=u["staff"])
+        assert r.status_code == 200, r.text
+        run_ = await runs.create_payment_run({"payment_date": today_str(), "bank_account_id": acc["id"], "pay_ids": [batch["id"]]},
+                                             user=u["staff"])
+        await runs.confirm_payment_run(run_["id"], user=u["staff"])
+        r = await call(app, "POST", f"/api/finance/payment-runs/{run_['id']}/post", {}, user=u["fm"])
+        assert r.status_code == 200 and await _balance(db, acc) == 2_000_000, r.text
+        text = _short(await call(app, "POST", f"/api/finance/payments/{big['id']}/mark-paid", {}, user=u["staff"]))
+        assert "kurang Rp 2.000.000" in text and "belum dibayar" not in text           # uangnya memang tidak ada
+    run(go())
+
+
 async def _voucher(db, u, acc, amount, direction="out", **extra):
     from services import cash_bank_service as cb
     return await cb.create_voucher({"direction": direction, "account_id": acc["id"], "description": "Uji",
