@@ -747,3 +747,56 @@ def test_m160_izin_baru_sampai_ke_instalasi_lama_sekali_saja(app, db):
         await ensure_rbac_grants()
         assert izin not in (await db.roles.find_one({"code": "OUTLET_MANAGER"}))["permissions"]
     run(go())
+
+
+# ───────────────────────────── S6: akun barang di Urgent Purchase ─────────────────────────────
+
+async def _akun(db, *codes) -> list[str]:
+    return [(await db.chart_of_accounts.find_one({"code": c, "deleted_at": None}))["id"] for c in codes]
+
+
+def test_s6_akun_barang_tidak_boleh_akun_kas_bank_atau_piutang(app, db):
+    """Dulu penyetuju memilih 1110 → jurnal debit 1110 dan kredit 1110: belanjanya hilang dari beban."""
+    async def go():
+        u = await siap(db)
+        bayar = (await db.payment_methods.find_one({"type": "card"}))["id"]
+        up = await ok(app, "POST", UP, belanja(500_000, payment_method_id=bayar), user=u["mgr"])
+        url = f"{UP}/{up['id']}"
+        pilihan = {a["code"]: a["id"] for a in (await ok(app, "GET", url, user=u["fm"]))["account_options"]}
+        assert {"1301", "1513", "5101", "5304"} <= set(pilihan)
+        terlarang = ("1101", "1102", "1110", "1111", "1120", "1201", "1210", "2101", "4001", "1300")
+        assert not set(terlarang) & set(pilihan)
+        for kode, akun in zip(terlarang, await _akun(db, *terlarang)):
+            r = await call(app, "POST", f"{url}/approve", {"item_accounts": [{"index": 0, "gl_account_id": akun}]}, user=u["fm"])
+            assert r.status_code == 400 and kode in pesan(r), (kode, r.text)
+        assert "Gas" in pesan(await call(app, "POST", f"{url}/approve", {}, user=u["fm"]))
+        assert (await ok(app, "GET", url, user=u["fm"]))["status"] == "submitted"
+        assert await db.journal_entries.count_documents({"source_id": up["id"]}) == 0
+        await ok(app, "POST", f"{url}/approve", {"item_accounts": [{"index": 0, "gl_account_id": pilihan["5304"]}]}, user=u["fm"])
+        je = await db.journal_entries.find_one({"source_id": up["id"]})
+        assert [(ln["coa_code"], ln["dr"], ln["cr"]) for ln in je["lines"]] == [("5304", 500_000, 0), ("1110", 0, 500_000)]
+        # pembuatnya tidak memutuskan, jadi tidak diberi daftar akun
+        assert "account_options" not in await ok(app, "GET", url, user=u["mgr"])
+    run(go())
+
+
+def test_s6_akun_bank_dari_pembuat_atau_kategori_lama_tidak_dipakai(app, db):
+    """Jalan lain: baris/saran dari API, Asisten AI, dan WhatsApp, serta kategori lama yang sudah berakun kas."""
+    async def go():
+        u = await siap(db)
+        bank, kas, bahan = await _akun(db, "1110", "1101", "5101")
+        await db.categories.insert_one({"id": "k-lama", "code": "LAMA", "name": "Lama", "type": "item", "gl_account_id": kas,
+                                        "active": True, "deleted_at": None})
+        await db.items.update_one({"id": "it-2"}, {"$set": {"category_id": "k-lama"}})
+        barang = [{"name": "Gas", "qty": 1, "total": 100_000, "gl_account_id": bank},
+                  {"item_id": "it-2", "name": "Susu", "qty": 1, "total": 50_000}]
+        up = await ok(app, "POST", UP, belanja(0, items=barang, suggested_gl_id=bank), user=u["mgr"])
+        assert [i["account"] for i in (await ok(app, "GET", f"{UP}/{up['id']}", user=u["fm"]))["items"]] == [None, None]
+        cepat = {"entity_type": "urgent_purchase", "entity_id": up["id"], "action": "approve"}
+        r = await call(app, "POST", "/api/approvals/quick-action", cepat, user=u["fm"])     # Pusat Persetujuan, WhatsApp
+        assert r.status_code == 400 and "Gas, Susu" in pesan(r)
+        up = await ok(app, "POST", UP, belanja(0, items=barang, suggested_gl_id=bahan), user=u["mgr"])
+        await ok(app, "POST", "/api/approvals/quick-action", {**cepat, "entity_id": up["id"]}, user=u["fm"])
+        je = await db.journal_entries.find_one({"source_id": up["id"]})
+        assert [ln["coa_code"] for ln in je["lines"] if ln["dr"]] == ["5101", "5101"]
+    run(go())
