@@ -21,6 +21,7 @@ class QuickActionIn(BodyIn):
     action: Optional[Short] = Field(None, description="approve | reject")
     note: Optional[Text] = None
     reason: Optional[Text] = None
+    low_funds_reason: Optional[Text] = Field(None, description="alasan tetap menyetujui walau saldo rekening kurang (M-019)")
 
 
 class DelegationIn(BodyIn):
@@ -62,7 +63,7 @@ async def my_queue(
     )
     total = len(items)
     skip = (page - 1) * per_page
-    return ok_envelope(items[skip:skip + per_page], {
+    return ok_envelope(await approval_service.attach_funds(items[skip:skip + per_page], user), {
         "page": page, "per_page": per_page, "total": total,
     })
 
@@ -105,7 +106,7 @@ async def quick_action(body: QuickActionIn,
     Body: { entity_type, entity_id, action: 'approve'|'reject', note?, reason? }
     """
     et, eid, action = body.entity_type, body.entity_id, body.action
-    note = body.note
+    note, low = body.note, body.low_funds_reason
     reason = body.reason if body.reason is not None else ""
     if et not in ENTITY_QUERY_PROFILES:
         raise ValidationError(f"entity_type tidak dikenal: {et}", field="entity_type")
@@ -151,7 +152,7 @@ async def quick_action(body: QuickActionIn,
             res = await hr_service.reject_advance(eid, user=user, reason=reason)
     elif et == "payment_request":
         if action == "approve":
-            res = await approval_service.approve("payment_request", eid, user=user, note=note)
+            res = await approval_service.approve("payment_request", eid, user=user, note=note, low_funds_reason=low)
         else:
             res = await approval_service.reject("payment_request", eid, user=user, reason=reason)
     elif et == "budget":
@@ -174,14 +175,14 @@ async def quick_action(body: QuickActionIn,
     elif et in ("cash_voucher", "fund_transfer"):
         from services import cash_bank_service as cb
         if et == "cash_voucher":
-            res = await (cb.approve_voucher(eid, user=user, note=note) if action == "approve"
+            res = await (cb.approve_voucher(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                          else cb.reject_voucher(eid, user=user, reason=body.reason))
         else:
-            res = await (cb.approve_transfer(eid, user=user, note=note) if action == "approve"
+            res = await (cb.approve_transfer(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                          else cb.reject_transfer(eid, user=user, reason=body.reason))
     elif et == "credit_note":
         from services import credit_note_service as cns
-        res = await (cns.approve_note(eid, user=user, note=note) if action == "approve"
+        res = await (cns.approve_note(eid, user=user, note=note, low_funds_reason=low) if action == "approve"
                      else cns.reject_note(eid, user=user, reason=body.reason))
     elif et == "petty_cash":
         from services import outlet_service

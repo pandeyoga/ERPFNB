@@ -219,6 +219,8 @@ async def current_user(request: Request, authorization: str | None = Header(defa
     # CTL-01: routers read user["permissions"] — resolve once per request
     user["permissions"] = sorted(await get_user_permissions(user))
     await attach_outlet_scope(user)
+    if payload.get("via"):      # token agen AI / WhatsApp: keputusan yang butuh alasan pengguna ditolak di sana (M-019)
+        user["via"] = payload["via"]
     return user
 
 

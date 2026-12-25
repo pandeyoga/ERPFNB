@@ -301,11 +301,12 @@ async def create_note(payload: dict, *, user: dict) -> dict:
     if payload.get("post_now"):   # sebelum insert: tanpa hak / SoD → tidak meninggalkan draft yatim
         await cb._assert_can_approve(user, doc["total"])
         await cb._sod("credit_note", doc, user, action="post_now")
+        await cb.require_funds(refund_out(doc), doc["total"], user=user, reason=payload.get("low_funds_reason"))
     await db.credit_notes.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="credit_note", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "kind": kind, "total": doc["total"]})
     if payload.get("post_now"):
-        out = await _post(doc["id"], user=user, from_status="draft")
+        out = await _post(doc["id"], user=user, from_status="draft", low_funds_reason=payload.get("low_funds_reason"))
         await cb._sod_log("credit_note", doc, user, action="post_now")
         return out
     if payload.get("submit", True):
@@ -461,7 +462,21 @@ async def _stock_out(n: dict, *, user: dict) -> list[str]:
     return [m["id"] for m in movs]
 
 
-async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None) -> dict:
+def refund_out(n: dict) -> Optional[str]:
+    """Rekening yang MENGELUARKAN uang refund (None = potong saldo, atau refund dari supplier = uang masuk). M-019"""
+    return n.get("refund_account_id") if n["kind"] != "ap_debit_note" and n.get("settlement") == "refund" else None
+
+
+async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None,
+                low_funds_reason: Optional[str] = None) -> dict:
+    """Jaga saldo rekening refund (M-019), lalu posting."""
+    n = await _get(nid)
+    async with cb.funds_guard(refund_out(n), n["total"], user=user, entity=("credit_note", nid),
+                              reason=low_funds_reason) as low:
+        return await _post_claimed(nid, user=user, from_status=from_status, note=note, extra=cb.low_funds_fields(n, low))
+
+
+async def _post_claimed(nid: str, *, user: dict, from_status, note: Optional[str], extra: dict) -> dict:
     """Klaim `from_status` → `posting` lalu efek (saldo sumber, stok retur, jurnal) → `posted`.
 
     Hanya pemenang klaim yang menyentuh saldo/stok/jurnal (L-05). Efek gagal → saldo & stok dikembalikan dan status
@@ -490,7 +505,8 @@ async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None
                 await reverse_movements(ids=mov_ids, hard=True)
             raise
         done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "movement_ids": mov_ids,
-                     "approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {})})
+                     "approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {}),
+                     **extra})
     await audit_log(user_id=user["id"], entity_type="credit_note", entity_id=nid, action="post",
                     after={"journal": done.get("journal_doc_no")})
     return serialize(await db.credit_notes.find_one({"id": nid}, {"_id": 0}))
@@ -504,13 +520,14 @@ async def submit_note(nid: str, *, user: dict) -> dict:
     return serialize(await get_db().credit_notes.find_one({"id": nid}, {"_id": 0}))
 
 
-async def approve_note(nid: str, *, user: dict, note: Optional[str] = None) -> dict:
+async def approve_note(nid: str, *, user: dict, note: Optional[str] = None,
+                       low_funds_reason: Optional[str] = None) -> dict:
     n = await _get(nid)
     if n["status"] not in ("submitted", "draft"):
         raise ConflictError(f"Nota berstatus {n['status']} tidak bisa disetujui")
     await cb._assert_can_approve(user, n["total"])
     override = await cb._sod("credit_note", n, user)   # P2-5: pembuat ≠ penyetuju
-    out = await _post(nid, user=user, from_status=("submitted", "draft"), note=note)
+    out = await _post(nid, user=user, from_status=("submitted", "draft"), note=note, low_funds_reason=low_funds_reason)
     if override:
         await cb._sod_log("credit_note", n, user, action="approve")
     return out

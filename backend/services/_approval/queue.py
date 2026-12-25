@@ -389,6 +389,39 @@ async def _parties(rows: list[tuple[dict, dict]]) -> None:
         item["requested_by_name"] = users.get(maker_of(e))
 
 
+def _voucher_out(d: dict) -> Optional[dict]:
+    return {"account_id": d.get("account_id"), "amount": d.get("total")} if d.get("direction") == "out" else None
+
+
+def _transfer_out(d: dict) -> dict:
+    from services.cash_bank_service import transfer_out
+    return {"account_id": d.get("from_account_id"), "amount": transfer_out(d)}
+
+
+def _note_out(d: dict) -> dict:
+    from services.credit_note_service import refund_out
+    return {"account_id": refund_out(d), "amount": d.get("total")}
+
+
+def _payment_out(d: dict) -> dict:
+    from services.payment_service import funds_source
+    return funds_source(d)
+
+
+# M-019: dokumen yang mengeluarkan uang dari rekening saat (atau sesudah) disetujui → {account_id, amount}
+_MONEY_OUT = {"payment_request": _payment_out, "cash_voucher": _voucher_out, "fund_transfer": _transfer_out,
+              "credit_note": _note_out}
+
+
+async def attach_funds(rows: list[dict], user: dict) -> list[dict]:
+    """Isi `funds` (saldo buku rekening bila uangnya keluar) pada baris antrean yang akan ditampilkan."""
+    from services.cash_bank_service import funds_statuses
+    todo = [r for r in rows if r.get("money_out")]
+    for r, st in zip(todo, await funds_statuses([r["money_out"] for r in todo], user=user) if todo else []):
+        r["funds"] = st
+    return rows
+
+
 async def build_queue(
     user: Optional[dict],
     *,
@@ -481,6 +514,7 @@ async def build_queue(
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
                 "can_reject": not profile.get("approve_label"),
+                "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))
     await _parties(rows)
     out = [item for item, _ in rows]

@@ -70,12 +70,18 @@ async def list_payment_runs(
     return enriched, {"page": page, "per_page": per_page, "total": total}
 
 
-async def get_payment_run(run_id: str) -> dict:
+async def get_payment_run(run_id: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     doc = await db.payment_runs.find_one({"id": run_id, "deleted_at": None})
     if not doc:
         raise NotFoundError("Payment run tidak ditemukan")
-    return await _enrich_detail(serialize(doc))
+    out = await _enrich_detail(serialize(doc))
+    if user and doc["status"] in ("draft", "confirmed"):      # M-019: saldo kurang terlihat sebelum dieksekusi
+        from services.cash_bank_service import funds_status
+        pays = await db.payment_requests.find({"id": {"$in": doc.get("pay_ids") or []}, "deleted_at": None}).to_list(None)
+        out["funds"] = await funds_status(doc.get("bank_account_id"), cents_to_float(_run_totals(pays)[1]), user=user,
+                                          exclude_payments=doc.get("pay_ids") or [])
+    return out
 
 
 async def kpi() -> dict:
@@ -283,7 +289,7 @@ async def confirm_payment_run(run_id: str, *, user: dict) -> dict:
 async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     """Execute the payment run: post batch JE + mark all PAYs as paid.
 
-    Payload (optional): { notes?: str }
+    Payload (optional): { notes?: str, low_funds_reason?: str (wajib bila saldo rekening kurang, M-019) }
     """
     db = get_db()
     doc = await db.payment_runs.find_one({"id": run_id, "deleted_at": None})
@@ -341,27 +347,32 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             await db.payment_requests.update_one({"id": p["id"], "status": "approved"},
                                                  {"$set": {"wh_coa_id": p["wh_coa_id"], "updated_at": _now()}})
 
-    # FIN-03: claim the run and every payment atomically before any JE — a double click on "post"
-    # or two runs sharing one PAY used to post the bank JE twice.
-    claim = await db.payment_runs.update_one({"id": run_id, "status": "confirmed", "deleted_at": None},
-                                             {"$set": {"status": "posting", "updated_at": _now()}})
-    if not claim.modified_count:
-        raise ConflictError("Payment run sedang/sudah dieksekusi oleh proses lain")
-    pay_claim = await db.payment_requests.update_many(
-        {"id": {"$in": pay_ids}, "status": "approved", "deleted_at": None},
-        {"$set": {"status": "paying", "payment_run_id": run_id, "updated_at": _now()}})
-    if pay_claim.modified_count != len(set(pay_ids)):
-        await _release_run_claims(db, run_id)
-        raise ConflictError("Sebagian payment sedang dibayar oleh proses/run lain — eksekusi dibatalkan")
-    # L-20 (audit data 2026-12-12): AP semua PAY → PPh potong → JE batch + JE PPh → PAY paid → run posted → audit =
-    # SATU transaksi (core/tx.py). Replica set: galat/proses mati di tengah → tidak ada yang tersimpan. Klaim run & PAY
-    # (`posting`/`paying`) di luar transaksi, dilepas bila transaksi gagal. Fallback standalone: kompensasi lama.
-    try:
-        await run_in_transaction(_execute_claimed_run, db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
-                                 payment_date, user=user)
-    except Exception:
-        await _release_run_claims(db, run_id)
-        raise
+    from services import cash_bank_service as cb
+    async with cb.funds_guard(bank_account_id, cents_to_float(_run_totals(pays)[1]), user=user,
+                              entity=("payment_run", run_id), reason=(payload or {}).get("low_funds_reason"),
+                              action="eksekusi", exclude_payments=pay_ids) as low:          # M-019
+        # FIN-03: claim the run and every payment atomically before any JE — a double click on "post"
+        # or two runs sharing one PAY used to post the bank JE twice.
+        claim = await db.payment_runs.update_one({"id": run_id, "status": "confirmed", "deleted_at": None},
+                                                 {"$set": {"status": "posting", "updated_at": _now(),
+                                                           "low_funds_notes": [low] if low else []}})
+        if not claim.modified_count:
+            raise ConflictError("Payment run sedang/sudah dieksekusi oleh proses lain")
+        pay_claim = await db.payment_requests.update_many(
+            {"id": {"$in": pay_ids}, "status": "approved", "deleted_at": None},
+            {"$set": {"status": "paying", "payment_run_id": run_id, "updated_at": _now()}})
+        if pay_claim.modified_count != len(set(pay_ids)):
+            await _release_run_claims(db, run_id)
+            raise ConflictError("Sebagian payment sedang dibayar oleh proses/run lain — eksekusi dibatalkan")
+        # L-20 (audit data 2026-12-12): AP semua PAY → PPh potong → JE batch + JE PPh → PAY paid → run posted → audit =
+        # SATU transaksi (core/tx.py). Replica set: galat/proses mati di tengah → tidak ada yang tersimpan. Klaim run &
+        # PAY (`posting`/`paying`) di luar transaksi, dilepas bila transaksi gagal. Fallback standalone: kompensasi lama.
+        try:
+            await run_in_transaction(_execute_claimed_run, db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
+                                     payment_date, user=user)
+        except Exception:
+            await _release_run_claims(db, run_id)
+            raise
 
     # Setelah commit: notifikasi ke pembuat run (outbox, dicatat di transaksi — L-33)
     await outbox.flush([_posted_notice_key(run_id)])

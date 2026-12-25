@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, require_perm
-from models.money_in import (NoteIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
+from models.money_in import (MoneyOutApproveIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
                              ReasonIn)
 from services import approval_service, payment_service
 
@@ -70,10 +70,11 @@ async def submit_payment(pay_id: str,
 
 
 @router.post("/{pay_id}/approve")
-async def approve_payment(pay_id: str, body: Optional[NoteIn] = Body(None),
+async def approve_payment(pay_id: str, body: Optional[MoneyOutApproveIn] = Body(None),
                            user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.approve(
         "payment_request", pay_id, user=user, note=body.note if body else None,
+        low_funds_reason=body.low_funds_reason if body else None,
     ))
 
 
