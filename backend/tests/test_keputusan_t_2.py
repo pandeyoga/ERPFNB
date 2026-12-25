@@ -609,3 +609,58 @@ def test_m382_data_lama_yang_bentrok_ditandai_mana_yang_dipakai(db):
     assert per["Batas Group"]["overridden_by"]["name"] == "Kedua" and "overridden_by" not in per["Kedua"]
     [buat] = per["Kedua"]["change_log"]                                     # pembuatan yang belum pernah dicatat tetap terlihat
     assert (buat["action"], buat["by_name"], buat["changes"]) == ("create", "u-rina", [])
+
+
+# ───────────────────────────── temuan ringan uji layar 2026-12-25 ─────────────────────────────
+
+def test_m240_mematikan_akun_yang_dipakai_kategori_diperingatkan_dan_keuangan_diberi_tahu(db):
+    async def go():
+        o = await _orang(db)
+        lain = await make_user(db, ["finance.coa.manage"], uid="u-akun-2")
+        akun = await _coa(db, "5301")
+        url = f"/api/master/chart-of-accounts/{akun}"
+        async with client() as c:
+            await _saldo(c, o)
+            tanya = await c.patch(url, headers=o["akun"], json={"active": False})
+            masih = (await db.chart_of_accounts.find_one({"id": akun})).get("active")
+            ya = await c.patch(url, headers=o["akun"], json={"active": False, "confirm_in_use": True})
+            staf = await _belanja(c, o["kasir"], 50_000, category_id="kebersihan")
+            ulang = await c.patch(url, headers=o["akun"], json={"active": False, "name": "Beban Kebersihan"})     # sudah nonaktif
+            baru = await c.post("/api/master/chart-of-accounts", headers=lain, json={
+                "code": "5399", "name": "Beban Uji", "type": "expense", "normal_balance": "Dr"})
+            bebas = await c.patch(f"/api/master/chart-of-accounts/{baru.json()['data']['id']}", headers=lain, json={"active": False})
+        doc = await db.chart_of_accounts.find_one({"id": akun})
+        kabar = [n async for n in db.notifications.find({"source_type": "petty_cash_categories"})]
+        return tanya, masih, ya, staf, ulang, bebas, doc, kabar
+
+    tanya, masih, ya, staf, ulang, bebas, doc, kabar = run(go())
+    galat = tanya.json()["errors"][0]
+    assert (tanya.status_code, galat["code"]) == (409, "ACCOUNT_IN_USE") and masih is not False
+    assert "kategori kas kecil (Kebersihan, ATK, Lain-lain)" in galat["message"]
+    assert ya.status_code == 200, ya.text
+    assert doc["active"] is False and "confirm_in_use" not in doc
+    assert "u-akun-2" in (penerima := [n["user_id"] for n in kabar]) and "u-akun" not in penerima      # yang mematikan sudah tahu
+    assert len(penerima) == len(set(penerima))
+    assert "Kebersihan, ATK, Lain-lain" in kabar[0]["body"] and kabar[0]["link"] == "/finance/gl-mapping"
+    pesan = staf.json()["errors"][0]["message"]
+    assert staf.status_code == 400 and "Kebersihan" in pesan and "5301" not in pesan     # staf tidak melihat kode akun
+    assert ulang.status_code == 200 and bebas.status_code == 200, (ulang.text, bebas.text)
+
+
+def test_m382_kalimat_anomali_menyebut_jendela_hari_yang_dipakai(db):
+    from core.money import dual
+    from services._anomaly.live import check_sales_live
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            r = await _buat(c, a, {"sales_deviation": {"window_days": 7, "min_points": 3}}, jenis="anomaly_threshold_policy")
+            assert r.status_code == 200, r.text
+        for i in range(10, 20):
+            await db.daily_sales.insert_one({
+                "id": f"s-{i}", "outlet_id": "o-1", "brand_id": "b-1", "sales_date": f"2026-12-{i}", "status": "validated",
+                **dual("grand_total", 100_000_000 + i * 100_000), "deleted_at": None})
+        return await check_sales_live({"id": "s-20", "outlet_id": "o-1", "brand_id": "b-1", "sales_date": "2026-12-20",
+                                       **dual("grand_total", 0)})
+    event = run(go())
+    assert "Rata-rata 7 hari sebelumnya" in event["message"] and "14" not in event["message"].split("Rata-rata")[1][:12]

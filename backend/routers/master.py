@@ -19,7 +19,7 @@ from models.master_in import MasterRecordIn
 from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
 from services._hr_payroll import own_pay
-from services import hr_service, master_refs, master_service, user_admin_service
+from services import hr_service, master_refs, master_service, petty_cash_rules, user_admin_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -361,6 +361,8 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
             enforce_outlet_scope(user, payload.get("outlet_id"))
         master_service.check_employee_formats(payload, before)
         await _check_employee_identity(payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
+    if cfg["col"] == "chart_of_accounts":
+        reason = await master_refs.guard_account_off(before, payload, confirmed=payload.pop("confirm_in_use", False) is True)
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     if entity == "employees":
         await own_pay.guard_employee(before, patch, user)
@@ -395,6 +397,8 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_,
                     action="update", before=serialize(before), after=serialize(after), reason=reason)
+    if reason and cfg["col"] == "chart_of_accounts":
+        await petty_cash_rules.tell_finance(after, user=user)
     opened = before.get("active") is False and after.get("active") is not False   # toko dibuka lagi
     return ok_envelope(serialize(after), await _access_review(entity, after, user) if opened else None)
 

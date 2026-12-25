@@ -105,9 +105,9 @@ test("uang laci: pembanding tidak tampil sebelum dihitung; selisih minta alasan;
 });
 
 test("uang laci: nol adalah hitungan yang sah, dan hitungan bisa diulang", async () => {
-  mockStatus = denganLaci(laci({ status: "needs_reason", count: hitungan({ history: [{ at: null, counted: 80000, difference: -20000, reason: null }] }) }));
+  mockStatus = denganLaci(laci({ status: "needs_reason", count: hitungan({ history: [{ at: null, counted: 80000, by_name: "Kasir Pagi", difference: -20000, reason: null }] }) }));
   await buka();
-  expect(screen.getByTestId("cash-count-history").textContent.replace(/\u00A0/g, " ")).toContain("Hitungan sebelumnya: Rp 80.000");
+  expect(screen.getByTestId("cash-count-history").textContent.replace(/\u00A0/g, " ")).toMatch(/Hitungan sebelumnya: Rp 80\.000.*oleh Kasir Pagi/);
   await klik("dc-cash-recount");
   fireEvent.change(screen.getByTestId("dc-cash-input"), { target: { value: "0" } });
   expect(screen.getByTestId("dc-cash-count").textContent.replace(/\u00A0/g, " ")).toContain("Rp 0");
@@ -128,4 +128,15 @@ test("uang laci: orang lain lebih dulu menyimpan → checklist dimuat ulang; har
   mockStatus = denganLaci(laci({ ok: true, required: false, status: "not_required" }));
   await klik("dc-refresh");
   expect(screen.queryByTestId("dc-cash-count")).toBeNull();
+});
+
+test("riwayat: hari yang dibuka lagi ditandai dengan alasannya", async () => {
+  mockStatus = status({ slip: true });
+  const umum = mockGet.getMockImplementation();
+  mockGet.mockImplementation((url, cfg) => (url === "/outlet/daily-close" ? Promise.resolve({ data: { data: [
+    { id: "r1", close_date: "2026-12-19", outlet_id: "o1", status: "closed" },
+    { id: "r2", close_date: "2026-12-18", outlet_id: "o1", status: "reopened", reopened_reason: "Salah setoran", reopened_at: "2026-12-19T03:00:00+00:00" }] } }) : umum(url, cfg)));
+  await buka();
+  expect(screen.getAllByTestId("dc-history-reopened-r2")[0]).toHaveTextContent("Dibuka UlangSalah setoran, 19 Des 2026 10:00");
+  expect(screen.queryByTestId("dc-history-reopened-r1")).toBeNull();
 });

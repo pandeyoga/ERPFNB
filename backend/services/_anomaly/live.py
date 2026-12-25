@@ -53,7 +53,7 @@ async def check_sales_live(daily_sales_doc: dict, *, user_id: Optional[str] = No
         direction = "naik" if d.get("deviation_pct", 0) > 0 else "turun"
         message = (
             f"Sales tervalidasi {sales_date} = {_format_rp(amount)}. "
-            f"Baseline 14-hari: {_format_rp(d.get('baseline_mean', 0))} "
+            f"Rata-rata {d.get('window_days')} hari sebelumnya: {_format_rp(d.get('baseline_mean', 0))} "
             f"(σ={_format_rp(d.get('baseline_stddev', 0))}, n={d.get('baseline_count', 0)}). "
             f"Z-score: {d.get('z_score', 0):.2f} — {direction} {abs(d.get('deviation_pct', 0)):.1f}% dari rata-rata."
         )
@@ -122,7 +122,7 @@ async def check_gr_live(gr_doc: dict, *, user_id: Optional[str] = None) -> list[
             title = f"Harga vendor {vendor.get('name', vendor_id)}: {ln.get('item_name', item_id)} +{d.get('deviation_pct', 0):.1f}%"
             message = (
                 f"Unit cost {_format_rp(unit_cost)} — "
-                f"baseline 90 hari: {_format_rp(d.get('baseline_mean', 0))} "
+                f"rata-rata {d.get('window_days')} hari sebelumnya: {_format_rp(d.get('baseline_mean', 0))} "
                 f"(n={d.get('baseline_count', 0)})."
             )
             event = await upsert_event({
