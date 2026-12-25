@@ -8,9 +8,10 @@ import { fmtDateTime, fmtRp } from "@/lib/format";
 const rp = (v) => fmtRp(v || 0, { decimals: 2 });
 export const cashDiffText = (diff) => (diff ? `${diff < 0 ? "kurang" : "lebih"} ${rp(Math.abs(diff))}` : "cocok");
 
-/** Satu kalimat untuk baris daftar & dialog validasi; null bila cocok atau belum dihitung. */
+/** Satu kalimat untuk baris daftar & dialog validasi; null bila cocok atau belum dihitung. Hanya `cash_count` dari server yang
+ *  dibaca: `cash_difference` di laporan penjualan adalah angka saat menghitung, basi begitu penjualannya diubah. */
 export function cashDiffNote(ds) {
-  const { difference, reason } = ds?.cash_count || { difference: ds?.cash_difference, reason: ds?.cash_difference_reason };
+  const { difference, reason } = ds?.cash_count || {};
   return difference ? `Uang laci ${cashDiffText(difference)}${reason ? `: ${reason}` : ", belum ada alasannya"}` : null;
 }
 

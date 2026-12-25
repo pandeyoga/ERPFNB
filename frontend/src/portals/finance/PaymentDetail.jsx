@@ -20,7 +20,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import KeyFacts from "@/components/shared/KeyFacts";
-import { ApprovalButtons, ApprovalNote, CANCEL_PAYMENT_EFFECT, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { ApprovalButtons, ApprovalNote, CANCEL_PAYMENT_EFFECT, confirmApprove, isStale, viewerDecision } from "@/components/shared/approvalDecision";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { useAuth } from "@/lib/auth";
@@ -66,6 +66,7 @@ export default function PaymentDetail() {
   // Isi bank dari dokumen hanya bila form belum punya (dibaca dari state terbaru; tanpa perubahan → React tidak render ulang)
   useEffect(() => { if (doc?.bank_account_id) setPayForm(f => (f.bank_account_id ? f : { ...f, bank_account_id: doc.bank_account_id })); }, [doc]);
 
+  /** → true = dialognya boleh ditutup (berhasil, atau keadaan Payment sudah lain dan dimuat ulang). */
   async function doAction(action, body = {}) {
     setActing(true);
     try {
@@ -74,8 +75,12 @@ export default function PaymentDetail() {
         cancellation: "Pembatalan diajukan. Menunggu disahkan orang lain", "cancellation/withdraw": "Pengajuan pembatalan ditarik",
         "cancellation/approve": "Pembatalan disahkan, jurnal pembayaran dibalik", "cancellation/reject": "Pengajuan pembatalan ditolak" }[action] || "Berhasil");
       await load();
+      return true;
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || `Gagal ${action}`);
+      if (!isStale(e)) return false;
+      await load();
+      return true;
     } finally { setActing(false); }
   }
 
@@ -280,7 +285,7 @@ export default function PaymentDetail() {
             )}
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowPay(false)} data-testid="pay-paid-cancel">Batal</Button>
-            <Button disabled={!payForm.payment_date || !payForm.bank_account_id || acting || payPeriodLocked} onClick={async () => { await doAction("mark-paid", payForm); setShowPay(false); }} data-testid="pay-paid-confirm">Tandai dibayar & posting jurnal</Button>
+            <Button disabled={!payForm.payment_date || !payForm.bank_account_id || acting || payPeriodLocked} onClick={async () => { if (await doAction("mark-paid", payForm)) setShowPay(false); }} data-testid="pay-paid-confirm">Tandai dibayar & posting jurnal</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

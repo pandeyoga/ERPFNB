@@ -287,7 +287,8 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
   const act = useCallback(async (row, action) => {
     let body = {};
     if (action === "approve") {
-      const ok = await confirmApprove({ label: cfg.title, title: row.doc_no, party: row.counterparty || row.payment_channel,
+      const ok = await confirmApprove({ label: cfg.title, title: row.doc_no, party: row.counterparty,
+        summary: [row.reason, row.payment_channel].filter(Boolean).join(" · "),
         amount: Number(row.total || 0), effect: "Jurnal langsung diposting." });
       if (!ok) return;
     } else {

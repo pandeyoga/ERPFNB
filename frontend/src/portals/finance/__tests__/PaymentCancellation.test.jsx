@@ -69,3 +69,25 @@ test("saldo kurang terlihat sebelum menyetujui dan alasannya ikut terkirim", asy
   await click("approve-confirm-dialog-confirm");
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/finance/payments/p1/approve", { note: "", low_funds_reason: "Setoran sore" }));
 });
+
+const APPROVED = { ...PAID, status: "approved", bank_account_id: "b1" };
+const refuse = (status, code, message) => Promise.reject({ response: { status, data: { errors: [{ code, message }] } } });
+
+test("batal menulis alasan saldo kurang: formulir Tandai dibayar tetap terbuka dengan isinya", async () => {
+  await show(APPROVED, { id: "u1", permissions: ["finance.payment.mark_paid"] });
+  await click("pay-markpaid");
+  fireEvent.change(await screen.findByTestId("pay-payref"), { target: { value: "TRF-9" } });
+  mockPost.mockImplementationOnce(() => refuse(409, "INSUFFICIENT_FUNDS", "Saldo kurang Rp 5."));
+  await click("pay-paid-confirm");
+  await click("low-funds-dialog-cancel");
+  expect(screen.getByTestId("pay-payref")).toHaveValue("TRF-9");
+});
+
+test("keduluan orang lain: halaman dimuat ulang dan tombolnya hilang", async () => {
+  await show({ ...ASKED, cancellation_viewer: { can_approve: true, can_reject: true } }, { id: "u2", permissions: ["finance.payment.approve"] });
+  await click("pay-cancellation-approve");
+  mockDoc = { ...PAID, status: "cancelled", cancellation_status: "approved" };
+  mockPost.mockImplementationOnce(() => refuse(409, "CONFLICT", "Sudah diputus"));
+  await click("approve-confirm-dialog-confirm");
+  await waitFor(() => expect(screen.queryByTestId("pay-cancellation-approve")).toBeNull());
+});

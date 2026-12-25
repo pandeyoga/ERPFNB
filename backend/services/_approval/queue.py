@@ -676,6 +676,7 @@ async def build_queue(
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
+                "can_reject": profile.get("can_reject", True),          # selisih harga GR tidak punya Tolak (M-160)
                 "reject_label": profile.get("reject_label"),           # selain "Tolak": mis. dikembalikan ke pembuatnya
                 "version": profile["version"](entity) if profile.get("version") else None,
                 "note_label": profile.get("note_label"),                # catatan wajib saat menyetujui

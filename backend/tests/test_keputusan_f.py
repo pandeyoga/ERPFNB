@@ -247,6 +247,86 @@ def test_store_without_opname_is_marked_not_final_everywhere(db, app):  # noqa: 
     run(go())
 
 
+def test_partial_opname_is_not_final_until_every_item_is_counted(db, app):  # noqa: F811
+    """1 dari 3 barang dihitung dulu sudah menghapus tanda dan menampilkan laba kotor 100% sebagai final. Yang wajib dihitung:
+    barang yang masih ada stoknya atau bergerak bulan itu; dua opname sebagian saling melengkapi; jurnal HPP lain tidak
+    menggantikan opname."""
+    from services import inventory_service as inv, owner_digest_service as od
+    from services._finance.reports import profit_loss
+    from services._inventory import movement_types as MT
+    from services._inventory.valuation import record_movements
+    from services._period.checks import closing_checks
+    from tests.test_uat_g import _journal
+
+    async def move(item, kind, qty, day):
+        await record_movements([{"outlet_id": O1, "item_id": item, "movement_type": kind, "qty": qty, "unit_cost": 1_000,
+                                 "movement_date": day, "ref_type": "uji", "ref_id": f"{item}-{kind}-{day}"}])
+
+    async def count(*items):
+        s = await inv.start_opname({"outlet_id": O1}, user=A)
+        await inv.update_opname_lines(s["id"], [{"item_id": i, "counted_qty": 10} for i in items], user=A)
+        assert (await inv.submit_opname(s["id"], user=A))["status"] == "posted"
+
+    async def note(period=DEC):
+        return (await profit_loss(period=period))["opname"]
+
+    async def go():
+        ctx = await _shops(db)
+        for i in ("i-1", "i-2", "i-3"):
+            await move(i, MT.OPENING, 10, "2026-11-20")
+        await move("i-habis", MT.OPENING, 5, "2026-11-20")
+        await move("i-habis", MT.ISSUE, -5, "2026-11-25")               # habis bulan lalu → tidak perlu dihitung Desember
+        await _sell(db, O1, "2026-12-20", 1_000_000)
+        await _journal(ctx, "2026-12-20", "5001", 50_000)
+        assert (await note())["badge"] == "Belum opname: laba belum final"      # jurnal HPP saja bukan opname
+
+        await count("i-1")
+        o = await note()
+        assert (o["final"], o["badge"]) == (False, "Opname baru 1 dari 3 barang: laba belum final")
+        assert "Toko Satu 1 dari 3 barang" in o["note"]
+        shop = await _data(app, f"/api/executive/outlet/{O1}/drilldown?period={DEC}")
+        assert shop["pl"]["gp_pct"] is None and shop["pl"]["opname"]["final"] is False
+        assert "Opname baru 1 dari 3 barang" in od.render_telegram_text(await od.build_digest_payload(None))
+        check = next(c for c in (await closing_checks(DEC))["checks"] if c["id"] == "opname_booked")
+        assert check["status"] == "warn" and "1 dari 3 barang" in check["detail"]
+
+        await count("i-2", "i-3")
+        assert (await note())["final"] is True
+        await move("i-baru", MT.RECEIPT, 10, "2026-12-22")              # barang masuk sesudah opname ikut wajib dihitung
+        assert (await note())["badge"] == "Opname baru 3 dari 4 barang: laba belum final"
+
+        await _sell(db, O2, "2026-12-20", 1_000_000)                    # toko lain belum opname sama sekali
+        o = await note()
+        assert o["badge"] == "Belum opname: laba belum final" and "belum dibukukan untuk Toko Dua" in o["note"]
+        assert "Toko Satu 3 dari 4 barang" in o["note"]
+    run(go())
+
+
+def test_partially_counted_batches_do_not_complete_the_opname(db):  # noqa: F811
+    """Barang per batch: satu batch terhitung belum berarti barangnya selesai; batch sisanya boleh di opname berikutnya."""
+    from services import inventory_service as inv
+    from services._finance.reports import profit_loss
+    from services._inventory import movement_types as MT
+    from services._inventory.valuation import record_movements
+
+    async def go():
+        await _shops(db)
+        await db.items.insert_one({"id": "susu", "code": "SS", "name": "Susu", "unit_default": "l", "active": True,
+                                   "track_batch": True, "track_expiry": True, "deleted_at": None})
+        for n in ("A", "B"):
+            await record_movements([{"outlet_id": O1, "item_id": "susu", "movement_type": MT.RECEIPT, "qty": 5, "unit_cost": 1_000,
+                                     "movement_date": "2026-12-10", "ref_type": "uji", "ref_id": n, "batch_no": n,
+                                     "expiry_date": "2027-03-01"}])
+        await _sell(db, O1, "2026-12-20", 1_000_000)
+        for n, final in ((0, False), (1, True)):
+            s = await inv.start_opname({"outlet_id": O1}, user=A)
+            batch = sorted(s["lines"][0]["batches"], key=lambda b: b["batch_no"])[n]
+            await inv.update_opname_lines(s["id"], [{"item_id": "susu", "batch_id": batch["batch_id"], "counted_qty": 5}], user=A)
+            assert (await inv.submit_opname(s["id"], user=A))["status"] == "posted"
+            assert (await profit_loss(period=DEC))["opname"]["final"] is final, n
+    run(go())
+
+
 # ───────────────────────────── M-006 ─────────────────────────────
 
 def _late(res: dict) -> dict:

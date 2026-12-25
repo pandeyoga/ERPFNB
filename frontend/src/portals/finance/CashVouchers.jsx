@@ -269,7 +269,7 @@ export default function CashVouchers() {
     let body = {};
     if (action === "approve") {
       const ok = await confirmApprove({ label: KIND_LABEL[row.kind] || "Voucher Kas/Bank", title: row.doc_no,
-        party: row.counterparty || row.description, amount: Number(row.total || 0), effect: "Jurnal langsung diposting.",
+        party: row.counterparty, summary: row.description, amount: Number(row.total || 0), effect: "Jurnal langsung diposting.",
         funds: row.direction === "out" ? fundsShort(accounts.find((a) => a.id === row.account_id), row.total) : null });
       if (!ok) return;
       body = withReason(ok);

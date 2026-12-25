@@ -43,6 +43,8 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
     try:
         from services import procurement_reads
         last_gr_by_item.update(await procurement_reads.last_posted_gr_line_by_item(item_ids, outlet=outlet_id))
+        if outlet_id and (rest := [i for i in item_ids if i not in last_gr_by_item]):     # belum pernah di toko ini → toko lain
+            last_gr_by_item.update(await procurement_reads.last_posted_gr_line_by_item(rest))
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Last-GR aggregation failed: {e}")
 

@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import api from "@/lib/api";
+import { sendMoneyOut } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
@@ -64,7 +65,8 @@ function DepositPanel({ reservation, onUpdated }) {
     try {
       // Idempotency-Key otomatis (route uang, lib/api.js → lib/idempotency.js)
       const body = canPartialRefund ? { ...form, refund_amount: refundSen / 100 } : form;
-      const res = await api.patch(`/reservations/${reservation.id}/deposit`, body);
+      const res = await sendMoneyOut((b) => api.patch(`/reservations/${reservation.id}/deposit`, b), body);
+      if (!res) return;                                      // batal menulis alasan saldo kurang → formulir tetap terbuka
       toast.success("Informasi DP diperbarui");
       onUpdated(res.data?.data);
       setOpen(false);
@@ -141,6 +143,12 @@ function DepositPanel({ reservation, onUpdated }) {
               <p className="font-medium">{fmtRp(retainedDoneSen / 100, { decimals: 2 })}</p>
             </div>
           )}
+          {(reservation.low_funds_notes || []).map((n) => (
+            <div key={n.at} className="col-span-2" data-testid="dp-low-funds">
+              <p className="text-xs text-muted-foreground">Saldo kurang, dilanjutkan {n.by_name}</p>
+              <p className="font-medium text-xs break-words">{n.reason}</p>
+            </div>
+          ))}
         </div>
 
         {/* Quick "Tandai Lunas" button */}

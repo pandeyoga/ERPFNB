@@ -133,14 +133,16 @@ function PendingApprovalsWidget() {
                     data-testid={`cockpit-approve-${it.entity_id}`}>
               <Check /> {it.approve_label || "Setujui"}
             </Button>
-            <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
-                    onClick={() => quickAction(it, "reject")}
-                    className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
-                    aria-label={`${it.reject_label || "Tolak"} ${itemTitle(it)}`}
-                    title={it.reject_label || "Tolak"}
-                    data-testid={`cockpit-reject-${it.entity_id}`}>
-              <X />
-            </Button>
+            {it.can_reject !== false && (
+              <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
+                      onClick={() => quickAction(it, "reject")}
+                      className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
+                      aria-label={`${it.reject_label || "Tolak"} ${itemTitle(it)}`}
+                      title={it.reject_label || "Tolak"}
+                      data-testid={`cockpit-reject-${it.entity_id}`}>
+                <X />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

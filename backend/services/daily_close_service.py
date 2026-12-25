@@ -11,6 +11,7 @@ Checklist:
 The service computes status idempotently from existing data + records the
 close event in `daily_close_records` with notification to finance.
 """
+import asyncio
 import uuid
 
 from pymongo.errors import DuplicateKeyError
@@ -183,15 +184,24 @@ async def close_summary(outlet_id: str, date_str: str) -> Optional[dict]:
     return serialize(rec) if rec else None
 
 
-async def cash_count_of(sales: dict) -> Optional[dict]:
-    """Hitungan uang laci untuk rincian penjualan: yang dibekukan saat hari ditutup, atau keadaan sekarang bila belum ditutup.
-    None = belum/tidak dihitung."""
-    where = {"outlet_id": sales.get("outlet_id"), "close_date": sales.get("sales_date"), "deleted_at": None, "status": {"$ne": "reopened"}}
-    rec = await get_db().daily_close_records.find_one(where)
-    if rec:
-        frozen = cash_count_service.view(rec)
-        return frozen and {**frozen, "history": sales.get("cash_count_history") or []}
-    return (await cash_count_service.state(sales.get("outlet_id"), sales.get("sales_date"), sales))["count"]
+async def cash_counts_of(rows: list[dict]) -> dict[str, dict]:
+    """{id penjualan: hitungan uang laci} untuk daftar & rincian penjualan: yang dibekukan saat hari ditutup, atau keadaan sekarang
+    bila belum ditutup. Yang belum/tidak dihitung tidak ada di hasilnya."""
+    rows = [s for s in rows if s.get("cash_counted") is not None]
+    if not rows:
+        return {}
+    where = {"$or": [{"outlet_id": s.get("outlet_id"), "close_date": s.get("sales_date")} for s in rows],
+             "deleted_at": None, "status": {"$ne": "reopened"}}
+    closed = {(r["outlet_id"], r["close_date"]): r async for r in get_db().daily_close_records.find(where)}
+
+    async def one(s: dict) -> Optional[dict]:
+        rec = closed.get((s.get("outlet_id"), s.get("sales_date")))
+        if rec:
+            frozen = cash_count_service.view(rec)
+            return frozen and {**frozen, "history": serialize(s.get("cash_count_history") or [])}
+        return (await cash_count_service.state(s.get("outlet_id"), s.get("sales_date"), s))["count"]
+    counts = await asyncio.gather(*(one(s) for s in rows))
+    return {s["id"]: c for s, c in zip(rows, counts) if c}
 
 
 async def list_records(
