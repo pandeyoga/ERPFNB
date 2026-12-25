@@ -440,6 +440,9 @@ def test_s7_po_diskon_penuh_menyebut_rp_0_dan_diskonnya(app, db):
         rows = {q["entity_id"]: q for q in await approval_service.build_queue(None)}
         assert (rows[gratis["id"]]["amount"], rows[gratis["id"]]["summary"]) == (0, "Sudah dipotong diskon Rp 600.000")
         assert (rows[biasa["id"]]["amount"], rows[biasa["id"]]["summary"]) == (900_000, None)
+        sebab = [(await approval_service.evaluate("purchase_order", await db.purchase_orders.find_one({"id": p["id"]})))["highest_reason"]
+                 for p in (gratis, biasa)]
+        assert sebab == ["Totalnya Rp 0, jadi memakai jenjang persetujuan tertinggi.", None]
     run(go())
 
 

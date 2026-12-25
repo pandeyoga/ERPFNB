@@ -121,7 +121,7 @@ export default function VendorScorecard() {
     { key: "_rank", label: "#", numeric: true, render: (r) => <span className="text-muted-foreground">{r._rank}</span> },
     { key: "vendor_name", label: "Vendor", primary: true, sortable: true,
       render: (r) => (
-        <div>
+        <div className="lg:min-w-[140px]">
           <div className="font-medium">{r.vendor_name}</div>
           <div className="text-xs text-muted-foreground">{r.vendor_code}</div>
         </div>
@@ -187,9 +187,9 @@ export default function VendorScorecard() {
             <CompactStatCard icon={Award} color="aurora-4" tone="success" label="Vendor grade A" value={fmtNumber(data.vendors.filter(v => (v.composite_score ?? 0) >= 85).length)} sub="score ≥ 85" />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
             {/* Vendor list */}
-            <div className="lg:col-span-2 glass-card p-0 overflow-hidden">
+            <div className="lg:col-span-2 xl:col-span-3 glass-card p-0 overflow-hidden">
               <div className="px-4 py-3 border-b border-border/30 flex items-center justify-between">
                 <h3 className="text-sm md:text-base font-semibold">Vendor ranking</h3>
                 <span className="text-xs text-muted-foreground">{data.vendors.length} vendor</span>

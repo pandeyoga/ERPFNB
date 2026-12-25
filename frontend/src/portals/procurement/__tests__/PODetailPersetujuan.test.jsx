@@ -13,7 +13,7 @@ jest.mock("@/lib/api", () => ({
   __esModule: true,
   default: {
     get: (url) => Promise.resolve({ data: { data: url.endsWith("/approval-state")
-      ? { has_workflow: true, steps: STEPS, current_step_idx: 0, is_complete: false, amount: 9000000, executed_steps: [], viewer: mockViewer } : PO } }),
+      ? { has_workflow: true, steps: STEPS, current_step_idx: 0, is_complete: false, amount: 9000000, executed_steps: [], viewer: mockViewer, highest_reason: mockViewer?.highest_reason } : PO } }),
     post: (...a) => mockPost(...a),
   },
   API_BASE: "", authFetch: jest.fn(),
@@ -42,6 +42,11 @@ test("dokumen buatan sendiri: Setujui mati dengan alasan, bukan 'Anda berwenang'
   expect(note).toHaveTextContent("Pembuat dokumen tidak boleh menyetujui");
   expect(note).not.toHaveTextContent("Anda berwenang");
   expect(screen.getByTestId("po-reject")).toBeEnabled();
+});
+
+test("PO Rp 0: kartu persetujuan menyebut mengapa memakai jenjang tertinggi", async () => {
+  await buka({ can_approve: true, highest_reason: "Totalnya Rp 0, jadi memakai jenjang persetujuan tertinggi." });
+  expect(screen.getByTestId("approval-highest-reason")).toHaveTextContent("Totalnya Rp 0");
 });
 
 test("bukan penyetuju tahap ini: tanpa tombol", async () => {

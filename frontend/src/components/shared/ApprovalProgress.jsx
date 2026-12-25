@@ -33,6 +33,7 @@ export default function ApprovalProgress({ state, compact = false, amountLabel }
         <div className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">{state.tier?.label || "Tier"}</div>
         <div className="text-xs tabular-nums">{fmtApprovalAmount({ amount: state.amount, amount_label: amountLabel, amount_unknown: state.unknown_prices?.length > 0 })}</div>
       </div>
+      {state.highest_reason && <p className="text-xs" data-testid="approval-highest-reason">{state.highest_reason}</p>}
       <div className="flex items-stretch gap-2">
         {steps.map((s, i) => {
           const done = i < approved.length;
