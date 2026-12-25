@@ -192,7 +192,7 @@ export default function OutletBudgetTracker() {
                 ))}
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">Dihitung sejak diajukan, sebelum pajak. Kas kecil tidak termasuk.</p>
+                <p className="text-xs text-muted-foreground">Dihitung di periode saat diajukan, sebelum pajak; tanggal mundur tidak memindahkannya. Kas kecil tidak termasuk.</p>
                 {current.budget_mode !== "combined" && mayRequest && (
                   <Button size="sm" variant="outline" onClick={() => ask("other")} data-testid="btn-request-increase-other">
                     <Plus /> Ajukan tambahan budget toko

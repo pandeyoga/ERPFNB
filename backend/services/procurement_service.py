@@ -108,9 +108,19 @@ async def _checked_pr_lines(payload: dict) -> list[dict]:
     return await line_prices.fill_prices(lines, outlet_id=payload.get("outlet_id"))     # M-126: harga pembelian terakhir
 
 
-async def _check_pr_budget(pr: dict) -> None:
-    """Anggaran toko (M-082: PR semua sumber; hanya saat diajukan, bukan draf). Panggil di dalam `spend_lock`."""
-    outlet_budget_service.ensure_allowed(await outlet_budget_service.check_pr_against_budget(pr))
+async def _check_pr_budget(pr: dict) -> str:
+    """Anggaran toko (M-082: PR semua sumber; hanya saat diajukan, bukan draf). Panggil di dalam `spend_lock`.
+    → hari anggarannya, untuk disimpan sebagai `budget_date`."""
+    day = outlet_budget_service.budget_day(pr.get("request_date"), pr.get("needed_by"))
+    outlet_budget_service.ensure_allowed(await outlet_budget_service.check_pr_against_budget(pr, on_date=day))
+    return day
+
+
+async def _check_po_budget(po: dict) -> str:
+    """Seperti `_check_pr_budget`, untuk PO yang diajukan/dikirim."""
+    day = outlet_budget_service.budget_day(po.get("order_date"), po.get("expected_delivery_date"))
+    outlet_budget_service.ensure_allowed(await outlet_budget_service.check_po_against_budget(po, on_date=day))
+    return day
 
 
 async def _notify_pr_approvers(pr: dict, *, user: dict) -> None:
@@ -149,7 +159,7 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     }
     async with outlet_budget_service.spend_lock(doc["outlet_id"] if status == "submitted" else None):
         if status == "submitted":
-            await _check_pr_budget(doc)
+            doc["budget_date"] = await _check_pr_budget(doc)
         doc["doc_no"] = await next_doc_no("PR")
         await db.purchase_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="purchase_request",
@@ -180,7 +190,7 @@ async def update_pr(id_: str, payload: dict, *, user: dict) -> dict:
     to = "submitted" if payload.get("status") == "submitted" else "draft"
     async with outlet_budget_service.spend_lock(outlet_id if to == "submitted" else None):
         if to == "submitted":
-            await _check_pr_budget({**pr, **fields})
+            fields["budget_date"] = await _check_pr_budget({**pr, **fields})
             fields["submitted_at"] = _now()
         after = serialize(await claim_transition("purchase_requests", id_, "draft", to, set_fields=fields, message=sudah))
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="update",
@@ -432,10 +442,9 @@ async def send_po(id_: str, *, user: dict) -> dict:
         )
     draft = po["status"] == "draft"        # tanpa alur persetujuan: baru di sini PO memakai anggaran toko (M-082)
     async with outlet_budget_service.spend_lock(po["outlet_id"] if draft else None):
-        if draft:
-            outlet_budget_service.ensure_allowed(await outlet_budget_service.check_po_against_budget(po))
+        spent = {"budget_date": await _check_po_budget(po)} if draft else {}
         after = await claim_transition("purchase_orders", id_, ["draft", "awaiting_approval", "approved"], "sent",
-                                       set_fields={"sent_at": _now(), "updated_by": user["id"]},
+                                       set_fields={"sent_at": _now(), "updated_by": user["id"], **spent},
                                        message="PO sudah dikirim/dibatalkan (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="send")
@@ -471,9 +480,9 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
     if po["status"] != "draft":
         raise ValidationError(f"Hanya PO draft yang dapat di-submit. Status saat ini: {po['status']}")
     async with outlet_budget_service.spend_lock(po["outlet_id"]):        # M-082
-        outlet_budget_service.ensure_allowed(await outlet_budget_service.check_po_against_budget(po))
+        day = await _check_po_budget(po)
         await claim_transition("purchase_orders", id_, "draft", "awaiting_approval",
-                               set_fields={"submitted_at": _now(), "updated_by": user["id"]},
+                               set_fields={"submitted_at": _now(), "budget_date": day, "updated_by": user["id"]},
                                message="PO sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="submit")
@@ -592,11 +601,11 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
         raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
     lines = await _checked_pr_lines(pr)  # M-216: draf lama berjumlah 0/kosong ikut ditolak saat diajukan
     async with outlet_budget_service.spend_lock(pr.get("outlet_id")):
-        await _check_pr_budget({**serialize(pr), "lines": lines})
+        day = await _check_pr_budget({**serialize(pr), "lines": lines})
         # M-127: draf kini bisa diubah — isi yang diubah orang lain sesudah cek anggaran di atas tidak ikut terkirim (409)
         after = await claim_transition(
             "purchase_requests", id_, "draft", "submitted",
-            set_fields={"lines": lines, "submitted_at": _now(), "updated_by": user["id"]},
+            set_fields={"lines": lines, "budget_date": day, "submitted_at": _now(), "updated_by": user["id"]},
             extra_filter={"updated_at": pr.get("updated_at")},
             message="Pesanan ini baru saja diajukan atau diubah (mungkin klik ganda). Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="submit")
