@@ -6,6 +6,7 @@
 import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { withReason } from "@/components/shared/lowFunds";
 import { fmtApprovalAmount, fmtRp } from "@/lib/format";
 
 /** Ringkas `viewer` server. `blocked` = berwenang di tahap ini tetapi terhalang aturan dua orang (tombol mati + alasan). */
@@ -26,9 +27,10 @@ export function viewerDecision(viewer) {
  * `amountLabel` = sebutan nilainya bila bukan nominal dokumen (mis. "Lama" cuti, "Total beban" anggaran).
  * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). `action` = tombol bila bukan "Setujui" (mis. "Kirim
  * invoice"). `funds` = keadaan saldo rekening dari server: kurang → alasan wajib ditulis di dialog ini (M-019).
- * → Promise<boolean | string> (teks = alasan; kirim lewat `withReason` di lowFunds.js)
+ * `noteLabel` = catatan wajib saat menyetujui jenis ini (mis. selisih harga barang datang).
+ * → Promise<boolean | string> (teks = alasan saldo kurang, kirim lewat `withReason` di lowFunds.js; atau catatan `noteLabel`)
  */
-export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, funds, testId = "approve-confirm-dialog" }) {
+export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, funds, noteLabel, testId = "approve-confirm-dialog" }) {
   const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
   const lines = [
     title,
@@ -47,6 +49,7 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
     destructive: false,
     testId,
   };
+  if (noteLabel) return promptDialog({ ...cfg, label: noteLabel, required: true, multiline: true });
   return low ? promptDialog({ ...cfg, label: "Alasan tetap dilanjutkan", required: true }) : confirmDialog(cfg);
 }
 
@@ -57,6 +60,7 @@ export const CANCEL_PAYMENT_EFFECT = "Jurnal pembayaran dibalik, tagihannya terb
 const QUEUE_EFFECTS = {
   ar_invoice_send: "Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.",
   payment_cancellation: CANCEL_PAYMENT_EFFECT,
+  gr_price_variance: "Hutangnya bisa dibayar, tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
 };
 
 /** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
@@ -76,6 +80,7 @@ export function confirmQueueItem(it, title) {
     action: it.approve_label,
     effect: QUEUE_EFFECTS[it.entity_type],
     funds: it.funds,
+    noteLabel: it.note_label,
   });
 }
 
@@ -84,6 +89,9 @@ export const seenVersion = (it) => (it.version == null ? {} : { version: it.vers
 
 /** Ditolak karena keadaannya sudah lain (diputus/diubah orang lain, izin berubah) → daftar di layar harus dimuat ulang. */
 export const isStale = (e) => [403, 404, 409].includes(e?.response?.status);
+
+/** Body quick-action menyetujui dari jawaban `confirmQueueItem`: catatan wajib → `note`, alasan saldo kurang → `low_funds_reason`. */
+export const approveBody = (it, ok, body) => (it.note_label ? { ...body, note: ok } : withReason(ok, body));
 
 /** Tombol Tolak + Setujui halaman dokumen. Terhalang aturan dua orang → Setujui mati, alasannya di `ApprovalNote`. */
 export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId, approveLabel = "Setujui" }) {

@@ -11,7 +11,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Send, Trash2, Truck,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Send, Trash2, Truck, Scale,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -25,8 +25,8 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
-import { confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
-import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
+import { approveBody, confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 import ApprovalDelegations, { APPROVAL_ENTITY_LABELS, QUEUE_ONLY_LABELS } from "@/components/shared/ApprovalDelegations";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
@@ -62,6 +62,7 @@ const ENTITY_ICONS = {
   stock_opname:      ClipboardCheck,
   stock_waste:       Trash2,
   transfer_shortage: Truck,
+  gr_price_variance: Scale,
 };
 
 const FORECAST_GUARD_PERMS = ["executive.dashboard.read", "finance.report.profit_loss"];
@@ -143,7 +144,7 @@ export default function MyApprovals() {
       };
       if (action === "reject") body.reason = reason || "-";
       else body.note = reason || "";
-      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
+      if (!(await postMoneyOut("/approvals/quick-action", action === "approve" ? approveBody(item, ok, body) : body))) return;
       const next = action === "approve" && item.next_step_label;
       const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
