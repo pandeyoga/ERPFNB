@@ -21,7 +21,8 @@ BODY_HINTS: dict[str, str] = {
         ' "lines": [{"po_line_index": 0, "item_id": "", "item_name": "", "qty_ordered": 0, "qty_received": 0,'
         ' "unit": "", "unit_cost": 0, "qty_rejected": 0, "reject_reason": "busuk|rusak|spesifikasi|kedaluwarsa|'
         'suhu|kemasan|salah_item|lainnya", "condition_note": "", "invoice_unit_cost": 0}], "invoice_total": 0}'
-        ' — GR memposting stok, jurnal, dan hutang. Harga invoice (invoice_unit_cost / invoice_total) dibandingkan'
+        ' — PO yang ditunggu & sisa per baris: GET /api/procurement/receivable-pos dan /receivable-pos/{id_}.'
+        ' GR memposting stok, jurnal, dan hutang. Harga invoice (invoice_unit_cost / invoice_total) dibandingkan'
         ' dengan PO (three-way match); selisih di luar toleransi → hutang menunggu persetujuan selisih.'),
     "POST /api/procurement/grs/{id_}/reverse": (
         '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
