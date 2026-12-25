@@ -10,7 +10,7 @@ import pytest
 
 from tests.inprocess_api import client, fresh_db, make_user, run
 from tests.race import race, yield_db_ops
-from tests.test_uat_a import PNG, TOKO, _draf, _pesan
+from tests.test_uat_a import PNG, TOKO, _draf, _hitung, _pesan
 
 DAPUR = ["outlet.kdo.create", "inventory.view", "ai.autocomplete.use"]
 BAR = ["outlet.bdo.create"]
@@ -415,6 +415,7 @@ def test_slip_tutup_harian_bisa_dibuka_finance_dalam_lingkupnya(db):
             r = await c.post("/api/uploads", headers=toko, files={"file": ("slip.png", PNG, "image/png")},
                              data={"category": "deposit_slip", "source_type": "daily_close_pending", "source_id": f"o-1_{day}"})
             slip = r.json()["data"]
+            assert (await _hitung(c, toko, 100_000, day=day)).status_code == 200
 
             async def buka(tahap):
                 for nama, h in (("fin", fin), ("fin_o1", fin_o1), ("fin_o2", fin_o2), ("dapur", dapur)):

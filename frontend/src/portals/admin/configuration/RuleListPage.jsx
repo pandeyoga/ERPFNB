@@ -283,7 +283,7 @@ export default function RuleListPage({
         </div>
       </div>
 
-      <div className="hidden lg:block lg:col-span-4">
+      <div className="lg:col-span-4">
         <RuleHistoryPanel
           items={rules}
           currentId={editing?.rule?.id}

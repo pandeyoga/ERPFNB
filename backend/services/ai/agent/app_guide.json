@@ -1660,7 +1660,7 @@
      "title": "Langkah 2: Rekonsiliasi Petty Cash"
     },
     {
-     "content": "Unggah slip setoran, lalu Submit Daily Close. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
+     "content": "Hitung uang tunai di laci, unggah slip setoran, lalu Submit Daily Close. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
      "title": "Langkah 4: Tutup Hari"
     }
    ]
@@ -1770,7 +1770,7 @@
    "name": "Daily Close",
    "steps": [
     {
-     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+     "content": "Halaman konfirmasi akhir hari. Semua daily sales, petty cash, dan orders harus selesai, dan uang tunai di laci sudah dihitung sebelum bisa close.",
      "title": "Daily Close"
     },
     {
@@ -1789,7 +1789,7 @@
      "title": "Petty Cash"
     },
     {
-     "content": "Kategori yang tersedia:\n\n• Operasional — sabun, tisu, dll\n• Darurat — pembelian mendadak\n• Transport — ongkir\n• Lain-lain — wajib ada keterangan\n\nSelalu upload foto nota!",
+     "content": "Pilih kategori yang paling cocok, misalnya Bahan, Kebersihan, atau Parkir & Transport. Akun pembukuannya terisi otomatis.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Selalu lampirkan foto struk.",
      "title": "Kategori & Bukti"
     }
    ]
@@ -2321,16 +2321,16 @@
    ]
   },
   {
-   "description": "Atur parameter bisnis: sales schema, petty cash policy, dan lainnya.",
+   "description": "Atur parameter bisnis: batas kontrol, kas kecil, service charge, dan anomali.",
    "id": "admin-configuration",
    "name": "Business Rules Configuration",
    "steps": [
     {
-     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: sales input schema, petty cash policy, service charge, dan incentive scheme.",
+     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: batas kontrol, kas kecil, service charge, dan deteksi anomali. Semuanya langsung dipakai aplikasi.",
      "title": "Business Rules Configuration"
     },
     {
-     "content": "• Sales Schemas — field custom di daily sales per brand\n• Petty Cash Policies — limit, kategori, approval threshold\n• Service Charge Policies — rate SC per outlet\n• Incentive Schemes — formula bonus per jabatan\n• Anomaly Thresholds — batas deteksi anomali",
+     "content": "• Control limits — batas yang butuh persetujuan orang kedua\n• Petty cash — batas belanja tanpa persetujuan, maksimum per transaksi & per bulan, foto struk\n• Service charge — persentase dan potongannya\n• Anomaly thresholds — batas deteksi anomali",
      "title": "Modul Konfigurasi"
     },
     {
@@ -4493,7 +4493,7 @@
      "title": "Jenis Insentif"
     },
     {
-     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di Admin > Configuration > Incentive Schemes.",
+     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Rumusnya diatur di tab Schemes di halaman ini.",
      "title": "Workflow Insentif"
     }
    ]

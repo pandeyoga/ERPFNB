@@ -233,7 +233,7 @@ const hrIncentiveTour = {
     {
       target: "[data-testid='hr-inc-calc-btn']",
       title: "Workflow Insentif",
-      content: "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di **Admin > Configuration > Incentive Schemes**.",
+      content: "Generate insentif → review oleh HR Manager → approve → masuk payroll. Rumusnya diatur di tab **Schemes** di halaman ini.",
       placement: "bottom",
       variant: "tip",
     },

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from core.clock import month_bounds
 from core.db import get_db
 from utils.query_parts import put, put_not, put_range
 
@@ -22,6 +23,7 @@ SALES_VALIDATED = "validated"
 SALES_AWAITING_VALIDATION = "submitted"   # antrean validasi Finance (dulu sebagian konsumen memakai "pending_validation")
 URGENT_PENDING_STATUSES = ("submitted", "approving")
 URGENT_APPROVED = "approved"
+URGENT_NOT_REJECTED = (*URGENT_PENDING_STATUSES, URGENT_APPROVED)      # uangnya sudah keluar, disetujui atau belum
 
 
 def _sales_q(*, sales_id: Optional[str] = None, status: Any = None, status_not: Any = None, outlet: Any = None,
@@ -199,14 +201,24 @@ async def count_petty_cash(**crit) -> int:
     return await get_db().petty_cash_transactions.count_documents(_pc_q(**crit))
 
 
+async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
+    """Σ belanja kas kecil toko sebulan (`YYYY-MM`), sen: yang sudah dibukukan + yang menunggu persetujuan (batas sebulan M-382)."""
+    first, last = month_bounds(month)
+    rows = await get_db().petty_cash_transactions.aggregate([
+        {"$match": _pc_q(outlet=outlet_id, type_="purchase", status=["posted", *_pc_pending()], date_from=first, date_to=last)},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$amount_sen", 0]}}}},
+    ]).to_list(1)
+    return int(rows[0]["total"] or 0) if rows else 0
+
+
 # ───────────────────────────── urgent purchase ─────────────────────────────
 
-def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, date_from: Optional[str] = None,
-          date_before: Optional[str] = None) -> dict:
+def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, on: Optional[str] = None,
+          date_from: Optional[str] = None, date_before: Optional[str] = None) -> dict:
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "status", list(URGENT_PENDING_STATUSES) if pending else status)
-    put_range(q, "purchase_date", gte=date_from, lt=date_before)
+    put_range(q, "purchase_date", on=on, gte=date_from, lt=date_before)
     return q
 
 

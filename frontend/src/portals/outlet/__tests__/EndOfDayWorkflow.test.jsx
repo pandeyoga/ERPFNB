@@ -1,7 +1,7 @@
 /** End of Day (UAT M-224): tanda Selesai dari data server per toko + tanggal; "Lanjut" tidak menandai apa pun; satu toko
  *  wajib dipilih; tidak ada yang disimpan di browser. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import EndOfDayWorkflow from "../EndOfDayWorkflow";
+import EndOfDayWorkflow, { stepStates } from "../EndOfDayWorkflow";
 
 const mockGet = jest.fn();
 let mockOutlet = "o1";
@@ -90,4 +90,10 @@ test("tautan notifikasi memilih tokonya", async () => {
   mockQuery = "step=3&outlet_id=o2&date=2026-12-14";
   await buka();
   expect(mockSetOutlet).toHaveBeenCalledWith("o2");
+});
+
+test("uang laci yang belum dihitung disebut di langkah tutup hari; sebelum penjualan diajukan tidak", () => {
+  const laci = (over) => ({ closed: false, items: [{ key: "cash_count", ok: false, required: true, status: "not_counted", label: "Belum dihitung.", ...over }] });
+  expect(stepStates(laci()).close).toEqual({ done: false, label: "Uang laci: Belum dihitung." });
+  for (const over of [{ status: "not_ready" }, { ok: true }, { required: false }]) expect(stepStates(laci(over)).close.label).toBe("Hari belum ditutup");
 });

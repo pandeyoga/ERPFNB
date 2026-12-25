@@ -371,7 +371,7 @@ def test_l29_petty_cash_reconcile_book_balance_is_sum_of_transactions(db):
         await os_.approve_petty_cash(rep["id"], user=B)
         for amt, d in ((30_000, "2026-12-05"), (20_000, "2026-12-03")):            # yang kedua bertanggal mundur
             await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": amt, "txn_date": d,
-                                      "gl_account_id": ctx["coa"]["5304"], "description": "Belanja"}, user=A)
+                                      "category_id": "perbaikan", "description": "Belanja"}, user=A)
         res = await reconcile.petty_cash(A, outlet_id="o-1")
         return res["rows"], await os_.petty_cash_balance("o-1")
 

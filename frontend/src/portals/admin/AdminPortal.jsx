@@ -26,7 +26,6 @@ import ConfigurationLayout from "./configuration/ConfigurationLayout";
 import ControlLimitsPage from "./configuration/ControlLimitsPage";
 import PettyCashPoliciesPage from "./configuration/PettyCashPoliciesPage";
 import ServiceChargePoliciesPage from "./configuration/ServiceChargePoliciesPage";
-import IncentiveSchemesPage from "./configuration/IncentiveSchemesPage";
 import AnomalyThresholdsPage from "./configuration/AnomalyThresholdsPage";
 import EffectiveDatingTimelinePage from "./configuration/EffectiveDatingTimelinePage";
 import LoyaltyHub from "./loyalty/LoyaltyHub";
@@ -61,12 +60,13 @@ export default function AdminPortal() {
         <Route path="master/:entity" element={g("admin.master_data", <MasterDataHub />)} />
         <Route path="configuration" element={g("admin.business_rules", <ConfigurationLayout />)}>
           <Route index element={<Navigate to="/admin/configuration/control-limits" replace />} />
-          {/* M-382: skema penjualan tidak pernah dibaca siapa pun (channel & metode bayar diatur di Master Data) — layarnya disembunyikan */}
+          {/* M-382: skema penjualan tidak pernah dibaca siapa pun (channel & metode bayar diatur di Master Data) — layarnya disembunyikan.
+              Begitu juga incentive scheme di sini: insentif dihitung dari skema di HR › Insentif. */}
           <Route path="sales-schemas" element={<Navigate to="/admin/configuration/control-limits" replace />} />
           <Route path="control-limits" element={<ControlLimitsPage />} />
           <Route path="petty-cash-policies" element={<PettyCashPoliciesPage />} />
           <Route path="service-charge-policies" element={<ServiceChargePoliciesPage />} />
-          <Route path="incentive-schemes" element={<IncentiveSchemesPage />} />
+          <Route path="incentive-schemes" element={<Navigate to="/admin/configuration/control-limits" replace />} />
           <Route path="anomaly-thresholds" element={<AnomalyThresholdsPage />} />
           <Route path="effective-dating" element={<EffectiveDatingTimelinePage />} />
         </Route>

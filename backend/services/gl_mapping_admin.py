@@ -135,6 +135,7 @@ def _problem(coa: Optional[dict], types: tuple[str, ...]) -> Optional[str]:
 
 
 async def list_mapping() -> dict:
+    from services import petty_cash_rules      # impor malas: modul itu memakai `_problem` di atas
     db = get_db()
     raw = await _raw_mapping()
     ids = set()
@@ -170,6 +171,7 @@ async def list_mapping() -> dict:
     extra = sorted(k for k in raw if k not in known)
     # P0-12: pemeriksaan "pemetaan wajib lengkap" — missing_required harus 0 (transaksi yang butuh kunci kosong ditolak)
     return {"groups": GROUPS, "rows": rows, "extra_keys": extra,
+            "petty_cash_categories": await petty_cash_rules.list_categories(),      # M-240: diatur di layar yang sama
             "summary": {"total": len(CATALOG), "ok": ok, "missing_required": missing, "invalid": invalid,
                         "missing_keys": missing_keys, "complete": not missing and not invalid}}
 

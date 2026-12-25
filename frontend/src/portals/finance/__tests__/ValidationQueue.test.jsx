@@ -126,3 +126,24 @@ describe("M-462 buka kembali penjualan", () => {
     expect(screen.getByTestId("vq-table-card")).toHaveTextContent("Dibuka Ulang");
   });
 });
+
+describe("M-228 uang tunai di laci", () => {
+  const laci = { counted: 7890000, expected: 7900000, difference: -10000, reason: "Salah kembalian", counted_by_name: "Manajer Toko", counted_at: null,
+    breakdown: [{ key: "sales", label: "Penjualan tunai", amount: 7900000 }], history: [] };
+
+  test("selisihnya terlihat di daftar, di rincian, dan di dialog validasi", async () => {
+    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: laci });
+    expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 10.000: Salah kembalian");
+    await klik("fin-vq-view-d1");
+    expect(await screen.findByTestId("cash-count-summary")).toHaveTextContent("Alasan: Salah kembalian");
+    await klik("vq-detail-validate");
+    expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 10.000");
+  });
+
+  test("belum dihitung: dikatakan apa adanya, tanpa angka", async () => {
+    await buka();
+    expect(screen.queryByTestId("vq-cash-d1")).toBeNull();
+    await klik("fin-vq-view-d1");
+    expect(await screen.findByTestId("ds-cash-count")).toHaveTextContent("Belum dihitung toko");
+  });
+});

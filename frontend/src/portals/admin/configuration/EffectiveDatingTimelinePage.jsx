@@ -15,12 +15,11 @@ import { RULE_LABELS, ruleStatus, effectiveText } from "./configHelpers";
 import { cn } from "@/lib/utils";
 import { isoDateJakarta } from "@/lib/format";
 
-// Semua jenis aturan yang punya tab di /admin/configuration (anomaly threshold sebelumnya tidak tampil).
+// Semua jenis aturan yang punya tab di /admin/configuration.
 const RULE_TYPES = [
   "control_limits_policy",
   "petty_cash_policy",
   "service_charge_policy",
-  "incentive_policy",
   "anomaly_threshold_policy",
 ];
 
