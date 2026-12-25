@@ -244,6 +244,7 @@ async def _payroll_outputs(db, w: dict) -> dict:
     out["sc"] = await sc.get_service_charge(w["sc_id"])
     out["incentive"] = await inc.get_run(w["inc_id"])
     assert out["incentive"].pop("outlet_name") == "Toko Satu"      # sesudah golden diambil (M-365)
+    assert out["incentive"].pop("approve_blocked") is None         # idem (M-365 × M-462): penjualan dasarnya tidak berubah
     out["incentive_totals"] = await inc.outlet_period_totals(period="2026-11")
     for src, sid in (("service_charge", w["sc_id"]), ("incentive", w["inc_id"]), ("employee_advance", w["adv_id"])):
         je = await db.journal_entries.find_one({"source_type": src, "source_id": sid})

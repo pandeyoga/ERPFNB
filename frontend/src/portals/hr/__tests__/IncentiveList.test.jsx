@@ -43,6 +43,16 @@ test("keuangan: tidak memuat skema & karyawan, posting dari detail ditanya dulu"
   expect(mockPost).toHaveBeenCalledWith("/hr/incentive-runs/r1/post");
 });
 
+test("penjualan dasarnya berubah: sebabnya terlihat dan tombol posting mati", async () => {
+  mockPerms = ["finance.staff_pay.approve"];
+  const held = { ...RUN, approve_blocked: "Penjualan berubah sejak dihitung. Minta HR menghitung ulang dulu." };
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url.endsWith("/r1") ? held : url === "/hr/incentive-runs" ? [RUN] : [] } }));
+  render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-run-row-r1"))[0]);
+  expect(await screen.findByTestId("hr-inc-detail-held")).toHaveTextContent("menghitung ulang");
+  expect(screen.getByTestId("hr-inc-detail-post")).toBeDisabled();
+});
+
 test("HR: skema tanpa penerima ditolak di layar, dan tidak ada tombol setujui atau posting", async () => {
   mockPerms = ["hr.incentive.calculate"];
   render(<IncentiveList />);

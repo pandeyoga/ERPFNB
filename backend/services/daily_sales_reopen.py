@@ -24,13 +24,13 @@ _JUST_REOPENED = "Penjualan ini baru saja dibuka pengguna lain. Muat ulang halam
 async def _final_effects(s: dict) -> Optional[str]:
     """Kalimat penolakan bila angka penjualan ini sudah menjadi dasar dokumen yang final, supaya dokumen itu tidak berbeda
     diam-diam dengan penjualannya. Yang belum final (baru dihitung) cukup dihitung ulang."""
-    from services._hr.incentive import posted_runs
+    from services._hr.incentive import final_runs
     from services._hr.service_charge import live_service_charge
     month = s["sales_date"][:7]
     if any(d.get("status") in ("posting", "posted", "reversing") for d in await live_service_charge(month, outlet_id=s["outlet_id"])):
         return (f"Service charge {period_label(month)} toko ini sudah diposting dari penjualan ini. Batalkan dulu di "
                 "HR > Service Charge, lalu buka kembali penjualannya.")
-    runs = [r for r in await posted_runs(month) if r.get("outlet_id") in (None, "", s["outlet_id"])
+    runs = [r for r in await final_runs(month) if r.get("outlet_id") in (None, "", s["outlet_id"])
             and r.get("brand_id") in (None, "", s.get("brand_id"))]
     if runs:
         return (f"Insentif {period_label(month)} ({runs[0].get('doc_no') or runs[0].get('scheme_name') or 'insentif'}) sudah diposting "
@@ -64,9 +64,19 @@ async def reopen(id_: str, *, user: dict, reason: str) -> dict:
     if s.get("status") != "validated":
         raise ConflictError(_NOT_VALIDATED)
     await assert_period_unlocked(s["sales_date"][:7], action="membuka kembali penjualan")
-    blocked = await _final_effects(s)
-    if blocked:
-        raise ConflictError(blocked, code="DAILY_SALES_FINAL")
+    from services._hr.staff_pay_approval import sales_basis_lock
+    async with sales_basis_lock(s["sales_date"][:7]):       # service charge/insentif yang diposting bersamaan: salah satu menang
+        blocked = await _final_effects(s)
+        if blocked:
+            raise ConflictError(blocked, code="DAILY_SALES_FINAL")
+        keys = await _reopen(s, user=user, reason=reason)
+    await outbox.flush(keys)
+    return await outlet_service.get_daily_sales(id_)
+
+
+async def _reopen(s: dict, *, user: dict, reason: str) -> list[str]:
+    """Balik jurnal dan kembalikan laporannya ke toko dalam satu transaksi → kunci pemberitahuan yang harus dikirim."""
+    id_ = s["id"]
     db, now = get_db(), now_iso()
     outlet = await db.outlets.find_one({"id": s.get("outlet_id")}, {"_id": 0, "name": 1}) or {}
     closed = await daily_close_service.close_summary(s.get("outlet_id"), s["sales_date"])
@@ -93,6 +103,4 @@ async def reopen(id_: str, *, user: dict, reason: str) -> dict:
                         before={"journal_entry_id": s.get("journal_entry_id")}, after={"reversal_je_id": rev_id})
         return [await outbox.enqueue("notification.push", {"user_id": uid, **notice}, key=f"daily_sales:{id_}:reopened:{now}:{uid}",
                                      source_type="daily_sales", source_id=id_) for uid in recipients]
-    keys = await run_in_transaction(_write)
-    await outbox.flush(keys)
-    return await outlet_service.get_daily_sales(id_)
+    return await run_in_transaction(_write)

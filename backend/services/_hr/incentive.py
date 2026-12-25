@@ -152,6 +152,12 @@ async def posted_runs(period: str) -> list[dict]:
     return await get_db().incentive_runs.find({"period": period, "status": "posted", "deleted_at": None}).to_list(None)
 
 
+async def final_runs(period: str) -> list[dict]:
+    """Fungsi baca resmi: run insentif yang sedang atau sudah diposting, jadi penjualan dasarnya tidak boleh berubah lagi."""
+    return await get_db().incentive_runs.find(
+        {"period": period, "status": {"$in": ["posting", "posted"]}, "deleted_at": None}).to_list(None)
+
+
 async def outlet_period_totals(*, period: str, outlet_ids: Optional[list[str]] = None,
                                statuses: Optional[list[str]] = None) -> dict[str, float]:
     """Fungsi baca resmi: total insentif per toko untuk satu periode (YYYY-MM) → {outlet_id: total}.
@@ -182,7 +188,8 @@ async def get_run(run_id: str) -> dict:
     if not d:
         raise NotFoundError("Incentive run tidak ditemukan")
     outlet = await db.outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1})
-    return {**serialize(d), "outlet_name": (outlet or {}).get("name")}
+    held = await _sales_block(d) if d.get("status") in ("calculated", "approved") else None
+    return {**serialize(d), "outlet_name": (outlet or {}).get("name"), "approve_blocked": held}
 
 
 async def calculate_incentive(payload: dict, *, user: dict) -> dict:
@@ -332,10 +339,22 @@ async def _save_run(scheme: dict, calc: dict, *, user: dict) -> str:
     return run_id
 
 
+async def _sales_block(d: dict) -> Optional[str]:
+    """Mengapa insentif ini harus dihitung ulang dulu (None = penjualan dasarnya masih sama dengan saat dihitung)."""
+    outlet_id = d.get("outlet_id") or None
+    return await staff_pay_approval.sales_changed(
+        d["period"], outlet_id=outlet_id, label="penjualan", then_sen=read_cents(d, "base_sales"),
+        now_sen=await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=d["period"], outlet=outlet_id))
+
+
 async def _assert_payable(d: dict) -> None:
-    """Diperiksa lagi saat disetujui & dibukukan: hitungan lama (sebelum ada batas) dan batas yang sudah diturunkan."""
+    """Diperiksa lagi saat disetujui & dibukukan: penjualan yang berubah (M-462), hitungan lama (sebelum ada batas), dan batas
+    yang sudah diturunkan."""
     if not d.get("allocations"):
         raise ValidationError("Insentif ini tidak punya nilai atau penerima, jadi tidak ada yang bisa dibayar.")
+    held = await _sales_block(d)
+    if held:
+        raise ConflictError(held, code="SALES_BASIS_CHANGED")
     await _assert_within_limit({**d, "base_sen": read_cents(d, "base_sales"), "total_sen": read_cents(d, "total_amount")})
 
 
@@ -362,16 +381,17 @@ async def post_incentive(run_id: str, *, user: dict) -> dict:
     if d["status"] != "approved":
         raise ValidationError(f"Insentif harus di-approve dulu. Status saat ini: {d['status']}")
     await enforce_sod("incentive_run", d, user, action="post")
-    await _assert_payable(d)
     from services._hr.service_charge import assert_payroll_open
     alloc_ids = [a["employee_id"] for a in d.get("allocations", []) if a.get("employee_id")]
     outlets = [e.get("outlet_id") async for e in db.employees.find({"id": {"$in": alloc_ids}}, {"outlet_id": 1})]
     if outlets:
         await assert_payroll_open(db, d["period"], outlets, "Insentif")
-    if not await db.incentive_runs.find_one_and_update(
-            {"id": run_id, "status": "approved", "calculated_at": d.get("calculated_at")},
-            {"$set": {"status": "posting", "updated_at": _now()}}):
-        raise ConflictError("Insentif sedang/sudah di-post oleh user lain")
+    async with staff_pay_approval.sales_basis_lock(d["period"]):
+        await _assert_payable(d)
+        if not await db.incentive_runs.find_one_and_update(
+                {"id": run_id, "status": "approved", "calculated_at": d.get("calculated_at")},
+                {"$set": {"status": "posting", "updated_at": _now()}}):
+            raise ConflictError("Insentif sedang/sudah di-post oleh user lain")
     try:
         je = await journal_service.post_for_incentive(d, user_id=user["id"])
     except Exception:

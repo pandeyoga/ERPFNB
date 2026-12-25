@@ -7,12 +7,16 @@ from __future__ import annotations
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.claims import claim_transition
+from core.claims import claim_transition, short_lock
+from core.clock import date_label
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
+from core.money import cents_to_float
+from services import outlet_reads
 from services._approval.permissions import enforce_sod
 from services._hr.staff_pay_notices import tell_holders
 from services.hr_constants import _now
+from utils.rupiah import rp
 
 APPROVE_PERM = "finance.staff_pay.approve"
 # jenis (= `entity_type` antrean & audit) → koleksi, sebutan, tab di Compensation (HR) & Uang Karyawan (Finance)
@@ -22,6 +26,28 @@ KINDS = {
 }
 _REJECTED = ("rejected_at", "rejected_by", "reject_reason")
 CLEAR = dict.fromkeys(_REJECTED, "")          # dihapus saat dihitung ulang
+
+
+def sales_basis_lock(period: str):
+    """Memeriksa dasar penjualan lalu memposting, dan membuka kembali penjualan (M-462), tidak boleh berselang-seling: salah
+    satu menang, supaya yang diposting selalu cocok dengan penjualan yang disahkan."""
+    return short_lock(f"staff-pay-sales:{period}", message="Penjualan atau uang karyawan bulan ini sedang diproses orang lain. "
+                                                           "Coba lagi sebentar.")
+
+
+async def sales_changed(period: str, *, outlet_id: Optional[str], label: str, then_sen: int, now_sen: int) -> Optional[str]:
+    """Kalimat bila penjualan dasar hitungan ini (toko `outlet_id`; None = semua toko) tidak lagi sama dengan saat dihitung:
+    ada hari yang sedang dibuka kembali, atau jumlahnya (`label`) berbeda. None = masih sama."""
+    days = [f"{date_label(r['sales_date'])} ({r['outlet_name']})" for r in await outlet_reads.find_reopened_sales(month=period)
+            if outlet_id in (None, "", r["outlet_id"])]
+    if days:
+        more = f", dan {len(days) - 3} hari lainnya" if len(days) > 3 else ""
+        return (f"Penjualan {', '.join(days[:3])}{more} sedang dibuka kembali. Tunggu sampai disahkan lagi, lalu minta HR "
+                "menghitung ulang.")
+    if then_sen != now_sen:
+        was, now = (rp(cents_to_float(c)) for c in (then_sen, now_sen))
+        return f"Penjualan berubah sejak dihitung ({label} {was} menjadi {now}). Minta HR menghitung ulang dulu."
+    return None
 
 
 async def load(kind: str, doc_id: str) -> dict:
