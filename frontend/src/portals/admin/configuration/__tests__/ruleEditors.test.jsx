@@ -7,12 +7,18 @@ import AnomalyThresholdEditor from "../AnomalyThresholdEditor";
 import ControlLimitsEditor from "../ControlLimitsEditor";
 import ControlLimitsPage from "../ControlLimitsPage";
 import PettyCashPolicyEditor from "../PettyCashPolicyEditor";
+import ConfigurationLayout from "../ConfigurationLayout";
 import ServiceChargePolicyEditor from "../ServiceChargePolicyEditor";
+
+let mockPerms = ["*"];
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: mockPerms } }) }));
 
 jest.mock("react-router-dom", () => ({
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
   useLocation: () => ({ pathname: "/admin/configuration/control-limits" }),
   useSearchParams: () => [new URLSearchParams(""), () => {}],
+  useNavigate: () => () => {},
+  Outlet: () => null,
 }), { virtual: true });
 jest.mock("@/lib/api", () => ({
   __esModule: true,
@@ -144,6 +150,7 @@ test("daftar aturan: yang berlaku, asalnya, toko yang lebih longgar, dan aturan 
   }) : [own, { ...own, id: "r2", name: "Tahun depan", version: 2, effective_from: "2099-01-01" }, { ...own, id: "r3", name: "Kalah", overridden_by: own }])));
   render(<ControlLimitsPage />);
   expect(await screen.findByTestId("config-effective-now")).toHaveTextContent("Yang berlaku sekarang di Group");
+  expect(screen.getByTestId("control-limits-seed-defaults-btn")).toBeInTheDocument();
   expect(teks("effective-opname-approval-idr")).toContain("Rp 100.000 · dari Group");
   expect(teks("effective-cash-deposit-days")).toContain("2 hari · dari bawaan aplikasi");
   expect(teks("looser-o1")).toContain("Selisih opname yang harus disahkan: Rp 500.000, sedangkan Group Rp 100.000");
@@ -154,4 +161,14 @@ test("daftar aturan: yang berlaku, asalnya, toko yang lebih longgar, dan aturan 
   expect(await screen.findByTestId("config-editor-replaces")).toHaveTextContent('menggantikan "Batas lama"');
   expect(await screen.findByTestId("cl-opname-approval-idr-input")).toHaveValue("100.000");
   expect(screen.getByTestId("config-editor-effective-from-input")).not.toHaveValue("");
+});
+
+test("pemilik: hanya tab Control limits, tanpa tombol yang pasti ditolak", async () => {
+  mockPerms = ["admin.control_limits.manage"];
+  api.get.mockImplementation((url) => Promise.resolve(ok(url.endsWith("/effective") ? overview(LIMITS, { scope_type: "group", scope_id: "*" }) : [])));
+  render(<><ConfigurationLayout /><ControlLimitsPage /></>);
+  expect(await screen.findByTestId("control-limits-create-rule-button")).toBeInTheDocument();
+  expect(screen.queryByTestId("control-limits-seed-defaults-btn")).toBeNull();
+  expect(within(screen.getByTestId("config-tabs")).getAllByRole("tab").map((e) => e.textContent.trim())).toEqual(["Control limits"]);
+  mockPerms = ["*"];
 });

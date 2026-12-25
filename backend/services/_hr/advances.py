@@ -251,9 +251,24 @@ async def submit_advance_for_approval(adv_id: str, *, user: dict) -> dict:
         await approval_service.notify_pending_approvers(
             "employee_advance", fresh_s, state=state, triggered_by=user,
         )
+        await _tell_owner(fresh_s, user)
     except Exception:  # noqa: BLE001
         pass
     return await get_advance(adv_id)
+
+
+async def _tell_owner(adv: dict, user: dict) -> None:
+    """Kasbon orang yang biasa menyetujui kasbon (manajer HR) → pemilik dikabari, karena ia tidak boleh memutus kasbonnya sendiri."""
+    from services._approval.authority import APPROVER_ADVANCE_PERM, approver_borrows
+    from services._hr.request_notices import account_of
+    from services._hr.staff_pay_notices import tell_holders
+    if not await approver_borrows(adv):
+        return
+    full = await get_advance(adv["id"])
+    await tell_holders(APPROVER_ADVANCE_PERM, title=f"Perlu persetujuan: Kasbon {full['doc_no']}",
+                       body=f"{full.get('employee_name') or 'Manajer HR'} mengajukan kasbon {rupiah(cents_to_float(read_cents(adv, 'principal')))}",
+                       link="/my-approvals", source_type="employee_advance", source_id=adv["id"],
+                       outlet_id=adv.get("outlet_id"), skip=(user["id"], await account_of(adv)))
 
 
 async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -> dict:

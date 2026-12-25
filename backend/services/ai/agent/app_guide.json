@@ -76,7 +76,8 @@
    "label": "Business Rules",
    "path": "/admin/configuration",
    "perms": [
-    "admin.business_rules"
+    "admin.business_rules",
+    "admin.control_limits"
    ],
    "portal": "Admin",
    "section": "Configuration",
@@ -1165,6 +1166,9 @@
   }
  ],
  "route_perms": {
+  "/admin/anomaly-thresholds": [
+   "admin.business_rules"
+  ],
   "/admin/approvals": [
    "admin.business_rules"
   ],
@@ -1196,6 +1200,10 @@
    "admin.cms"
   ],
   "/admin/configuration": [
+   "admin.business_rules",
+   "admin.control_limits"
+  ],
+  "/admin/effective-dating": [
    "admin.business_rules"
   ],
   "/admin/integrations": [
@@ -1215,6 +1223,12 @@
   ],
   "/admin/operations/*": [
    "admin.audit_log"
+  ],
+  "/admin/petty-cash-policies": [
+   "admin.business_rules"
+  ],
+  "/admin/service-charge-policies": [
+   "admin.business_rules"
   ],
   "/admin/settings": [
    "admin.system_settings"

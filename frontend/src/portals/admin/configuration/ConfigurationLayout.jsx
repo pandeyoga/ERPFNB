@@ -11,13 +11,14 @@ import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import EmptyState from "@/components/shared/EmptyState";
 import ScopePicker, { SCOPE_NOUN, useScope } from "@/components/shared/ScopePicker";
+import { useVisibleTabs } from "@/lib/portalGate";
 
 const SUB = [
-  { path: "control-limits",          label: "Control limits",     icon: Gauge,        hint: "Batas yang butuh orang kedua" },
-  { path: "petty-cash-policies",     label: "Petty cash",         icon: Wallet,       hint: "Batas belanja & foto struk" },
-  { path: "service-charge-policies", label: "Service charge",     icon: Sparkles,     hint: "Potongan L&B dan L&D" },
-  { path: "anomaly-thresholds",      label: "Anomaly thresholds", icon: Shield,       hint: "Threshold deteksi anomali" },
-  { path: "effective-dating",        label: "Effective dating",   icon: CalendarDays, hint: "Timeline efektif & bentrok" },
+  { path: "control-limits",          label: "Control limits",     icon: Gauge,        hint: "Batas yang butuh orang kedua", perm: ["admin.business_rules", "admin.control_limits"] },
+  { path: "petty-cash-policies",     label: "Petty cash",         icon: Wallet,       hint: "Batas belanja & foto struk", perm: "admin.business_rules" },
+  { path: "service-charge-policies", label: "Service charge",     icon: Sparkles,     hint: "Potongan L&B dan L&D", perm: "admin.business_rules" },
+  { path: "anomaly-thresholds",      label: "Anomaly thresholds", icon: Shield,       hint: "Threshold deteksi anomali", perm: "admin.business_rules" },
+  { path: "effective-dating",        label: "Effective dating",   icon: CalendarDays, hint: "Timeline efektif & bentrok", perm: "admin.business_rules" },
 ];
 
 export default function ConfigurationLayout() {
@@ -26,6 +27,7 @@ export default function ConfigurationLayout() {
   const base = "/admin/configuration";
   const current = location.pathname.replace(base, "").replace(/^\//, "");
   const { scope_type, scope_id } = useScope();
+  const tabs = useVisibleTabs(SUB);       // pemilik hanya memegang Control limits
   const active = SUB.find((r) => current === r.path || current.startsWith(`${r.path}/`))?.path;
 
   return (
@@ -39,7 +41,7 @@ export default function ConfigurationLayout() {
 
         <Tabs value={active || ""} onValueChange={(v) => navigate(`${base}/${v}${location.search}`)}>
           <TabsList data-testid="config-tabs">
-            {SUB.map((r) => {
+            {tabs.map((r) => {
               const Icon = r.icon;
               return (
                 <TabsTrigger key={r.path} value={r.path} title={r.hint} data-testid={`config-tab-${r.path}`}>

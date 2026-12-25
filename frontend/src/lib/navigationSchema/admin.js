@@ -37,8 +37,7 @@ export const adminNav = {
     {
       id: "configuration",
       name: "Configuration",
-      icon: Shield,
-      reqPerm: "admin.business_rules",
+      icon: Shield,        // tanpa reqPerm: tiap item mengikuti guard halamannya (pemilik hanya membuka Business Rules › Control limits)
       items: [
         { id: "business-rules", name: "Business Rules", path: "/admin/configuration", matchPaths: ["/admin/configuration"] },
         { id: "approval-matrix", name: "Approval Matrix", path: "/admin/approvals" },
