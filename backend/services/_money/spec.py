@@ -63,7 +63,7 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "daily_sales": CollSpec(version=1, scalars=("grand_total", "service_charge", "tax_amount", "voucher_discount_amount",
                                                 "service_charge_expected", "service_charge_variance"),
                             arrays={"channels": ("gross", "discount", "net"), "payment_breakdown": ("amount",),
-                                    "revenue_buckets": ("amount",)},
+                                    "revenue_buckets": ("amount",), "reopen_history": ("grand_total",)},
                             zero_default=("service_charge", "tax_amount", "voucher_discount_amount", "channels.gross",
                                           "channels.discount", "channels.net", "payment_breakdown.amount",
                                           "revenue_buckets.amount")),

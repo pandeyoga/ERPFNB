@@ -12,7 +12,7 @@ from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseApproveIn, UrgentPurchaseIn)
-from services import approval_service, outlet_service
+from services import approval_service, daily_sales_reopen, outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
 
@@ -96,6 +96,17 @@ async def reject_daily_sales(
     """Finance rejects daily sales with a reason."""
     reason = (body.reason if body else None) or ""
     return ok_envelope(await outlet_service.reject_daily_sales(id_, user=user, reason=reason))
+
+
+@router.post("/daily-sales/{id_}/reopen")
+async def reopen_daily_sales(
+    id_: str,
+    body: ReasonIn,
+    user: dict = Depends(require_perm("finance.sales.reopen")),
+):
+    """M-462: buka kembali penjualan yang sudah disahkan (alasan wajib). Jurnalnya dibalik, tutup harinya ikut terbuka, dan toko
+    mengisi ulang lalu mengajukan lagi."""
+    return ok_envelope(await daily_sales_reopen.reopen(id_, user=user, reason=body.reason or ""))
 
 
 # ─────────────────────────────────────────────────────────
