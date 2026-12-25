@@ -92,9 +92,16 @@ async def legacy_seed_field_names() -> dict:
     a = 0
     for old_sev, new_sev in (("critical", "severe"), ("high", "severe"), ("medium", "mild"), ("low", "mild")):
         a += (await db.anomaly_events.update_many({"severity": old_sev}, {"$set": {"severity": new_sev}})).modified_count
+    # payroll seed lama menulis `allowances: 0`, bukan daftar → `money_sen.payroll_cycles` menolak dan server tidak start
+    pay = 0
+    async for d in db.payroll_cycles.find({"employees.allowances": 0}, {"employees.allowances": 1}):
+        fix = {f"employees.{i}.allowances": [] for i, e in enumerate(d["employees"]) if e.get("allowances") == 0}
+        # money-ok: hanya mengganti angka 0 dengan daftar kosong, SEBELUM backfill `money_sen.*` mengisi `_sen`
+        pay += (await db.payroll_cycles.update_one({"_id": d["_id"]}, {"$set": fix})).modified_count
     # order KDO/BDO seed lama (kdo_bdo_orders) → penyimpanan layanan KDO; ikut jalan saat startup lewat fungsi ini
     k = (await kdo_bdo_orders_to_purchase_requests())["migrated"]
-    res = {"reservations": n, "purchase_requests": p.modified_count, "anomaly_events": a, "kdo_bdo_orders": k}
+    res = {"reservations": n, "purchase_requests": p.modified_count, "anomaly_events": a, "kdo_bdo_orders": k,
+           "payroll_cycles": pay}
     if any(res.values()):
         logger.info("legacy seed field names normalized: %s", res)
     return res
