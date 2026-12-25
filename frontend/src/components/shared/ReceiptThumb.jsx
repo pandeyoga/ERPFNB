@@ -36,14 +36,15 @@ function ReceiptImage({ fileId, inlineUrl, thumb = false, alt, className }) {
   return <img src={src} alt={alt} loading="lazy" onError={onError} className={className} />;
 }
 
-export default function ReceiptThumb({ url, label = "", testId = "receipt-thumb", className, showEmpty = false }) {
+/** `title` = sebutan fotonya bila bukan struk (mis. "Foto bahan terbuang"). */
+export default function ReceiptThumb({ url, label = "", title = "Foto struk", testId = "receipt-thumb", className, showEmpty = false }) {
   const [open, setOpen] = useState(false);
   const fileId = receiptFileId(url);
   const inlineUrl = /^data:image\//.test(url || "") ? url : null;
   if (!fileId && !inlineUrl) {
     return showEmpty ? <span className="text-xs text-muted-foreground" data-testid={`${testId}-empty`}>Tanpa struk</span> : null;
   }
-  const alt = `Foto struk ${label}`.trim();
+  const alt = `${title} ${label}`.trim();
   // Klik di gambar/dialog tidak ikut membuka baris tabel di belakangnya
   const stop = (e) => e.stopPropagation();
   return (
@@ -55,7 +56,7 @@ export default function ReceiptThumb({ url, label = "", testId = "receipt-thumb"
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-2xl" data-testid={`${testId}-dialog`}>
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><ReceiptText className="h-4 w-4" /> Foto struk</DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><ReceiptText className="h-4 w-4" /> {title}</DialogTitle>
             <DialogDescription>{label || "Bukti belanja"}</DialogDescription>
           </DialogHeader>
           <ReceiptImage key={url} fileId={fileId} inlineUrl={inlineUrl} alt={alt} className="mx-auto max-h-[70vh] w-auto rounded-md" />

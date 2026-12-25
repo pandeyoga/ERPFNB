@@ -20,10 +20,10 @@ from core.db import get_db
 from core.exceptions import ForbiddenError
 from core.security import get_user_permissions, outlet_in_scope
 
-from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_STATUS_FIELD
+from services._approval.constants import ENTITY_COLLECTIONS, ENTITY_STATUS_FIELD, entity_view
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
-from services._approval.permissions import FINANCE_SOD_TYPES, _user_matches_step, enforce_sod, maker_of
+from services._approval.permissions import FINANCE_SOD_TYPES, _user_matches_step, enforce_sod, involved_in
 
 PENDING_STATUSES = ("submitted", "awaiting_approval", "pending_approval")
 # Izin menyetujuinya bergantung nominal (`cash_bank_service.approval_denied`: ambang `VOUCHER_APPROVAL_THRESHOLD`)
@@ -72,7 +72,7 @@ async def _others_for(step: dict, entity: dict, user: dict, ctx: dict) -> int:
     key = (step.get("match_mode"), *(tuple(step.get(k) or ()) for k in ("any_of_perms", "any_of_role_ids", "any_of_user_ids")))
     if key not in ctx["others"]:
         ctx["others"][key] = await _resolve_eligible_approvers(step)
-    taken = {user["id"], maker_of(entity),
+    taken = {user["id"], *involved_in(entity),
              *(c.get("approver_id") for c in entity.get("approval_chain") or [] if c.get("action") == "approved")}
     return sum(1 for u in ctx["others"][key]
                if u["id"] not in taken and outlet_in_scope(u, entity.get("outlet_id")))
@@ -101,6 +101,7 @@ async def decide(entity_type: str, entity: dict, user: dict, *, state: Optional[
     `reason`/`code` = mengapa tidak bisa menyetujui (kalimat siap tampil). `state` = hasil `evaluate` bila sudah ada;
     lingkup toko diperiksa pemanggil (`load_scoped` / `doc_in_scope`)."""
     ctx = ctx or await viewer_context(user)
+    entity = entity_view(entity_type, entity)
     status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     state = state or await evaluate(entity_type, entity)
     steps, idx = state.get("steps") or [], state.get("current_step_idx")
@@ -182,7 +183,7 @@ async def cannot_act(entity_type: str, entity: dict, user: dict) -> bool:
     """Penerima notifikasi "menunggu persetujuan Anda" yang ternyata tidak bisa memutus (pembuat / sudah menyetujui)."""
     if any(c.get("action") == "approved" and c.get("approver_id") == user["id"] for c in entity.get("approval_chain") or []):
         return True
-    if maker_of(entity) != user["id"]:
+    if user["id"] not in involved_in(entity):
         return False
     if entity_type not in FINANCE_SOD_TYPES:
         return True

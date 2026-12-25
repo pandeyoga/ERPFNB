@@ -303,7 +303,7 @@ def test_cancel_vs_receive_transfer_one_outcome(app, db, monkeypatch):
         t = await _in_transit()
         yield_db_ops(monkeypatch)
         rs = await asyncio.gather(
-            call(app, "POST", f"/api/inventory/transfers/{t['id']}/receive", None),
+            call(app, "POST", f"/api/inventory/transfers/{t['id']}/receive", None, user=B),    # M-196: bukan pengirimnya
             *(call(app, "POST", f"/api/inventory/transfers/{t['id']}/cancel", {"reason": "Batal"}) for _ in range(N)))
         return t, rs
 

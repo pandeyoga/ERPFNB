@@ -82,7 +82,7 @@ async def find_sales_to_fix(*, outlet: Any = None, limit: int = 0) -> list[dict]
     q = _sales_q(outlet=outlet)
     q["$or"] = [{"status": "rejected"}, {"status": "draft", "rejected_reason": {"$nin": [None, ""]}}]
     return await get_db().daily_sales.find(q, {"_id": 0, "id": 1, "outlet_id": 1, "sales_date": 1, "status": 1,
-                                               "rejected_reason": 1}).sort([("sales_date", -1)]).to_list(limit or None)
+                                               "rejected_reason": 1, "reopened_reason": 1}).sort([("sales_date", -1)]).to_list(limit or None)
 
 
 async def count_awaiting_validation(**crit) -> int:
@@ -219,7 +219,7 @@ async def find_urgent_purchases(*, projection: Optional[dict] = None, limit: int
 
 # ───────────────────────────── struk (lampiran) ─────────────────────────────
 
-_RECEIPT_COLLS = {"urgent_purchase": "urgent_purchases", "petty_cash": "petty_cash_transactions"}
+_RECEIPT_COLLS = {"urgent_purchase": "urgent_purchases", "petty_cash": "petty_cash_transactions", "stock_waste": "adjustments"}
 
 
 async def receipt_outlet_id(source_type: str, attachment: dict) -> Optional[str]:

@@ -306,6 +306,7 @@ class CreditNoteIn(BodyIn):
     payment_channel: Optional[Short] = None
     attachment_ids: Optional[list[ReqId]] = Field(None, max_length=10)
     post_now: Optional[bool] = Field(None, strict=True)
+    low_funds_reason: Optional[Text] = None          # M-019, bila langsung diposting dan saldo rekening kurang
     submit: Optional[bool] = Field(None, strict=True)
 
 
@@ -406,6 +407,7 @@ class PaymentMarkPaidIn(BodyIn):
     payment_date: OptDate = None
     payment_ref: Optional[Code] = None
     bank_account_id: Optional[Id] = None
+    low_funds_reason: Optional[Text] = None
 
 
 class PaymentRunCreateIn(BodyIn):
@@ -427,6 +429,7 @@ class PaymentRunUpdateIn(BodyIn):
 class PaymentRunPostIn(BodyIn):
     """POST /api/finance/payment-runs/{id}/post (PaymentRunDetail mengirim `{}`)."""
     notes: Optional[Text] = None
+    low_funds_reason: Optional[Text] = None
 
 
 class NoteIn(BodyIn):
@@ -691,6 +694,7 @@ class CashVoucherIn(_IdemIn):
     source: Optional[VoucherSourceIn] = None
     outlet_id: Optional[Id] = None
     post_now: Optional[bool] = Field(None, strict=True)
+    low_funds_reason: Optional[Text] = None          # M-019, bila langsung diposting dan saldo rekening kurang
     submit: Optional[bool] = Field(None, strict=True)
 
     def to_payload(self) -> dict:
@@ -709,6 +713,7 @@ class FundTransferIn(BodyIn):
     description: Optional[Text] = None
     reference: Optional[Code] = None
     post_now: Optional[bool] = Field(None, strict=True)
+    low_funds_reason: Optional[Text] = None          # M-019, bila langsung diposting dan saldo rekening kurang
 
 
 class CashBalanceIn(BodyIn):
@@ -785,6 +790,12 @@ class NoteIn(BodyIn):
     @property
     def text(self) -> Optional[str]:
         return self.note or self.reason
+
+
+class MoneyOutApproveIn(NoteIn):
+    """Setujui dokumen yang mengeluarkan uang: Payment, voucher, pemindahan dana, nota refund. `low_funds_reason` = alasan
+    tetap dilanjutkan walau saldo buku rekening kurang (M-019; tanpa alasan → 409 INSUFFICIENT_FUNDS)."""
+    low_funds_reason: Optional[Text] = None
 
 
 class ReconBulkAcceptIn(BodyIn):
@@ -952,9 +963,22 @@ class StockTransferReceiveLineIn(BodyIn):
 
 
 class StockTransferReceiveIn(BodyIn):
-    """POST /api/inventory/transfers/{id}/receive — kosong = diterima penuh."""
+    """POST /api/inventory/transfers/{id}/receive — kosong = diterima penuh; kurang → `shortage_reason` wajib (M-197)."""
     lines: Optional[list[StockTransferReceiveLineIn]] = Field(None, max_length=500)
     notes: Optional[Text] = None
+    shortage_reason: Optional[Text] = None
+
+
+class ShortageFixLineIn(BodyIn):
+    line_index: Index
+    qty: NonNegQty
+
+
+class ShortageFixIn(BodyIn):
+    """POST /api/inventory/transfers/{id}/shortage/fix — barang kurang yang ketemu di toko tujuan / masih di toko asal."""
+    side: Literal["destination", "origin"]
+    lines: list[ShortageFixLineIn] = Field(default_factory=list, max_length=500)
+    reason: Optional[Text] = None
 
 
 # ───────────────────────────── Reservasi: DP ─────────────────────────────

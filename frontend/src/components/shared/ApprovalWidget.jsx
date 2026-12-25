@@ -20,6 +20,9 @@ const ENTITY_LABELS = {
   leave_request:     "Leave",
   stock_transfer:    "Transfer",
   ar_invoice:        "Invoice",
+  stock_opname:      "Opname",
+  stock_waste:       "Terbuang",
+  transfer_shortage: "Kiriman Kurang",
 };
 
 export default function ApprovalWidget({ approvalCenterPath = "/my-approvals" }) {

@@ -17,6 +17,7 @@ import DailyOrdersHub from "./DailyOrdersHub";
 import StockCheck from "./inventory/StockCheck";
 import StockTransfers from "./inventory/StockTransfers";
 import UsageLog from "./inventory/UsageLog";
+import WasteReports from "./inventory/WasteReports";
 import VoucherRedemption from "./VoucherRedemption";
 import LoyaltyPointsEntry from "./LoyaltyPointsEntry";
 import ReservationList from "./ReservationList";
@@ -29,6 +30,8 @@ import { useLayoutEffect, useState } from "react";
 import OutletScopeHeader, { OutletScopeCompact } from "./OutletScopeHeader";
 import { PageHeaderExtrasProvider, usePageHeaderExtrasConsumed } from "@/components/shared/PageHeader";
 import MenuRecipePage from "@/portals/outlet/MenuRecipePage";
+import ReceivingList from "@/portals/procurement/ReceivingList";
+import GRForm from "@/portals/procurement/GRForm";
 
 /** Pemilih outlet tampil di header halaman (PageHeader). Bar penuh hanya untuk halaman tanpa PageHeader. */
 function OutletScopeFallback() {
@@ -61,6 +64,9 @@ export default function OutletPortal() {
         <Route path="sales-wizard" element={<Navigate to="/outlet/daily-sales/new" replace />} />
         <Route path="petty-cash" element={g(["outlet.petty_cash.read", "finance.cash.update", "finance.cash.read", "outlet.daily_close.execute"], <PettyCashList />)} />
         <Route path="daily-orders" element={g(["outlet.kdo.create", "outlet.bdo.create", "outlet.fdo.create"], <DailyOrdersHub />)} />
+        {/* M-160: barang datang dicatat manajer toko, untuk PO tokonya sendiri */}
+        <Route path="receiving" element={g("procurement.gr.receive", <ReceivingList basePath="/outlet/receiving" />)} />
+        <Route path="receiving/new" element={g("procurement.gr.receive", <GRForm receivingPath="/outlet/receiving" />)} />
         <Route path="kdo" element={<Navigate to="/outlet/daily-orders?type=kdo" replace />} />
         <Route path="bdo" element={<Navigate to="/outlet/daily-orders?type=bdo" replace />} />
         <Route path="fdo" element={<Navigate to="/outlet/daily-orders?type=fdo" replace />} />
@@ -72,6 +78,8 @@ export default function OutletPortal() {
         <Route path="opname" element={<Navigate to="/inventory/opname" replace />} />
         <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
+        {/* M-194: semua staf toko mencatat; manajer toko/gudang mengesahkan */}
+        <Route path="inventory/waste" element={g("outlet.waste", <WasteReports />)} />
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
         <Route path="voucher-redeem" element={g("loyalty.redemption.create", g("loyalty.read", <VoucherRedemption />))} />
         <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />

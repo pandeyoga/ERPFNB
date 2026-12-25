@@ -1,170 +1,118 @@
-"""PR hook — check budget compliance before PR creation.
+"""Pemeriksaan anggaran toko saat pembelian diajukan — satu aturan & satu pesan untuk semua jalur (M-082): KDO/BDO/FDO,
+PR biasa, belanja mendadak (urgent purchase), dan PO (yang langsung, atau kelebihannya di atas perkiraan PR-nya).
 
-P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) lalu dicerminkan ke rupiah.
-P3/F7a: total PR (`pr_estimate_sen`, dijumlah eksak lalu dibulatkan sekali), realisasi, sisa & kekurangan dihitung dan
-dibandingkan dalam integer sen; keluaran tetap rupiah."""
-from core.money import HALF_UP, cents_to_float, read_cents, to_cents
-from services._inventory.units import convert_price, load_items
-from services._outlet_budget._common import get_db, serialize, BUCKETS, _today, pr_estimate_sen, pr_line_price
+P3/F6–F7a (ADR-0012): anggaran, realisasi, sisa & kekurangan dihitung dan dibandingkan dalam integer sen; keluaran rupiah."""
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from core.claims import short_lock
+from core.exceptions import AuroraException
+from core.money import HALF_UP, cents_to_float, read_cents, round_sen, to_cents
+from services import procurement_reads
+from services._outlet_budget._common import get_db, serialize, BUCKETS, _today, budget_total_sen, pr_estimate_sen
 from services._outlet_budget.actuals import compute_actuals
 from services._outlet_budget.lookup import find_active_budget
+from services._outlet_budget.purchases import allocated_estimate, bucket_of
+from services._procurement import line_prices
 from utils.rupiah import rp
+
+BLOCK_CODE = "OUTLET_BUDGET_BLOCK"
+
+
+@asynccontextmanager
+async def spend_lock(outlet_id: Optional[str]):
+    """Cek sisa anggaran + tulis pembeliannya bergiliran per toko: dua pengajuan bersamaan tidak sama-sama lolos memakai
+    sisa yang sama."""
+    if not outlet_id:
+        yield
+        return
+    async with short_lock(f"outlet_budget:{outlet_id}", message="Pembelian lain toko ini sedang diajukan. Tunggu sebentar lalu coba lagi."):
+        yield
+
+
+def ensure_allowed(verdict: dict) -> None:
+    """Tolak (422 `OUTLET_BUDGET_BLOCK`) bila pemeriksaan anggaran menahan pembelian ini."""
+    if verdict.get("block"):
+        raise AuroraException(verdict.get("message") or "Pembelian ini ditahan anggaran toko", code=BLOCK_CODE, status_code=422,
+                              field=str(verdict.get("reason", "")))
 
 
 async def check_pr_against_budget(pr_payload: dict) -> dict:
-    """Inspect a draft PR payload and return budget compliance verdict.
-
-    Returns:
-      {
-        ok: bool,
-        block: bool,  # if True → should reject PR submit
-        reason: str?,
-        bucket: "kdo|fdo|bdo",
-        pr_total: float,
-        budget: {kdo,fdo,bdo,...} or None,
-        actuals: ... or None,
-        remaining: float?,
-        budget_id: str?
-      }
-    """
-    source = pr_payload.get("source", "").lower()
-    if source not in BUCKETS:
-        # Not a cost-controlled PR (urgent_purchase, manual, etc.)
-        return {"ok": True, "block": False, "applicable": False, "bucket": source}
-    outlet_id = pr_payload.get("outlet_id")
+    """PR (semua sumber) terhadap anggaran tokonya → vonis `check_purchase`. PR tanpa toko (pusat) tidak memakai anggaran."""
+    source = str(pr_payload.get("source") or "").lower()
+    bucket, outlet_id = bucket_of(source), pr_payload.get("outlet_id")
     if not outlet_id:
-        return {"ok": False, "block": True, "applicable": True, "bucket": source,
-                "reason": "outlet_id missing"}
+        if bucket == "other":
+            return {"ok": True, "block": False, "applicable": False, "bucket": source}
+        return {"ok": False, "block": True, "applicable": True, "bucket": source, "reason": "outlet_id missing"}
+    lines = pr_payload.get("lines") or []
+    if any(not line_prices.typed_price(ln) and ln.get("price_source") != line_prices.UNKNOWN for ln in lines):
+        lines = await line_prices.fill_prices(lines, outlet_id=outlet_id)       # pratinjau form: harga yang akan diisi server
+    return await check_purchase(outlet_id=outlet_id, bucket=bucket, amount_c=pr_estimate_sen(lines), on_date=pr_payload.get("request_date"))
 
-    db = get_db()
-    lines = pr_payload.get("lines", []) or []
 
-    # B9 fix: batch-lookup market_list_prices for all items missing unit_cost (was N+1)
-    no_cost_item_ids = list({ln["item_id"] for ln in lines if pr_line_price(ln) == 0 and ln.get("item_id")})
-    ml_price_map: dict[str, dict] = {}
-    if no_cost_item_ids:
-        # Aggregate latest ref_price per item_id (most recent created_at)
-        ml_pipeline = [
-            {"$match": {"item_id": {"$in": no_cost_item_ids}, "deleted_at": None}},
-            {"$sort": {"created_at": -1}},
-            {"$group": {"_id": "$item_id", "ref_price": {"$first": "$ref_price"}, "unit": {"$first": "$unit"}}},
-        ]
-        async for row in db.market_list_prices.aggregate(ml_pipeline):
-            ml_price_map[row["_id"]] = row
-    items = await load_items(ml_price_map)
+async def check_po_against_budget(po: dict) -> dict:
+    """PO saat diajukan/dikirim. PO dari PR toko ini: PR-nya sudah memakai anggaran sebesar perkiraan, jadi yang diperiksa
+    hanya kelebihannya. PO langsung: seluruh nilainya (sebelum pajak)."""
+    amount_c = read_cents(po, "subtotal")
+    prs = [p for p in await procurement_reads.prs_by_ids(po.get("pr_ids") or []) if p.get("outlet_id") == po.get("outlet_id")]
+    if not prs:
+        return await check_purchase(outlet_id=po["outlet_id"], bucket="other", amount_c=amount_c, on_date=po.get("order_date"))
+    extra_c = amount_c - round_sen(sum(allocated_estimate(p, po["id"])[0] for p in prs) * 100)
+    buckets = {bucket_of(p.get("source")) for p in prs}
+    bucket = buckets.pop() if len(buckets) == 1 else "other"
+    if extra_c <= 0 or not any(a.get("po_id") == po["id"] for p in prs for a in p.get("po_allocations") or []):
+        return {"ok": True, "block": False, "applicable": False, "bucket": bucket}
+    return await check_purchase(outlet_id=po["outlet_id"], bucket=bucket, amount_c=extra_c, noun="Kelebihan harga PO ini dari perkiraan PR-nya",
+                                on_date=max(str(p.get("request_date") or "") for p in prs) or po.get("order_date"))
 
-    def reference_price(ln: dict) -> float:
-        """Harga acuan terakhir, dikonversi ke satuan baris (acuan per kg untuk pesanan gram dulu dihitung 1.000×)."""
-        ref = ml_price_map.get(ln.get("item_id") or "") or {}
-        return convert_price(items.get(ln.get("item_id")), ref.get("ref_price") or 0, ref.get("unit"), ln.get("unit")) or 0.0
 
-    # SSOT-07: harga baris (unit_cost / est_cost), cadangan harga acuan market list; Σ eksak → sen sekali
-    pr_total_c = pr_estimate_sen(lines, fallback_price=reference_price)
-    pr_total = cents_to_float(pr_total_c)
+async def _uses_budget(outlet_id: str, on_date: str) -> bool:
+    """Toko ini pernah dianggarkan sampai tanggal itu (gudang/kantor tanpa anggaran tidak ditahan)."""
+    return await get_db().outlet_budgets.count_documents(
+        {"outlet_id": outlet_id, "deleted_at": None, "period_start": {"$lte": on_date}}, limit=1) > 0
 
-    # Use request_date to find the right active budget; fall back to today
-    on_date = pr_payload.get("request_date") or _today().strftime("%Y-%m-%d")
 
+async def check_purchase(*, outlet_id: str, bucket: str, amount_c: int, on_date: Optional[str] = None,
+                         noun: str = "Pesanan ini") -> dict:
+    """Satu pembelian baru senilai `amount_c` sen terhadap anggaran toko yang berlaku pada `on_date`.
+
+    → {ok, block, applicable, bucket, effective_bucket?, mode?, pr_total, budget, actuals, remaining, shortfall?, budget_id,
+    period_type, reason?: NO_BUDGET|BUCKET_ZERO|OVER_BUDGET, message?}. Mode per bagian: dapur/bar/floor dibatasi budget
+    bagiannya DAN budget total toko; pembelian lain dibatasi budget total. `effective_bucket` = yang perlu ditambah."""
+    out = {"ok": True, "block": False, "applicable": True, "bucket": bucket, "pr_total": cents_to_float(amount_c)}
+    on_date = on_date or _today().strftime("%Y-%m-%d")
     # Prefer monthly budget for spend (broader window); fall back to weekly
-    budget = await find_active_budget(outlet_id, on_date=on_date, period_type="monthly")
-    period_type = "monthly"
+    budget, period_type = None, "monthly"
+    for period_type in ("monthly", "weekly"):
+        if budget := await find_active_budget(outlet_id, on_date=on_date, period_type=period_type):
+            break
     if not budget:
-        budget = await find_active_budget(outlet_id, on_date=on_date, period_type="weekly")
-        period_type = "weekly" if budget else "monthly"
-
-    if not budget:
-        return {
-            "ok": False, "block": True, "applicable": True,
-            "bucket": source, "pr_total": pr_total,
-            "reason": "NO_BUDGET",
-            "message": f"Belum ada Outlet Operational Budget aktif untuk outlet ini. Hubungi Executive untuk set budget {source.upper()}.",
-        }
-
+        if bucket not in BUCKETS and not await _uses_budget(outlet_id, on_date):
+            return {**out, "applicable": False}
+        what = bucket.upper() if bucket in BUCKETS else "toko"
+        return {**out, "ok": False, "block": True, "reason": "NO_BUDGET",
+                "message": f"Belum ada Outlet Operational Budget aktif untuk outlet ini. Hubungi Executive untuk set budget {what}."}
     actuals = await compute_actuals(outlet_id, budget["period_start"], budget["period_end"])
     mode = (budget.get("budget_mode") or "per_bucket").lower()
-
+    used_c = to_cents(actuals["total"], rounding=HALF_UP)
     if mode == "combined":
-        # Single pool — total of all KDO+FDO+BDO actuals against combined_budget
-        pool_budget_c = read_cents(budget, "combined_budget")
-        pool_used_c = to_cents(actuals.get("combined", actuals.get("total", 0)) or 0, rounding=HALF_UP)
-        remaining_c = pool_budget_c - pool_used_c
-        remaining = cents_to_float(remaining_c)
-
-        if pool_budget_c <= 0:
-            return {
-                "ok": False, "block": True, "applicable": True,
-                "bucket": source, "effective_bucket": "combined", "mode": "combined",
-                "pr_total": pr_total,
-                "budget": serialize(budget), "actuals": actuals, "remaining": 0,
-                "budget_id": budget["id"], "period_type": period_type,
-                "reason": "BUCKET_ZERO",
-                "message": (
-                    "Budget gabungan (KDO+FDO+BDO) untuk periode ini = 0. "
-                    "Hubungi Executive untuk set budget."
-                ),
-            }
-        if pr_total_c > remaining_c:
-            return {
-                "ok": False, "block": True, "applicable": True,
-                "bucket": source, "effective_bucket": "combined", "mode": "combined",
-                "pr_total": pr_total,
-                "budget": serialize(budget), "actuals": actuals,
-                "remaining": remaining,
-                "shortfall": cents_to_float(pr_total_c - remaining_c),
-                "budget_id": budget["id"], "period_type": period_type,
-                "reason": "OVER_BUDGET",
-                "message": (
-                    f"Pesanan ini {rp(pr_total)}, melebihi sisa budget gabungan ({rp(remaining)}). "
-                    "Ajukan tambahan budget dulu, atau kurangi pesanannya."
-                ),
-            }
-        return {
-            "ok": True, "block": False, "applicable": True,
-            "bucket": source, "effective_bucket": "combined", "mode": "combined",
-            "pr_total": pr_total,
-            "budget": serialize(budget), "actuals": actuals,
-            "remaining": remaining,
-            "budget_id": budget["id"], "period_type": period_type,
-        }
-
-    # per_bucket (default) — check the specific source bucket
-    bucket_budget_c = read_cents(budget, f"{source}_budget")
-    bucket_used_c = to_cents(actuals.get(source, 0) or 0, rounding=HALF_UP)
-    remaining_c = bucket_budget_c - bucket_used_c
-    remaining = cents_to_float(remaining_c)
-
-    if bucket_budget_c <= 0:
-        return {
-            "ok": False, "block": True, "applicable": True,
-            "bucket": source, "effective_bucket": source, "mode": "per_bucket",
-            "pr_total": pr_total,
-            "budget": serialize(budget), "actuals": actuals, "remaining": 0,
-            "budget_id": budget["id"], "period_type": period_type,
-            "reason": "BUCKET_ZERO",
-            "message": f"Budget {source.upper()} untuk periode ini = 0. Hubungi Executive untuk set budget.",
-        }
-
-    if pr_total_c > remaining_c:
-        return {
-            "ok": False, "block": True, "applicable": True,
-            "bucket": source, "effective_bucket": source, "mode": "per_bucket",
-            "pr_total": pr_total,
-            "budget": serialize(budget), "actuals": actuals,
-            "remaining": remaining,
-            "shortfall": cents_to_float(pr_total_c - remaining_c),
-            "budget_id": budget["id"], "period_type": period_type,
-            "reason": "OVER_BUDGET",
-            "message": (
-                f"Pesanan ini {rp(pr_total)}, melebihi sisa budget {source.upper()} ({rp(remaining)}). "
-                "Ajukan tambahan budget dulu, atau kurangi pesanannya."
-            ),
-        }
-
-    return {
-        "ok": True, "block": False, "applicable": True,
-        "bucket": source, "effective_bucket": source, "mode": "per_bucket",
-        "pr_total": pr_total,
-        "budget": serialize(budget), "actuals": actuals,
-        "remaining": remaining,
-        "budget_id": budget["id"], "period_type": period_type,
-    }
+        limits = [("combined", read_cents(budget, "combined_budget"), used_c)]
+    else:
+        own = [(bucket, read_cents(budget, f"{bucket}_budget"), to_cents(actuals[bucket], rounding=HALF_UP))] if bucket in BUCKETS else []
+        limits = [*own, ("other", budget_total_sen(budget), used_c)]
+    label = {"combined": "budget gabungan", "other": "budget toko"}.get
+    left = [(name, limit, limit - used) for name, limit, used in limits]
+    out |= {"effective_bucket": left[0][0], "mode": mode, "budget": serialize(budget), "actuals": actuals,
+            "remaining": cents_to_float(min(r for *_, r in left)), "budget_id": budget["id"], "period_type": period_type}
+    for name, limit, rest in left:
+        named = label(name) or f"budget {name.upper()}"
+        if limit <= 0:
+            return {**out, "ok": False, "block": True, "effective_bucket": name, "remaining": 0, "reason": "BUCKET_ZERO",
+                    "message": f"{named[0].upper()}{named[1:]} untuk periode ini = 0. Hubungi Executive untuk set budget."}
+        if amount_c > rest:
+            return {**out, "ok": False, "block": True, "effective_bucket": name, "remaining": cents_to_float(rest), "reason": "OVER_BUDGET",
+                    "shortfall": cents_to_float(amount_c - min(r for *_, r in left)),
+                    "message": f"{noun} {rp(cents_to_float(amount_c))}, melebihi sisa {named} ({rp(cents_to_float(max(rest, 0)))}). "
+                               "Ajukan tambahan budget dulu, atau kurangi pesanannya."}
+    return out

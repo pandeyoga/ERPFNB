@@ -696,6 +696,16 @@
    ]
   },
   {
+   "label": "Barang Datang",
+   "path": "/inventory/receiving",
+   "perms": [
+    "procurement.gr.receive"
+   ],
+   "portal": "Persediaan",
+   "section": "Stock",
+   "tours": []
+  },
+  {
    "label": "Stock Movements",
    "path": "/inventory/movements-hub",
    "perms": [
@@ -739,7 +749,8 @@
    "label": "Stock Opname",
    "path": "/inventory/opname",
    "perms": [
-    "inventory.opname"
+    "inventory.opname",
+    "outlet.opname.execute"
    ],
    "portal": "Persediaan",
    "section": "Stock",
@@ -817,6 +828,16 @@
    "tours": [
     "outlet-daily-orders"
    ]
+  },
+  {
+   "label": "Barang Datang",
+   "path": "/outlet/receiving",
+   "perms": [
+    "procurement.gr.receive"
+   ],
+   "portal": "Outlet",
+   "section": "Daily Operations",
+   "tours": []
   },
   {
    "label": "Petty Cash",
@@ -918,6 +939,16 @@
    "tours": [
     "outlet-stock-transfers"
    ]
+  },
+  {
+   "label": "Bahan Terbuang",
+   "path": "/outlet/inventory/waste",
+   "perms": [
+    "outlet.waste"
+   ],
+   "portal": "Outlet",
+   "section": "Outlet Inventory",
+   "tours": []
   },
   {
    "label": "Usage Log",
@@ -1356,10 +1387,18 @@
    "inventory.view"
   ],
   "/inventory/opname": [
-   "inventory.opname"
+   "inventory.opname",
+   "outlet.opname.execute"
   ],
   "/inventory/opname/:id": [
-   "inventory.opname"
+   "inventory.opname",
+   "outlet.opname.execute"
+  ],
+  "/inventory/receiving": [
+   "procurement.gr.receive"
+  ],
+  "/inventory/receiving/new": [
+   "procurement.gr.receive"
   ],
   "/inventory/transfers/:id": [
    "inventory.transfer"
@@ -1410,6 +1449,9 @@
   "/outlet/inventory/usage": [
    "inventory.movement.read"
   ],
+  "/outlet/inventory/waste": [
+   "outlet.waste"
+  ],
   "/outlet/loyalty/input-poin": [
    "loyalty.transaction.create"
   ],
@@ -1421,6 +1463,12 @@
    "finance.cash.update",
    "outlet.daily_close.execute",
    "outlet.petty_cash.read"
+  ],
+  "/outlet/receiving": [
+   "procurement.gr.receive"
+  ],
+  "/outlet/receiving/new": [
+   "procurement.gr.receive"
   ],
   "/outlet/reservations": [
    "outlet.manager",
@@ -1759,11 +1807,11 @@
    "name": "Urgent Purchase",
    "steps": [
     {
-     "content": "Untuk kebutuhan mendesak yang tak bisa menunggu siklus PR biasa. Tetap tercatat & potong budget outlet.",
+     "content": "Untuk kebutuhan mendesak yang tak bisa menunggu siklus PR biasa. Tetap tercatat & memakai budget toko, sama seperti pesanan lain.",
      "title": "Urgent Purchase"
     },
     {
-     "content": "Klik untuk input item, jumlah, dan alasan urgensi. Sistem mengecek sisa budget sebelum menyimpan.",
+     "content": "Klik untuk input item, jumlah, dan alasan urgensi. Bila nilainya melebihi sisa budget toko, sistem menahannya dan Anda bisa meminta tambahan budget.",
      "title": "Buat Pembelian Mendesak"
     }
    ]
@@ -1774,11 +1822,11 @@
    "name": "Budget Toko",
    "steps": [
     {
-     "content": "Lihat plafon vs realisasi budget operasional outlet Anda (KDO/FDO/BDO) per periode.",
+     "content": "Lihat budget vs terpakai toko Anda per periode. Yang dihitung semua pembelian: dapur, bar, floor, permintaan lain, dan belanja mendadak. Kas kecil tidak termasuk.",
      "title": "Budget Saya"
     },
     {
-     "content": "Ringkasan total plafon & serapan periode aktif — cepat tahu sisa yang tersedia.",
+     "content": "Total budget, yang terpakai, dan rincian per bagian. Jumlah rinciannya sama dengan Terpakai.",
      "title": "Total Budget Periode"
     },
     {
@@ -1801,7 +1849,7 @@
      "title": "Item Menipis"
     },
     {
-     "content": "Klik untuk memulai stok opname (hitung fisik) dengan analisis selisih otomatis.",
+     "content": "Klik untuk memulai stok opname. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
      "title": "Mulai Opname"
     }
    ]
@@ -1812,7 +1860,7 @@
    "name": "Stock Transfers",
    "steps": [
     {
-     "content": "Pindahkan stok antar outlet. Tiap transfer punya status kirim → in-transit → terima.",
+     "content": "Pindahkan stok antar toko. Toko asal mengirim, toko tujuan menghitung dan menerima.",
      "title": "Stock Transfers"
     },
     {
@@ -1820,13 +1868,13 @@
      "title": "Dalam Perjalanan"
     },
     {
-     "content": "Klik untuk transfer baru — pilih outlet asal/tujuan & item. Guard mencegah stok minus.",
+     "content": "Klik untuk transfer baru — pilih toko asal, toko tujuan, dan barangnya. Jumlah tidak bisa melebihi stok toko asal.",
      "title": "Buat Transfer"
     }
    ]
   },
   {
-   "description": "Catat pemakaian & waste bahan baku outlet.",
+   "description": "Lihat pemakaian bahan dan catat bahan terbuang.",
    "id": "outlet-usage-log",
    "name": "Usage Log",
    "steps": [
@@ -1835,7 +1883,7 @@
      "title": "Usage Log"
     },
     {
-     "content": "KPI Waste menyoroti nilai bahan terbuang — target untuk ditekan tiap periode.",
+     "content": "KPI Waste menyoroti nilai bahan terbuang yang sudah disahkan. Klik Catat bahan terbuang untuk mencatat yang baru; stok berkurang setelah manajer toko mengesahkan.",
      "title": "Waste"
     }
    ]
@@ -2573,7 +2621,7 @@
      "title": "Buat PO Baru"
     },
     {
-     "content": "Dari detail PO: klik Kirim ke Vendor untuk update status. Saat barang tiba, buat GR (Goods Receipt) untuk konfirmasi penerimaan.",
+     "content": "Dari detail PO: klik Kirim ke Vendor untuk update status. Saat barang tiba, gudang atau manajer toko mencatatnya di menu Barang Datang; bagian pembelian juga bisa membuat GR (Goods Receipt) dari sini.",
      "title": "Kirim & GR"
     }
    ]
@@ -2588,7 +2636,7 @@
      "title": "Goods Receipt (GR)"
     },
     {
-     "content": "Klik + GR lalu pilih PO yang diterima. Isi qty aktual yang diterima (boleh berbeda dengan PO jika barang partial).",
+     "content": "Gudang & manajer toko mencatat kiriman lokasinya lewat menu Barang Datang. Bagian pembelian membuka PO-nya lalu membuat GR; Posting GR di sini untuk barang tanpa PO. Isi qty yang benar-benar diterima.",
      "title": "Posting GR Baru"
     },
     {
@@ -2856,7 +2904,7 @@
      "title": "Detail Laporan"
     },
     {
-     "content": "Jika laporan tidak akurat, klik Reject dan tulis alasan. Outlet manager akan di-notifikasi untuk perbaikan dan submit ulang.",
+     "content": "Jika laporan tidak akurat, klik Reject dan tulis alasan. Outlet manager akan di-notifikasi untuk perbaikan dan submit ulang.\n\nLaporan yang sudah tervalidasi ternyata salah? Finance Manager bisa memilih Buka kembali di Detail selama bulannya belum ditutup. Jurnalnya dibalik otomatis dan toko mengisi ulang.",
      "title": "Reject & Feedback"
     }
    ]
@@ -2956,7 +3004,7 @@
      "title": "Filter"
     },
     {
-     "content": "Klik Buat Payment untuk pembayaran baru. Tautkan ke GR/AP untuk traceability penuh; PAY masuk approval sebelum dibayar.",
+     "content": "Klik Buat Payment untuk pembayaran baru. Tautkan ke GR/AP untuk traceability penuh; PAY masuk approval sebelum dibayar. Bila saldo buku rekeningnya kurang, penyetuju diperingatkan dan wajib menulis alasan. Yang sudah dibayar bisa diajukan batal dari halamannya, lalu disahkan orang lain.",
      "title": "Buat Payment"
     }
    ]
@@ -3033,7 +3081,7 @@
      "title": "4 Tab AR"
     },
     {
-     "content": "Klik + Invoice untuk buat invoice ke customer. Isi detail, nominal, dan jatuh tempo. Invoice otomatis ter-journal sebagai piutang.",
+     "content": "Klik Buat Invoice untuk membuat draf tagihan: isi customer, baris, dan jatuh tempo. Draf itu dikirim oleh manajer keuangan lain (tombol Kirim invoice di daftar ini atau di Pusat Persetujuan). Jurnal piutang baru dibuat saat dikirim.",
      "title": "Buat Invoice"
     }
    ]
@@ -3685,15 +3733,15 @@
    "name": "Stock Opname — Hitung Stok Fisik",
    "steps": [
     {
-     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Variance yang ditemukan otomatis dicatat sebagai adjustment.",
+     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang.",
      "title": "Stock Opname"
     },
     {
-     "content": "Klik + Opname Baru. Pilih outlet dan tanggal. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
+     "content": "Klik Mulai Opname, lalu pilih toko. Tim toko dan tim gudang sama-sama bisa menghitung. Satu outlet hanya boleh punya 1 sesi opname aktif di waktu yang sama.",
      "title": "Buat Sesi Opname Baru"
     },
     {
-     "content": "Status sesi:\n\n• In Progress — sedang berjalan, bisa input qty fisik\n• Diajukan — menunggu approval\n• Finalized — adjustment ter-apply ke stok",
+     "content": "Status sesi:\n\n• Dalam Proses — hasil hitung masih bisa diisi\n• Menunggu Approval — selisih di atas batas, stok belum berubah sampai manajer gudang mengesahkan\n• Posted — stok sudah disesuaikan",
      "title": "Daftar Sesi Opname"
     },
     {
@@ -3712,11 +3760,11 @@
      "title": "Transfer Stok"
     },
     {
-     "content": "Klik + Transfer. Isi outlet asal, outlet tujuan, item, qty. Setelah submit, status menjadi Dalam Perjalanan — stok sudah dikurangi dari asal.",
+     "content": "Klik + Transfer. Isi toko asal, toko tujuan, barang, dan jumlah, lalu klik Kirim. Stok toko asal berkurang dan toko tujuan diberi tahu.",
      "title": "Buat Transfer Baru"
     },
     {
-     "content": "Dalam Perjalanan → stok sedang dalam perjalanan.\nDiterima → outlet tujuan sudah konfirmasi penerimaan.\n\nOutlet tujuan harus klik Terima untuk finalize transfer.",
+     "content": "Dalam Perjalanan → stok sedang dalam perjalanan.\nDiterima → outlet tujuan sudah konfirmasi penerimaan.\n\nOrang di toko tujuan menghitung lalu menerima; yang mengirim tidak bisa menerimanya sendiri. Bila kurang, alasannya wajib diisi.",
      "title": "Status Transfer"
     }
    ]
@@ -4110,7 +4158,7 @@
    "name": "Budget Allocation",
    "steps": [
     {
-     "content": "Tetapkan plafon budget operasional (KDO/FDO/BDO) untuk tiap outlet per periode.",
+     "content": "Tetapkan budget operasional tiap outlet per periode. Semua pembelian toko mengurangi totalnya, bukan hanya KDO/FDO/BDO.",
      "title": "Alokasi Budget Outlet"
     },
     {
@@ -4118,7 +4166,7 @@
      "title": "Periode Mingguan / Bulanan"
     },
     {
-     "content": "Isi nominal per outlet × bucket. Gunakan Bulk untuk mengisi cepat, lalu Simpan.",
+     "content": "Isi nominal per outlet × bagian. Kolom Lain (boleh kosong) untuk PR biasa, PO langsung, dan belanja mendadak. Gunakan Bulk untuk mengisi cepat, lalu Simpan.",
      "title": "Matriks Budget"
     },
     {

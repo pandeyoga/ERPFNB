@@ -2,7 +2,7 @@
  * Outlet Operational Budget — API helper + utilities.
  *
  * Different from /finance/budget (accounting/P&L COA-based) — this is
- * Executive-set cost control for outlet KDO/FDO/BDO procurement.
+ * Executive-set cost control for ALL outlet purchases (M-082).
  */
 import api from "@/lib/api";
 import { isoDateJakarta } from "@/lib/format";
@@ -17,7 +17,20 @@ export const BUCKET_COLORS = {
   kdo: "#22c55e", // emerald
   fdo: "#3b82f6", // blue
   bdo: "#a855f7", // purple
+  other: "#f59e0b", // amber — permintaan lain & PO langsung
+  urgent: "#ef4444", // merah — belanja mendadak
+  combined: "#0ea5e9", // biru langit — budget gabungan
 };
+/** Rincian "Terpakai": jumlah kelimanya = total semua pembelian toko (M-082). Kunci = `actuals` dari server. */
+export const SPEND_PARTS = [
+  { key: "kdo", label: "Dapur" },
+  { key: "bdo", label: "Bar" },
+  { key: "fdo", label: "Floor" },
+  { key: "other", label: "Permintaan lain" },
+  { key: "urgent", label: "Belanja mendadak" },
+];
+/** Sebutan bagian budget; "other" = budget total toko, untuk pembelian selain dapur/bar/floor. */
+export const bucketLabel = (bucket) => ({ combined: "GABUNGAN", other: "TOKO (UMUM)" }[bucket] || (bucket || "").toUpperCase());
 export const PERIOD_TYPES = ["weekly", "monthly", "custom"];
 
 // ============================================================================

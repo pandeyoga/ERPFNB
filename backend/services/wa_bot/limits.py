@@ -147,8 +147,10 @@ def _po(b: dict) -> Decimal:
 
 
 def _pr(b: dict) -> Decimal:
-    return sum((_first(r, ("qty",)) * _first(r, ("unit_cost", "est_cost", "estimated_price")) for r in _rows(b, "lines")),
-               Decimal(0))
+    rows = [(_first(r, ("qty",)), _first(r, ("unit_cost", "est_cost", "estimated_price"))) for r in _rows(b, "lines")]
+    if any(price == 0 for _, price in rows):        # M-126: harga belum diketahui, bukan gratis
+        raise Unsure
+    return sum((qty * price for qty, price in rows), Decimal(0))
 
 
 def _gr(b: dict) -> Decimal:

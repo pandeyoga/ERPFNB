@@ -8,12 +8,29 @@ from core.audit import log as audit_log  # noqa: F401
 from core.clock import today_local
 from core.db import get_db, serialize  # noqa: F401
 from core.exceptions import NotFoundError, ValidationError  # noqa: F401
-from core.money import round_sen
+from core.money import read_cents, round_sen
 from models.outlet_budget import BUCKETS  # noqa: F401
 from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 # SSOT-07: harga baris PR yang dipakai penjaga anggaran & tier persetujuan (`unit_cost`, cadangan lama `est_cost`).
 PR_PRICE_KEYS = ("unit_cost", "est_cost")
+
+
+# Nama bagian anggaran pada permintaan tambahan ("other" = batas total toko, untuk pembelian selain dapur/bar/floor)
+BUDGET_LABELS = {"combined": "GABUNGAN", "other": "TOKO (UMUM)"}
+
+
+def budget_total_sen(budget: dict) -> int:
+    """Batas belanja toko ini untuk SEMUA pembelian (M-082): budget gabungan, atau total per bagian + bagian "lain"."""
+    combined = (budget.get("budget_mode") or "per_bucket").lower() == "combined"
+    return read_cents(budget, "combined_budget" if combined else "total_budget")
+
+
+def other_budget_sen(budget: dict) -> int:
+    """Bagian total yang tidak dialokasikan ke dapur/bar/floor (tidak disimpan sendiri: total − ketiganya)."""
+    if (budget.get("budget_mode") or "per_bucket").lower() == "combined":
+        return 0
+    return max(0, budget_total_sen(budget) - sum(read_cents(budget, f"{b}_budget") for b in BUCKETS))
 
 
 def exact_num(v) -> Fraction:

@@ -20,7 +20,9 @@ import EmptyState from "@/components/shared/EmptyState";
 import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import KeyFacts from "@/components/shared/KeyFacts";
-import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { ApprovalButtons, ApprovalNote, CANCEL_PAYMENT_EFFECT, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canOpenPath } from "@/lib/unifiedNav";
@@ -67,8 +69,10 @@ export default function PaymentDetail() {
   async function doAction(action, body = {}) {
     setActing(true);
     try {
-      await api.post(`/finance/payments/${id}/${action}`, body);
-      toast.success({ submit: "PAY diajukan untuk approval", approve: "PAY disetujui", reject: "PAY ditolak", "mark-paid": "PAY ditandai dibayar & jurnal diposting", cancel: "PAY dibatalkan" }[action] || "Berhasil");
+      if (!(await postMoneyOut(`/finance/payments/${id}/${action}`, body))) return false;
+      toast.success({ submit: "PAY diajukan untuk approval", approve: "PAY disetujui", reject: "PAY ditolak", "mark-paid": "PAY ditandai dibayar & jurnal diposting", cancel: "PAY dibatalkan",
+        cancellation: "Pembatalan diajukan. Menunggu disahkan orang lain", "cancellation/withdraw": "Pengajuan pembatalan ditarik",
+        "cancellation/approve": "Pembatalan disahkan, jurnal pembayaran dibalik", "cancellation/reject": "Pengajuan pembatalan ditolak" }[action] || "Berhasil");
       await load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || `Gagal ${action}`);
@@ -92,14 +96,38 @@ export default function PaymentDetail() {
   const canSubmit = doc.status === "draft" && mayManage;
   const canMarkPaid = doc.status === "approved" && mayPay;
   const canCancel = mayManage && ["draft", "submitted", "awaiting_approval", "approved"].includes(doc.status);
-  const hasActions = canSubmit || (pending && (decision.canReject || decision.canApprove)) || canMarkPaid || canCancel;
+  const cancelAsked = doc.status === "paid" && doc.cancellation_status === "submitted";      // M-467
+  const mayAskCancel = mayManage || mayPay;                             // = guard ajukan pembatalan
+  const canAskCancel = doc.status === "paid" && !cancelAsked && mayAskCancel;
+  const cancelViewer = cancelAsked ? doc.cancellation_viewer : null;
+  const ownRequest = cancelAsked && mayAskCancel && doc.cancellation_requested_by === user?.id;
+  const cancelDecision = viewerDecision(cancelViewer);
+  const hasActions = canAskCancel || ownRequest || cancelDecision.canApprove || cancelDecision.canReject || canSubmit || (pending && (decision.canReject || decision.canApprove)) || canMarkPaid || canCancel;
 
   async function approve() {
     const ok = await confirmApprove({
       label: "Payment", title: doc.doc_no, party: doc.payee_name || doc.payee_text, amount: Number(doc.amount || 0),
       step: st.has_workflow ? decision.stepLabel : null, nextStep: decision.nextStepLabel, warning: decision.warning,
+      funds: doc.funds,
     });
-    if (ok) await doAction("approve", { note: "" });
+    if (ok) await doAction("approve", withReason(ok, { note: "" }));
+  }
+
+  async function askCancel() {
+    const reason = await promptDialog({ title: `Ajukan pembatalan ${doc.doc_no}?`, label: "Alasan pembatalan", required: true, multiline: true,
+      placeholder: "mis. transfer gagal, salah vendor", confirmText: "Ajukan pembatalan", testId: "pay-cancellation-ask-dialog",
+      description: `Payment tetap berstatus dibayar sampai disahkan orang lain yang berhak menyetujui Payment. Sesudah disahkan: ${CANCEL_PAYMENT_EFFECT}` });
+    if (reason) await doAction("cancellation", { reason });
+  }
+  async function confirmCancel() {
+    if (await confirmApprove({ label: "pembatalan", title: doc.doc_no, party: doc.payee_name || doc.payee_text, amount: Number(doc.amount || 0),
+      requester: doc.cancellation_requested_by_name, summary: `Alasan dibatalkan: ${doc.cancellation_reason}`, effect: CANCEL_PAYMENT_EFFECT,
+      action: "Sahkan pembatalan" })) await doAction("cancellation/approve");
+  }
+  async function refuseCancel() {
+    const reason = await promptDialog({ title: `Tolak pembatalan ${doc.doc_no}?`, label: "Alasan penolakan", required: true, multiline: true,
+      confirmText: "Tolak", description: "Payment tetap berstatus dibayar.", testId: "pay-cancellation-reject-dialog" });
+    if (reason) await doAction("cancellation/reject", { reason });
   }
 
   return (
@@ -113,7 +141,12 @@ export default function PaymentDetail() {
           title={<span data-testid="pay-doc-no">{doc.doc_no}</span>}
           subtitle={<span data-testid="pay-meta">{doc.description || `Payment ke ${doc.payee_name || doc.payee_text || "-"}`}</span>}
           actions={hasActions ? (
-            <div className="flex items-center gap-2" data-testid="pay-actions-card">
+            <div className="flex flex-wrap items-center gap-2" data-testid="pay-actions-card">
+              {canAskCancel && <Button disabled={acting} variant="outline" onClick={askCancel} data-testid="pay-cancellation-ask">Ajukan pembatalan</Button>}
+              {ownRequest && <Button disabled={acting} variant="ghost" onClick={() => doAction("cancellation/withdraw")} data-testid="pay-cancellation-withdraw">Tarik pengajuan</Button>}
+              {cancelAsked && !ownRequest && <ApprovalButtons viewer={cancelViewer} busy={acting} onApprove={confirmCancel} onReject={refuseCancel}
+                approveLabel="Sahkan pembatalan" prefix="pay-cancellation" />}
+              {ownRequest && cancelDecision.canApprove && <Button disabled={acting} onClick={confirmCancel} data-testid="pay-cancellation-approve">Sahkan pembatalan</Button>}
               {canCancel && <Button disabled={acting} variant="ghost" onClick={() => setShowCancel(true)} data-testid="pay-cancel">Batalkan</Button>}
               {canSubmit && <Button disabled={acting} onClick={() => doAction("submit")} data-testid="pay-submit">Ajukan approval</Button>}
               {pending && <ApprovalButtons viewer={st.viewer} busy={acting} onApprove={approve} onReject={() => setShowReject(true)}
@@ -147,12 +180,39 @@ export default function PaymentDetail() {
             {doc.journal_entry_id && canOpenPath(user, `/finance/journals/${doc.journal_entry_id}`) && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.reconciled_at && <Row label="Direkonsiliasi" value={`✓ ${fmtDateTime(doc.reconciled_at)}`} />}
             {doc.notes && <Row label="Catatan" value={doc.notes} />}
+            {(doc.low_funds_notes || []).map((n) => <Row key={n.at} label="Saldo kurang" value={`Dilanjutkan ${n.by_name}: ${n.reason}`} />)}
           </div>
 
+          {cancelAsked && (
+            <div className="glass-card p-4 border-amber-500/30 bg-amber-500/5" data-testid="pay-cancellation-pending">
+              <div className="text-sm font-semibold text-amber-800 dark:text-amber-400">Pembatalan menunggu disahkan</div>
+              <div className="text-sm mt-1 break-words">{doc.cancellation_reason}</div>
+              <div className="text-xs text-muted-foreground mt-1">
+                Diajukan {doc.cancellation_requested_by_name || "pengguna"}, {fmtDateTime(doc.cancellation_requested_at)}.{" "}
+                {cancelDecision.canApprove ? "Anda berwenang mengesahkannya." : "Menunggu orang lain yang berhak menyetujui Payment."}
+              </div>
+            </div>
+          )}
+          {doc.status === "paid" && doc.cancellation_status === "rejected" && (
+            <div className="glass-card p-4" data-testid="pay-cancellation-rejected">
+              <div className="text-sm font-semibold">Pengajuan pembatalan ditolak</div>
+              <div className="text-sm mt-1 break-words">{doc.cancellation_note}</div>
+              <div className="text-xs text-muted-foreground mt-1">{doc.cancellation_decided_by_name}, {fmtDateTime(doc.cancellation_decided_at)}. Payment tetap dibayar.</div>
+            </div>
+          )}
           {doc.cancelled_at && (
             <div className="glass-card p-4 border-red-500/30 bg-red-500/5" data-testid="pay-cancelled-banner">
               <div className="text-sm font-semibold text-red-700 dark:text-red-400">Dibatalkan</div>
               <div className="text-xs mt-1">{doc.cancelled_reason}</div>
+              {doc.cancellation_status === "approved" && (
+                <div className="text-xs text-muted-foreground mt-1" data-testid="pay-cancellation-done">
+                  Sudah dibayar lalu dibatalkan. Diajukan {doc.cancellation_requested_by_name || "pengguna"}, disahkan {doc.cancellation_decided_by_name || "pengguna"} {fmtDateTime(doc.cancellation_decided_at)}.{" "}
+                  {doc.cancellation_je_id && canOpenPath(user, `/finance/journals/${doc.cancellation_je_id}`) && (
+                    <Link className="text-primary hover:underline" to={`/finance/journals/${doc.cancellation_je_id}`} data-testid="pay-cancellation-je">Jurnal pembalik {doc.cancellation_je_no}</Link>
+                  )}
+                </div>
+              )}
+              {doc.cancellation_tax_note && <div className="text-xs mt-1 text-amber-800 dark:text-amber-400">{doc.cancellation_tax_note}.</div>}
             </div>
           )}
           {doc.status === "rejected" && (
@@ -172,6 +232,7 @@ export default function PaymentDetail() {
               <div className="text-xs text-muted-foreground" data-testid="pay-no-workflow">Tidak ada workflow approval untuk tier ini — cukup satu langkah.</div>
             )}
             {pending && <ApprovalNote viewer={st.viewer} id="pay-approval-note" testId="pay-approval-step-info" />}
+            {doc.funds?.short && <p className="mt-3 text-xs text-amber-800 dark:text-amber-400" data-testid="pay-low-funds">{doc.funds.message}</p>}
             {st.tier && (
               <div className="mt-3 text-xs text-muted-foreground" data-testid="pay-tier-info">
                 Tier: <span className="font-semibold">{st.tier.label}</span>
@@ -214,6 +275,9 @@ export default function PaymentDetail() {
               <SimpleSelect ariaLabel="Bank Account (dari)" value={payForm.bank_account_id} onValueChange={v => setPayForm(f => ({ ...f, bank_account_id: v }))} className="glass-input mt-1 w-full" testId="pay-paybank" placeholder="Pilih..."
                 options={[{ value: "", label: "Pilih..." }, ...banks.map(b => ({ value: b.id, label: `${b.bank} ${b.account_number} — ${b.name}` }))]} />
             </div>
+            {doc.funds?.short && doc.funds.account_id === payForm.bank_account_id && (
+              <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="pay-paid-low-funds">{doc.funds.message} Alasan akan diminta.</p>
+            )}
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowPay(false)} data-testid="pay-paid-cancel">Batal</Button>
             <Button disabled={!payForm.payment_date || !payForm.bank_account_id || acting || payPeriodLocked} onClick={async () => { await doAction("mark-paid", payForm); setShowPay(false); }} data-testid="pay-paid-confirm">Tandai dibayar & posting jurnal</Button>

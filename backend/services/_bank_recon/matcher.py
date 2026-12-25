@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.enums import PayCancelStatus
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL
 
@@ -89,13 +90,16 @@ async def _build_candidates(
     d_to = (datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=7)).strftime("%Y-%m-%d")
 
     # ── 1. Payment Requests ────────────────────────────────────────────────
-    q: dict = {"deleted_at": None, "status": "paid", "payment_date": {"$gte": d_from, "$lte": d_to}}
+    # M-467: Payment yang dibatalkan setelah dibayar tidak ditawarkan sendiri, tetapi transfer payment run-nya tetap ada
+    q: dict = {"deleted_at": None, "payment_date": {"$gte": d_from, "$lte": d_to}, "$or": [
+        {"status": "paid"}, {"status": "cancelled", "cancellation_status": PayCancelStatus.APPROVED}]}
     if bank_account_id:
         q["bank_account_id"] = bank_account_id
     vendors: dict = {}
     async for v in db.vendors.find({}):
         vendors[v["id"]] = v
     cands: list[dict] = []
+    pays: dict[str, dict] = {}
     pay_je_ids: set[str] = set()
     async for p in db.payment_requests.find(q).sort("payment_date", 1):
         if p.get("journal_entry_id"):
@@ -105,7 +109,7 @@ async def _build_candidates(
             payee_name = vendors.get(p["payee_id"], {}).get("name")
         elif p.get("payee_text"):
             payee_name = p["payee_text"]
-        cands.append({
+        pays[p["id"]] = {
             "target_type": "payment_request", "target_id": p["id"],
             "doc_no": p.get("doc_no"), "reference": p.get("payment_ref"),
             # outflow, NET of withholding (bank only moves amount − wh_amount)
@@ -113,11 +117,12 @@ async def _build_candidates(
             "amount": cents_to_float(pay_outflow_sen(p)),
             "payee_name": payee_name, "description": p.get("description"),
             "reconciled": bool(p.get("reconciled_at")),
-        })
+        }
+        if p["status"] == "paid":
+            cands.append(pays[p["id"]])
 
     # ── 2. Payment run yang dibayar bank dengan satu transfer ──────────────
     from services._finance.payment_runs import bank_transfers
-    pays = {c["target_id"]: c for c in cands}
     for run in await bank_transfers(bank_account_id=bank_account_id, date_from=d_from, date_to=d_to):
         members = list(dict.fromkeys(run["pay_ids"]))
         if len(members) < 2 or not all(m in pays for m in members):

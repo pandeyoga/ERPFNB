@@ -53,6 +53,7 @@ const STATUS = {
   posted: ["Posted", "success"],
   exported: ["Exported", "info"],   // Faktur Pajak sudah diekspor ke Coretax, menunggu NSFP
   paying: ["Proses Bayar", "info"],
+  cancelling: ["Proses Batal", "info"],
   paid: ["Dibayar", "success"],
   settled: ["Lunas", "success"],
   repaying: ["Cicilan Berjalan", "info"],

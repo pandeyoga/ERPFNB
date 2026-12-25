@@ -26,6 +26,9 @@ import RowActions from "@/components/shared/RowActions";
 import AdjustmentForm from "./AdjustmentForm";
 import { adjustmentSummary, reasonLabel, signedQty } from "./adjustmentTypes";
 
+// Catatan bahan terbuang dari toko (M-194) punya route & penyetuju sendiri: satu orang kedua, tanpa tahapan approval
+const actionPath = (a) => `/inventory/${a.waste_report ? "waste" : "adjustments"}/${a.id}`;
+
 /** `embedded` = dirender sebagai tab di Stock Movements hub (tanpa <h1> sendiri). */
 export default function AdjustmentList({ embedded = false }) {
   const { can } = useAuth();
@@ -59,7 +62,7 @@ export default function AdjustmentList({ embedded = false }) {
       effect: `${adjustmentSummary(a)}.${d.nextStepLabel ? "" : " Stok & jurnal langsung diperbarui."}`, warning: d.warning,
     }))) return;
     try {
-      await api.post(`/inventory/adjustments/${a.id}/approve`, { note: "approved" });
+      await api.post(`${actionPath(a)}/approve`, { note: "approved" });
       toast.success("Adjustment disetujui"); refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menyetujui adjustment"); }
   }
@@ -90,7 +93,7 @@ export default function AdjustmentList({ embedded = false }) {
     });
     if (reason == null) return;
     try {
-      await api.post(`/inventory/adjustments/${a.id}/reject`, { reason: reason.trim() });
+      await api.post(`${actionPath(a)}/reject`, { reason: reason.trim() });
       toast.success("Adjustment ditolak");
       refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menolak adjustment"); }
@@ -162,7 +165,7 @@ export default function AdjustmentList({ embedded = false }) {
                   </AsyncButton>
                 ) : approveBlockedNote(a.viewer, `adj-approve-blocked-${a.id}`)}
                 items={[
-                  { label: "Lihat status approval", icon: Eye, onSelect: () => openState(a), testId: `adj-state-${a.id}` },
+                  { label: "Lihat status approval", icon: Eye, hidden: !!a.waste_report, onSelect: () => openState(a), testId: `adj-state-${a.id}` },
                   { label: "Tolak", icon: XCircle, destructive: true, hidden: !canReject, onSelect: () => reject(a), testId: `adj-reject-${a.id}` },
                 ]}
               />

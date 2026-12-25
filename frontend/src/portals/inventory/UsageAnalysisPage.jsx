@@ -1,7 +1,8 @@
 /** /inventory/usage — Agen Inventory: pemakaian bahan teoretis (penjualan × resep) vs aktual, waste, dan saran transfer
  * antar toko (stok berlebih → di bawah par). Backend: /api/ai/inventory/usage-variance | waste | transfer-suggestions. */
 import { useCallback, useEffect, useState } from "react";
-import { PackageSearch, Bot, ArrowRightLeft } from "lucide-react";
+import { Link } from "react-router-dom";
+import { PackageSearch, Bot, ArrowRightLeft, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,14 +15,16 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp, isoDateJakarta } from "@/lib/format";
 
+const WASTE = "/outlet/inventory/waste";
 const TABS = [{ value: "usage", label: "Teoretis vs aktual" }, { value: "waste", label: "Waste" }, { value: "transfer", label: "Saran transfer" }];
 const PILL = { wajar: ["confirmed", "Wajar"], lebih_boros: ["rejected", "Lebih boros"], lebih_hemat: ["submitted", "Lebih hemat"], tanpa_resep: ["draft", "Tanpa resep"] };
 const num = (v) => (v == null ? "—" : Number(v).toLocaleString("id-ID", { maximumFractionDigits: 3 }));
 
 export default function UsageAnalysisPage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [tab, setTab] = useState("usage");
   const [days, setDays] = useState("30");
   const [data, setData] = useState(null);
@@ -52,7 +55,16 @@ export default function UsageAnalysisPage() {
   return (
     <div className="space-y-3 md:space-y-4" data-testid="inventory-usage-page">
       <PageHeader icon={PackageSearch} title="Pemakaian & Waste" subtitle="Pemakaian bahan menurut resep vs kenyataan, waste, dan transfer antar toko"
-        actions={can("ai.agent.use") ? <Button variant="outline" onClick={askAI}><Bot /> Analisis AI</Button> : null} />
+        actions={<>
+          {can("ai.agent.use") && <Button variant="outline" onClick={askAI}><Bot /> Analisis AI</Button>}
+          {canOpenPath(user, WASTE) && (
+            <Button asChild variant={can("outlet.waste.create") ? "default" : "outline"}>
+              <Link to={can("outlet.waste.create") ? `${WASTE}?new=1` : WASTE} data-testid="usage-waste-new">
+                <Trash2 /> {can("outlet.waste.create") ? "Catat bahan terbuang" : "Lihat bahan terbuang"}
+              </Link>
+            </Button>
+          )}
+        </>} />
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedFilter value={tab} onChange={setTab} options={TABS} ariaLabel="Analisis" testId="usage-tabs" />
         {tab !== "transfer" && (
@@ -101,7 +113,7 @@ export default function UsageAnalysisPage() {
                 { key: "kali", label: "Kejadian", numeric: true, hideOnMobile: true },
                 { key: "nilai", label: "Nilai", numeric: true, render: (r) => fmtRp(r.nilai) },
               ]}
-              empty={<EmptyState icon={PackageSearch} title="Tidak ada waste tercatat" description="Catat waste lewat penyesuaian stok (jenis wastage)." />} />
+              empty={<EmptyState icon={PackageSearch} title="Tidak ada waste tercatat" description="Staf toko mencatatnya di Bahan Terbuang; muncul di sini setelah disahkan." />} />
           </Card>
         </>
       )}

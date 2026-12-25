@@ -41,6 +41,10 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/finance/payments/{pay_id}/reject", "ap"),
     ("POST", "/api/finance/payments/{pay_id}/mark-paid", "ap"),
     ("POST", "/api/finance/payments/{pay_id}/cancel", "ap"),
+    ("POST", "/api/finance/payments/{pay_id}/cancellation", "ap"),
+    ("POST", "/api/finance/payments/{pay_id}/cancellation/withdraw", "ap"),
+    ("POST", "/api/finance/payments/{pay_id}/cancellation/approve", "ap"),
+    ("POST", "/api/finance/payments/{pay_id}/cancellation/reject", "ap"),
     ("POST", "/api/finance/payment-runs", "ap"),
     ("PATCH", "/api/finance/payment-runs/{run_id}", "ap"),
     ("POST", "/api/finance/payment-runs/{run_id}/confirm", "ap"),
@@ -79,6 +83,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/outlet/urgent-purchases/{id_}/reject", "petty_cash"),
     # ── penjualan → jurnal ──
     ("POST", "/api/outlet/daily-sales/{id_}/validate", "sales"),
+    ("POST", "/api/outlet/daily-sales/{id_}/reopen", "sales"),
     ("POST", "/api/imports/{batch_id}/commit", "sales"),
     ("POST", "/api/imports/{batch_id}/rollback", "sales"),
     # ── payroll, kasbon, reimbursement, service charge, insentif ──
@@ -119,8 +124,14 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/inventory/transfers/{id_}/send", "inventory"),
     ("POST", "/api/inventory/transfers/{id_}/receive", "inventory"),
     ("POST", "/api/inventory/transfers/{id_}/cancel", "inventory"),
+    ("POST", "/api/inventory/transfers/{id_}/shortage/approve", "inventory"),
+    ("POST", "/api/inventory/transfers/{id_}/shortage/fix", "inventory"),
     ("POST", "/api/inventory/adjustments", "inventory"),
     ("POST", "/api/inventory/adjustments/{id_}/approve", "inventory"),
+    ("POST", "/api/inventory/waste", "inventory"),
+    ("POST", "/api/inventory/waste/{id_}/approve", "inventory"),
+    ("POST", "/api/inventory/opname/{id_}/submit", "inventory"),
+    ("POST", "/api/inventory/opname/{id_}/approve", "inventory"),
     # ── reservasi: DP = kewajiban ──
     ("POST", "/api/reservations", "reservation"),
     ("PUT", "/api/reservations/{reservation_id}", "reservation"),
@@ -216,6 +227,7 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/approvals/delegations"): _CFG,
     ("DELETE", "/api/approvals/delegations/{delegation_id}"): _CFG,
     ("POST", "/api/inventory/adjustments/{id_}/reject"): _STATE,
+    ("POST", "/api/inventory/transfers/{id_}/shortage/reject"): "tolak barang kurang (belum ada yang dibukukan), " + _STATE,
 }
 
 _PARAM = re.compile(r"\{[^}/]+\}")

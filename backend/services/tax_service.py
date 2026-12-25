@@ -264,6 +264,19 @@ async def discard_withholding(wh_id: str) -> None:
     await get_db().withholding_transactions.delete_one({"id": wh_id, "provisional": True})
 
 
+async def cancel_withholding(source_type: str, source_id: str, *, user: dict, reason: str) -> list[dict]:
+    """M-467: pembayarannya dibatalkan → bukti potongnya ikut batal: keluar dari daftar, rekap, dan e-Bupot; catatannya
+    tetap tersimpan. → catatan yang dibatalkan (`bupot_ref` terisi = nomornya sudah pernah diekspor)."""
+    from core.clock import now_iso
+    rows = await get_withholding_by_source(source_type, source_id)
+    now = now_iso()
+    await get_db().withholding_transactions.update_many(
+        {"id": {"$in": [r["id"] for r in rows]}, "deleted_at": None},
+        {"$set": {"status": "cancelled", "deleted_at": now, "cancelled_at": now, "cancelled_by": user["id"],
+                  "cancelled_reason": reason, "updated_at": now}})
+    return rows
+
+
 async def list_withholding(
     *,
     period: Optional[str] = None,

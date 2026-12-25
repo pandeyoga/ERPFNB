@@ -25,6 +25,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "outlet.bdo.create", "category": "Outlet", "label": "BDO request"},
     {"code": "outlet.daily_close.execute", "category": "Outlet", "label": "Daily close"},
     {"code": "outlet.opname.execute", "category": "Outlet", "label": "Stock opname"},
+    # M-194 (keputusan pemilik 2026-12-25): bahan terbuang dicatat semua staf toko, disahkan orang lain
+    {"code": "outlet.waste.create", "category": "Outlet", "label": "Report store waste"},
+    {"code": "outlet.waste.approve", "category": "Outlet", "label": "Approve store waste"},
 
     # Procurement
     {"code": "procurement.pr.read", "category": "Procurement", "label": "Read PR"},
@@ -38,6 +41,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "procurement.po.cancel", "category": "Procurement", "label": "Cancel PO"},
     {"code": "procurement.gr.create", "category": "Procurement", "label": "Create GR"},
     {"code": "procurement.gr.post", "category": "Procurement", "label": "Post GR"},
+    # M-160: penerima barang di lokasi — hanya dari PO toko/gudang dalam lingkupnya, tanpa izin baca PO
+    {"code": "procurement.gr.receive", "category": "Procurement", "label": "Receive PO goods at own location"},
     # P1-17 (audit 2026-12-12): batalkan GR terposting & setujui selisih three-way match (harga invoice vs PO)
     {"code": "procurement.gr.reverse", "category": "Procurement", "label": "Reverse GR"},
     {"code": "procurement.gr.match_approve", "category": "Procurement", "label": "Approve GR price variance"},
@@ -50,6 +55,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "inventory.transfer.create", "category": "Inventory", "label": "Create transfer"},
     {"code": "inventory.transfer.send", "category": "Inventory", "label": "Send transfer"},
     {"code": "inventory.transfer.receive", "category": "Inventory", "label": "Receive transfer"},
+    # M-197 (keputusan pemilik 2026-12-25): barang kurang di jalan di atas batas
+    {"code": "inventory.transfer.approve_loss", "category": "Inventory", "label": "Approve transfer shortage"},
     {"code": "inventory.adjustment.create", "category": "Inventory", "label": "Create adjustment"},
     {"code": "inventory.adjustment.approve", "category": "Inventory", "label": "Approve adjustment"},
     {"code": "inventory.opname.start", "category": "Inventory", "label": "Start opname"},
@@ -60,6 +67,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Finance
     {"code": "finance.sales.validate", "category": "Finance", "label": "Validate sales"},
     {"code": "finance.sales.request_fix", "category": "Finance", "label": "Request fix"},
+    {"code": "finance.sales.reopen", "category": "Finance", "label": "Reopen validated sales"},      # M-462
     {"code": "finance.ap.read", "category": "Finance", "label": "Read AP"},
     {"code": "finance.payment.create", "category": "Finance", "label": "Create payment"},
     {"code": "finance.payment.approve", "category": "Finance", "label": "Approve payment"},
