@@ -1058,8 +1058,9 @@ def _variance_fields(gain: int, loss: int) -> dict:
 
 async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[str] = ()) -> dict:
     """Ajukan hitungan. Nilai mutlak selisih sampai batas (`opname_approval_idr`) langsung dibukukan; di atasnya menunggu
-    disahkan manajer gudang dan stok belum berubah (M-187). `confirmed_item_ids` = barang berselisih besar yang sudah
-    dipastikan benar (M-189)."""
+    disahkan manajer gudang (cadangan: keuangan) dan stok belum berubah (M-187). `confirmed_item_ids` = barang berselisih
+    besar yang sudah dipastikan benar (M-189). Tanpa satu pun barang terhitung → ditolak: bulan itu tidak boleh tampak sudah
+    diopname. Barang yang belum dihitung dianggap sama dengan catatan (stoknya tidak berubah)."""
     db = get_db()
     confirmed = set(confirmed_item_ids)
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
@@ -1070,6 +1071,9 @@ async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[st
     await opname_approval.assert_period_open(sess, "submit stock opname")
     limit = await opname_approval.limit_idr(sess["outlet_id"])
     counted_ids = [ln["item_id"] for ln in sess["lines"] if ln.get("counted_qty") is not None]
+    if not counted_ids:
+        raise ValidationError("Belum ada barang yang dihitung. Isi jumlah fisik minimal satu barang, lalu ajukan lagi. "
+                              "Sesi yang salah dibuka bisa dibatalkan.", code="OPNAME_NOT_COUNTED")
     async with stock_lock(db, sess["outlet_id"], counted_ids):
         done: dict = {}
         async with claimed("opname_sessions", id_, "in_progress", "submitting", OpnameStatus.POSTED, done_fields=done,

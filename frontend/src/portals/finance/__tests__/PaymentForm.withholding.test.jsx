@@ -146,7 +146,7 @@ test("template berkode lama: peringatan tampil; item diperbaiki dengan memilih j
   expect(await screen.findByTestId("item-form-wh-subtype-old")).toHaveTextContent("konstruksi_kecil");
   expect(screen.getByTestId("item-form-save")).toBeDisabled();
   set("item-form-wh-subtype", "konstruksi_sbu_kecil");
-  expect(screen.getByTestId("item-form-wh-rate")).toHaveValue(1.75);
+  expect(screen.getByTestId("item-form-wh-rate")).toHaveValue("1,75");
   set("item-form-outlet", "o1");                                         // item lama belum bertoko → ditanyakan (M-018)
   fireEvent.click(screen.getByTestId("item-form-save"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));

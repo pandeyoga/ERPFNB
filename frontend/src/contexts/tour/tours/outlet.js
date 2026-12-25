@@ -398,7 +398,7 @@ const outletStockCheckTour = {
     {
       target: "[data-testid='stock-check-opname']",
       title: "Mulai Opname",
-      content: "Klik untuk memulai **stok opname**. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
+      content: "Klik untuk memulai **stok opname**. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang atau keuangan dulu.",
       placement: "left",
       variant: "tip",
     },

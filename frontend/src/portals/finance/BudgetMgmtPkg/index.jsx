@@ -8,6 +8,7 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -468,8 +469,8 @@ export default function BudgetManagement({ embedded = false }) {
                       ) },
                     { key: "amount", label: "Jumlah (Rp)", numeric: true,
                       render: (line) => (
-                        <Input type="number" aria-label={`Jumlah ${line.coa_code}`} className="text-right tabular-nums h-8 w-32" value={line.amount}
-                          onChange={e => updateLine(line._idx, "amount", parseFloat(e.target.value) || 0)}
+                        <MoneyInput aria-label={`Jumlah ${line.coa_code}`} className="text-right tabular-nums h-8 w-32" value={line.amount}
+                          onValueChange={(v) => updateLine(line._idx, "amount", parseFloat(v) || 0)}
                           data-testid={`line-amount-${line._idx}`} />
                       ) },
                   ]}

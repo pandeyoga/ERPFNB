@@ -14,6 +14,7 @@ import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import PageHeader from "@/components/shared/PageHeader";
@@ -118,13 +119,13 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="cb-t-amount">Nominal (Rp)</Label>
-              <Input id="cb-t-amount" type="number" min="0" inputMode="numeric" value={form.amount}
-                onChange={(e) => set("amount")(e.target.value)} data-testid="cb-transfer-amount" />
+              <MoneyInput id="cb-t-amount" value={form.amount}
+                onValueChange={set("amount")} data-testid="cb-transfer-amount" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="cb-t-fee">Biaya Transfer</Label>
-              <Input id="cb-t-fee" type="number" min="0" inputMode="numeric" value={form.fee}
-                onChange={(e) => set("fee")(e.target.value)} data-testid="cb-transfer-fee" />
+              <MoneyInput id="cb-t-fee" value={form.fee}
+                onValueChange={set("fee")} data-testid="cb-transfer-fee" />
             </div>
             <div className="space-y-1.5 col-span-2 sm:col-span-1">
               <Label htmlFor="cb-t-date">Tanggal</Label>

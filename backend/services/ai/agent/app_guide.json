@@ -1877,7 +1877,7 @@
      "title": "Item Menipis"
     },
     {
-     "content": "Klik untuk memulai stok opname. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
+     "content": "Klik untuk memulai stok opname. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang atau keuangan dulu.",
      "title": "Mulai Opname"
     }
    ]
@@ -3761,7 +3761,7 @@
    "name": "Stock Opname — Hitung Stok Fisik",
    "steps": [
     {
-     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang.",
+     "content": "Stock count fisik untuk verifikasi stok sistem vs aktual. Selisih kecil langsung dibukukan; selisih di atas batas menunggu disahkan manajer gudang atau keuangan.",
      "title": "Stock Opname"
     },
     {
@@ -3769,7 +3769,7 @@
      "title": "Buat Sesi Opname Baru"
     },
     {
-     "content": "Status sesi:\n\n• Dalam Proses — hasil hitung masih bisa diisi\n• Menunggu Approval — selisih di atas batas, stok belum berubah sampai manajer gudang mengesahkan\n• Posted — stok sudah disesuaikan",
+     "content": "Status sesi:\n\n• Dalam Proses — hasil hitung masih bisa diisi\n• Menunggu Approval — selisih di atas batas, stok belum berubah sampai manajer gudang atau keuangan mengesahkan\n• Posted — stok sudah disesuaikan",
      "title": "Daftar Sesi Opname"
     },
     {

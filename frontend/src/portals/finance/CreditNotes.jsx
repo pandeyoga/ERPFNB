@@ -16,6 +16,7 @@ import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import PageHeader from "@/components/shared/PageHeader";
@@ -171,9 +172,9 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
                   <span className="truncate">
                     {l.item_name} <span className="text-xs text-muted-foreground">· maks {l.returnable} {l.unit} @ {fmtRp(l.unit_cost)}</span>
                   </span>
-                  <Input type="number" min="0" max={l.returnable} step="any" inputMode="decimal"
+                  <QtyInput
                     value={form.qty[l.line_index] ?? ""} disabled={!(l.returnable > 0)}
-                    onChange={(e) => setForm((f) => ({ ...f, qty: { ...f.qty, [l.line_index]: e.target.value } }))}
+                    onValueChange={(v) => setForm((f) => ({ ...f, qty: { ...f.qty, [l.line_index]: v } }))}
                     className="text-right tabular-nums" aria-label={`Qty retur ${l.item_name}`}
                     data-testid={`${tid}-qty-${l.line_index}`} />
                 </div>
@@ -197,9 +198,9 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
             )}
             <div className="space-y-1.5">
               <Label htmlFor={`${tid}-amount`}>Nominal (termasuk pajak)</Label>
-              <Input id={`${tid}-amount`} type="number" min="0" inputMode="numeric" className="text-right tabular-nums"
+              <MoneyInput id={`${tid}-amount`} className="text-right tabular-nums"
                 value={hasReturn ? String(total) : form.amount} disabled={hasReturn}
-                onChange={(e) => set("amount")(e.target.value)} data-testid={`${tid}-amount`} />
+                onValueChange={set("amount")} data-testid={`${tid}-amount`} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor={`${tid}-date`}>Tanggal</Label>
@@ -220,8 +221,8 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
             {kind === "sales_refund" && !form.source_id && (
               <div className="space-y-1.5">
                 <Label htmlFor={`${tid}-tax`}>Pajak termasuk (PB1)</Label>
-                <Input id={`${tid}-tax`} type="number" min="0" inputMode="numeric" className="text-right tabular-nums"
-                  value={form.tax_amount} onChange={(e) => set("tax_amount")(e.target.value)} data-testid={`${tid}-tax`} />
+                <MoneyInput id={`${tid}-tax`} className="text-right tabular-nums"
+                  value={form.tax_amount} onValueChange={set("tax_amount")} data-testid={`${tid}-tax`} />
               </div>
             )}
           </div>

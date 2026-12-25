@@ -8,6 +8,7 @@ import { ArrowLeft, Save, Plus, Trash2, PackageOpen } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import PageHeader from "@/components/shared/PageHeader";
@@ -165,6 +166,8 @@ export default function GRForm({ receivingPath }) {
     if (lines.length === 0) {
       toast.error(form.po_id ? "Isi qty diterima minimal untuk satu barang yang datang" : "Tambah minimal satu item"); return;
     }
+    const minus = form.lines.findIndex(l => Number(l.qty_received) < 0 || Number(l.qty_rejected) < 0);
+    if (minus >= 0) { toast.error(`Baris ${minus + 1}: jumlah tidak boleh minus`); return; }
     const incomplete = lines.findIndex(l => !l.item_name || !arrived(l));
     if (incomplete >= 0) { toast.error(`Lengkapi nama item dan qty diterima di baris ${incomplete + 1}`); return; }
     const noReason = lines.find(l => Number(l.qty_rejected) > 0 && !l.reject_reason);
@@ -357,9 +360,9 @@ export default function GRForm({ receivingPath }) {
                 const variance = Number(ln.qty_remaining ?? ln.qty_ordered ?? 0) - Number(ln.qty_received || 0);
                 return (
                   <div className="flex flex-col items-end gap-0.5">
-                    <Input type="number" inputMode="decimal" min="0" value={ln.qty_received}
+                    <QtyInput value={ln.qty_received}
                       aria-label={`Qty diterima baris ${ln._idx + 1}`}
-                      onChange={e => setLine(ln._idx, "qty_received", e.target.value)}
+                      onValueChange={(v) => setLine(ln._idx, "qty_received", v)}
                       className={`glass-input h-9 text-right tabular-nums w-24 ${variance !== 0 ? "ring-1 ring-amber-500/50" : ""}`}
                       data-testid={`gr-line-qty-${ln._idx}`} />
                     {fromPO && !arrived(ln) && (
@@ -382,9 +385,9 @@ export default function GRForm({ receivingPath }) {
                 const off = Math.abs(diff) >= 0.5;
                 return (
                   <div className="flex flex-col items-end gap-0.5">
-                    <Input type="number" inputMode="decimal" min="0" value={ln.unit_cost}
+                    <MoneyInput value={ln.unit_cost}
                       aria-label={`Harga satuan baris ${ln._idx + 1}`}
-                      onChange={e => setLine(ln._idx, "unit_cost", e.target.value)}
+                      onValueChange={(v) => setLine(ln._idx, "unit_cost", v)}
                       className={`glass-input h-9 text-right tabular-nums w-32 ${off ? "ring-1 ring-amber-500/60" : ""}`} data-testid={`gr-line-cost-${ln._idx}`} />
                     {off && (
                       <span className="text-xs text-amber-800 dark:text-amber-400 whitespace-nowrap" data-testid={`gr-line-price-diff-${ln._idx}`}

@@ -12,6 +12,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import DataTable from "@/components/shared/DataTable";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import PageHeader from "@/components/shared/PageHeader";
@@ -427,8 +428,8 @@ export default function FixedAssetDetail() {
           <div className="space-y-4 py-2">
             <div className="space-y-2">
               <Label htmlFor="fair-value-input">Nilai Wajar Baru (Rp) <span className="text-destructive">*</span></Label>
-              <Input id="fair-value-input" type="number" placeholder="0" value={revalueForm.new_fair_value}
-                onChange={e => setRevalueForm(f => ({ ...f, new_fair_value: parseFloat(e.target.value) || 0 }))}
+              <MoneyInput id="fair-value-input" placeholder="0" value={revalueForm.new_fair_value}
+                onValueChange={(v) => setRevalueForm(f => ({ ...f, new_fair_value: parseFloat(v) || 0 }))}
                 data-testid="fair-value-input" />
             </div>
             <div className="space-y-2">
@@ -473,8 +474,8 @@ export default function FixedAssetDetail() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="disposal-proceeds-input">Hasil Penjualan (Rp)</Label>
-              <Input id="disposal-proceeds-input" type="number" placeholder="0 jika tidak ada" value={disposeForm.disposal_proceeds}
-                onChange={e => setDisposeForm(f => ({ ...f, disposal_proceeds: parseFloat(e.target.value) || 0 }))}
+              <MoneyInput id="disposal-proceeds-input" placeholder="0 jika tidak ada" value={disposeForm.disposal_proceeds}
+                onValueChange={(v) => setDisposeForm(f => ({ ...f, disposal_proceeds: parseFloat(v) || 0 }))}
                 data-testid="disposal-proceeds-input" />
             </div>
             {disposeForm.disposal_proceeds > 0 && (

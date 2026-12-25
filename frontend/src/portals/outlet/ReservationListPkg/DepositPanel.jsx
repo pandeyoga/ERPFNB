@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
@@ -184,9 +185,9 @@ function DepositPanel({ reservation, onUpdated }) {
             {refunding && (canPartialRefund ? (
               <div className="space-y-1">
                 <Label htmlFor="dp-refund-amount" className="text-xs md:text-sm font-medium">Nominal dikembalikan (Rp)</Label>
-                <Input id="dp-refund-amount" type="number" inputMode="decimal" min="0" step="0.01"
-                  max={heldSen / 100} value={refundAmount}
-                  onChange={e => setRefundAmount(e.target.value)} data-testid="dp-refund-amount-input" />
+                <MoneyInput id="dp-refund-amount"
+                  value={refundAmount}
+                  onValueChange={setRefundAmount} data-testid="dp-refund-amount-input" />
                 {!refundValid ? (
                   <p className="text-xs text-red-700 dark:text-red-400" data-testid="dp-refund-amount-error">
                     Nominal harus lebih dari 0 dan tidak melebihi DP {fmtRp(heldSen / 100, { decimals: 2 })}.
@@ -207,8 +208,8 @@ function DepositPanel({ reservation, onUpdated }) {
             ))}
             <div className="space-y-1">
               <Label htmlFor="dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
-              <Input id="dp-amount" type="number" value={form.deposit_amount}
-                onChange={e => setForm(f => ({ ...f, deposit_amount: parseFloat(e.target.value) || 0 }))} />
+              <MoneyInput id="dp-amount" value={form.deposit_amount}
+                onValueChange={(v) => setForm(f => ({ ...f, deposit_amount: parseFloat(v) || 0 }))} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran{receiving ? " *" : ""}</Label>

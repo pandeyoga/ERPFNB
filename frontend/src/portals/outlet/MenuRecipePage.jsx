@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -73,7 +74,7 @@ function NewMenuDialog({ open, onOpenChange, brands, defaultBrand, onCreated }) 
               <SimpleSelect id="mn-bucket" value={form.bucket} onValueChange={set("bucket")} options={BUCKETS} ariaLabel="Bucket" /></div>
           </div>
           <div className="space-y-1"><Label htmlFor="mn-price">Harga jual (sebelum pajak)</Label>
-            <Input id="mn-price" type="number" min="0" value={form.price} onChange={(e) => set("price")(e.target.value)} /></div>
+            <MoneyInput id="mn-price" value={form.price} onValueChange={set("price")} /></div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>
@@ -147,9 +148,9 @@ function RecipeDialog({ menuId, onClose, onSaved, canManage, canAI }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label htmlFor="rc-yield">Hasil (porsi)</Label>
-                <Input id="rc-yield" type="number" min="0.1" step="0.1" value={yieldQty} onChange={(e) => setYieldQty(e.target.value)} disabled={!canManage} /></div>
+                <QtyInput id="rc-yield" value={yieldQty} onValueChange={setYieldQty} disabled={!canManage} /></div>
               <div className="space-y-1"><Label htmlFor="rc-price">Harga jual (sebelum pajak)</Label>
-                <Input id="rc-price" type="number" min="0" value={price} onChange={(e) => setPrice(e.target.value)} disabled={!canManage} /></div>
+                <MoneyInput id="rc-price" value={price} onValueChange={setPrice} disabled={!canManage} /></div>
             </div>
             <div className="space-y-2" data-testid="recipe-lines">
               {lines.length > 0 && (
@@ -165,11 +166,11 @@ function RecipeDialog({ menuId, onClose, onSaved, canManage, canAI }) {
                     <div className="col-span-12 md:col-span-4"><SimpleSelect value={ln.item_id || ""} onValueChange={(v) => setLine(i, "item_id", v)}
                       options={!ln.item_id && ln.item_name ? [{ value: "", label: `${ln.item_name} (belum ada di master item)` }, ...itemOpts.slice(1)] : itemOpts}
                       disabled={!canManage} ariaLabel={`Bahan ${i + 1}`} className="w-full" /></div>
-                    <div className="col-span-3 md:col-span-2"><Input type="number" min="0" value={ln.qty ?? ""} onChange={(e) => setLine(i, "qty", e.target.value)}
+                    <div className="col-span-3 md:col-span-2"><QtyInput decimals={4} value={ln.qty ?? ""} onValueChange={(v) => setLine(i, "qty", v)}
                       aria-label={`Qty bahan ${i + 1}`} disabled={!canManage} /></div>
                     <div className="col-span-3 md:col-span-2"><SimpleSelect value={ln.unit || "g"} options={UNITS} onValueChange={(v) => setLine(i, "unit", v)}
                       disabled={!canManage} ariaLabel={`Satuan bahan ${i + 1}`} className="w-full" /></div>
-                    <div className="col-span-2 md:col-span-1"><Input type="number" min="0" max="99" value={ln.waste_pct ?? 0} onChange={(e) => setLine(i, "waste_pct", e.target.value)}
+                    <div className="col-span-2 md:col-span-1"><QtyInput decimals={2} placeholder="0" value={ln.waste_pct ?? 0} onValueChange={(v) => setLine(i, "waste_pct", v)}
                       aria-label={`Susut % bahan ${i + 1}`} title="Susut %" disabled={!canManage} /></div>
                     <div className="col-span-4 md:col-span-2 text-right text-xs tabular-nums whitespace-nowrap text-muted-foreground pb-2">{c?.biaya != null ? rp(c.biaya) : "—"}</div>
                     {canManage && (
