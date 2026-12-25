@@ -7,8 +7,9 @@ const mockPatch = jest.fn();
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { patch: (...a) => mockPatch(...a) } }));
 jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock("@/components/ui/select", () => {
+  const React = require("react");
   const Pass = ({ children }) => <>{children}</>;
-  return { Select: ({ value, onValueChange, children }) => <select value={value} onChange={(e) => onValueChange(e.target.value)}>{children}</select>,
+  return { Select: ({ value, onValueChange, children }) => React.createElement("select", { value, onChange: (e) => onValueChange(e.target.value) }, children),
     SelectTrigger: () => null, SelectValue: () => null, SelectContent: Pass, SelectItem: ({ value, children }) => <option value={value}>{children}</option> };
 });
 
