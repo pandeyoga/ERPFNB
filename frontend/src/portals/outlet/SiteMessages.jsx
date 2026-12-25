@@ -30,6 +30,7 @@ const STATUS = {
 const HISTORY = { new: "Dibuka lagi", replied: "Ditandai dibalas", done: "Diselesaikan" };
 const store = (m) => m.outlet_name || "Umum (Group)";
 const PER_PAGE = 20;
+const ANY_WIDTH = "[overflow-wrap:anywhere]";      // tautan/kata panjang dari tamu dipatahkan, tidak melebarkan dialog (S5)
 
 /** Pengingat di Dashboard CRM selama masih ada pesan yang belum dibalas. */
 export function SiteMessagesNotice() {
@@ -75,18 +76,18 @@ function MessageDialog({ message: m, onClose, onChanged }) {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-lg" data-testid="site-message-dialog">
         <DialogHeader>
-          <DialogTitle>{m.subject}</DialogTitle>
-          <DialogDescription>{m.name}, {store(m)}, {fmtDateTime(m.created_at)}</DialogDescription>
+          <DialogTitle className={`px-6 sm:pl-0 ${ANY_WIDTH}`}>{m.subject}</DialogTitle>
+          <DialogDescription className={ANY_WIDTH}>{m.name}, {store(m)}, {fmtDateTime(m.created_at)}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 text-sm">
+        <div className="min-w-0 space-y-3 text-sm">
           <StatusPill status={m.status} {...STATUS[m.status]} />
-          <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 max-h-[40vh] overflow-y-auto" data-testid="site-message-body">{m.message}</p>
+          <p className={`whitespace-pre-wrap ${ANY_WIDTH} rounded-lg bg-muted/40 p-3 max-h-[40vh] overflow-y-auto`} data-testid="site-message-body">{m.message}</p>
           <div className="flex flex-wrap gap-2">
             {wa && <Button asChild variant="outline"><a href={wa} target="_blank" rel="noreferrer" data-testid="site-message-wa"><MessageCircle className="h-4 w-4" /> Balas ke {m.phone}</a></Button>}
-            {m.email && <Button asChild variant="outline"><a href={`mailto:${m.email}?subject=${encodeURIComponent(`Balasan: ${m.subject}`)}`} data-testid="site-message-email"><Mail className="h-4 w-4" /> Balas ke {m.email}</a></Button>}
+            {m.email && <Button asChild variant="outline" className="max-w-full"><a href={`mailto:${m.email}?subject=${encodeURIComponent(`Balasan: ${m.subject}`)}`} data-testid="site-message-email"><Mail className="h-4 w-4 shrink-0" /> <span className="truncate">Balas ke {m.email}</span></a></Button>}
           </div>
           {(m.history || []).length > 0 && (
-            <ul className="space-y-1 text-xs text-muted-foreground" data-testid="site-message-history">
+            <ul className={`space-y-1 text-xs text-muted-foreground ${ANY_WIDTH}`} data-testid="site-message-history">
               {m.history.map((h) => <li key={`${h.at}-${h.status}`}>{HISTORY[h.status]} oleh {h.by_name || "pengguna"}, {fmtDateTime(h.at)}{h.note ? `: ${h.note}` : ""}</li>)}
             </ul>
           )}
@@ -96,7 +97,7 @@ function MessageDialog({ message: m, onClose, onChanged }) {
           </div>
           {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400" data-testid="site-message-error">{error}</p>}
         </div>
-        <DialogFooter>
+        <DialogFooter className="gap-2 sm:gap-0">
           {m.status !== "new" && <Button variant="outline" disabled={!!busy} onClick={() => mark("new")} data-testid="site-message-reopen">Buka lagi</Button>}
           {m.status !== "done" && <Button variant="outline" disabled={!!busy} onClick={() => mark("done")} data-testid="site-message-done">Selesai</Button>}
           {m.status === "new" && <Button disabled={!!busy} onClick={() => mark("replied")} data-testid="site-message-replied">Tandai sudah dibalas</Button>}
@@ -108,7 +109,7 @@ function MessageDialog({ message: m, onClose, onChanged }) {
 
 const COLUMNS = [
   { key: "subject", label: "Pesan", primary: true, render: (m) => (
-    <div className="min-w-0"><div className="font-medium">{m.subject}</div><div className="text-xs text-muted-foreground line-clamp-1">{m.message}</div></div>) },
+    <div className={`min-w-0 ${ANY_WIDTH}`}><div className="font-medium">{m.subject}</div><div className="text-xs text-muted-foreground line-clamp-1">{m.message}</div></div>) },
   { key: "name", label: "Pengirim" },
   { key: "outlet_name", label: "Toko", render: store },
   { key: "created_at", label: "Diterima", render: (m) => fmtDateTime(m.created_at) },

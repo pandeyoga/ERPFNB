@@ -54,10 +54,18 @@ class WasteIn(BodyIn):
     confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=50)   # jumlahnya melebihi stok, sudah dipastikan benar
 
 
+Period = Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+
+
+class OpnamePeriodIn(BodyIn):
+    """PATCH /api/inventory/opname/{id}/period — ganti bulan sesi yang masih dihitung."""
+    period: Period
+
+
 class OpnameStartIn(BodyIn):
-    """POST /api/inventory/opname/start — snapshot stok sistem toko."""
+    """POST /api/inventory/opname/start — snapshot stok sistem toko. `period` = bulan ini (bawaan) atau bulan lalu."""
     outlet_id: ReqId
-    period: Optional[Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]] = None
+    period: Optional[Period] = None
     notes: Optional[Text] = None
 
 
@@ -73,7 +81,8 @@ class OpnameLineIn(BodyIn):
 
 
 class OpnameSubmitIn(BodyIn):
-    """POST /api/inventory/opname/{id}/submit — barang berselisih besar yang sudah dipastikan benar (M-189)."""
+    """POST /api/inventory/opname/{id}/submit — barang berselisih besar atau baru dihitung sebagian batchnya yang sudah
+    dipastikan benar (M-189)."""
     confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=5000)
 
 

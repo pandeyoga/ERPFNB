@@ -4,8 +4,8 @@
  * Tabs: Siklus Payroll | Salary Master
  * Features: BPJS breakdown, PPh21, payslip PDF, salary Excel import
  */
-import { useState } from "react";
-import { RefreshCw, Shield } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertCircle, RefreshCw, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,12 +24,15 @@ function currentPeriod() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function PayrollFormDialog({ open, onOpenChange, outlets, onCreated }) {
+function PayrollFormDialog({ open, onOpenChange, outlets, onCreated, onOpenSalary }) {
   const [form, setForm] = useState({ period: currentPeriod(), outlet_id: "" });
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");      // penolakannya menyebut nama dan bulan: harus sempat dibaca, bukan toast
+  useEffect(() => { setError(""); }, [open, form]);
 
   const handleSubmit = async () => {
     setSubmitting(true);
+    setError("");
     try {
       const p = unwrap(await api.post("/hr/payroll", {
         period: form.period,
@@ -39,7 +42,7 @@ function PayrollFormDialog({ open, onOpenChange, outlets, onCreated }) {
       if (p?.unposted_variable?.length) toast.warning("Ada service charge atau insentif yang belum diposting, jadi tidak ikut payroll ini");
       await onCreated(p);
     } catch (e) {
-      toast.error(unwrapError(e));
+      setError(unwrapError(e));
     } finally { setSubmitting(false); }
   };
 
@@ -73,6 +76,17 @@ function PayrollFormDialog({ open, onOpenChange, outlets, onCreated }) {
               </SelectContent>
             </Select>
           </div>
+          {error && (
+            <Alert variant="destructive" data-testid="hr-payroll-form-error">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription className="space-y-2">
+                <p>{error}</p>
+                {onOpenSalary && error.includes("Salary Master") && (
+                  <Button size="sm" variant="outline" onClick={onOpenSalary} data-testid="hr-payroll-form-salary">Buka Salary Master</Button>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>

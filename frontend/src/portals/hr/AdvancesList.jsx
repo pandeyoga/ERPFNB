@@ -30,6 +30,7 @@ import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components
 
 import { fetchAll } from "@/lib/api";
 import RowActions from "@/components/shared/RowActions";
+import AsyncButton from "@/components/shared/AsyncButton";
 /** @param {{ embedded?: boolean }} props — embedded=true saat dirender sebagai tab di CompensationHub (tanpa PageHeader). */
 export default function AdvancesList({ embedded = false }) {
   const { user } = useAuth();
@@ -119,6 +120,21 @@ export default function AdvancesList({ embedded = false }) {
     }
   };
 
+  const handleMarkPaid = async (it, s) => {
+    if (!(await confirmDialog({
+      title: "Catat cicilan ini lunas?", confirmText: "Catat Lunas", cancelText: "Kembali", destructive: false, testId: "hr-adv-paid-dialog",
+      description: `${it.doc_no} · ${it.employee_name || "-"} · cicilan ${s.period} ${fmtRp(s.amount)}. Hanya bila uangnya sudah diterima tunai dari karyawan. `
+        + "Dicatat sebagai kas masuk, dan cicilan ini tidak dipotong dari gaji lagi.",
+    }))) return;
+    try {
+      await api.post(`/hr/advances/${it.id}/installments/${s.period}/mark-paid`);
+      toast.success("Cicilan dicatat lunas");
+      await refetch();
+    } catch (e) {
+      toast.error(unwrapError(e));
+    }
+  };
+
   const handleCancelApproved = async (it) => {
     const reason = await promptDialog({
       title: "Batalkan kasbon ini?", label: "Alasan", confirmText: "Batalkan Kasbon", testId: "hr-adv-cancel-dialog",
@@ -201,7 +217,7 @@ export default function AdvancesList({ embedded = false }) {
           rows={items}
           loading={loading}
           defaultSort={{ key: "advance_date", dir: "desc" }}
-          renderExpanded={(it) => <AdvanceSchedule it={it} />}
+          renderExpanded={(it) => <AdvanceSchedule it={it} onMarkPaid={it.status === "repaying" && canApprove ? handleMarkPaid : null} />}
           rowAction={rowActions}
           empty={<EmptyState icon={Wallet} title="Belum ada kasbon"
             description="Buat kasbon karyawan, sistem akan otomatis menghitung jadwal cicilan."
@@ -254,7 +270,7 @@ export default function AdvancesList({ embedded = false }) {
   );
 }
 
-function AdvanceSchedule({ it }) {
+function AdvanceSchedule({ it, onMarkPaid }) {
   const sched = it.schedule || [];
   if (!sched.length) return <p className="text-sm text-muted-foreground">Belum ada jadwal cicilan.</p>;
   return (
@@ -271,6 +287,11 @@ function AdvanceSchedule({ it }) {
             </div>
             <div className="font-semibold tabular-nums">{fmtRp(s.amount)}</div>
             <div className="text-muted-foreground">jatuh tempo {fmtDate(s.due_date)}</div>
+            {s.note && <div className="text-muted-foreground">{s.note}</div>}
+            {onMarkPaid && !s.paid && (
+              <AsyncButton size="sm" variant="outline" className="mt-2" onClick={() => onMarkPaid(it, s)}
+                data-testid={`hr-adv-paid-${it.id}-${s.period}`}>Catat Lunas</AsyncButton>
+            )}
           </div>
         ))}
       </div>

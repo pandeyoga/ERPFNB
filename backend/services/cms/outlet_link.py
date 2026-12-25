@@ -11,7 +11,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
-from services.cms._common import NOW
+from services.cms._common import NOW, PUBLISHED
 
 _ERP_ACTIVE = {"deleted_at": None, "active": {"$ne": False}}
 
@@ -58,6 +58,17 @@ async def site_outlet_name(site_outlet_id: str) -> Optional[str]:
     row = await db.public_outlets.find_one({"id": site_outlet_id, "deleted_at": None}, {"_id": 0, "name": 1}) \
         or await db.outlets.find_one({"id": site_outlet_id, "deleted_at": None}, {"_id": 0, "name": 1})
     return (row or {}).get("name")
+
+
+async def guest_contact(erp_outlet_id: Optional[str]) -> dict:
+    """{name, phone} toko ERP seperti yang dilihat tamu di situs (CMS › Outlets); yang kosong diisi data toko ERP (S1)."""
+    db, fields = get_db(), {"_id": 0, "name": 1, "phone": 1, "whatsapp": 1, "status": 1}
+    sites = await db.public_outlets.find({"erp_outlet_id": erp_outlet_id, "deleted_at": None}, fields).sort("created_at", 1).to_list(20) \
+        if erp_outlet_id else []
+    site = next((s for s in sites if s.get("status") == PUBLISHED), sites[0] if sites else {})
+    erp = await db.outlets.find_one({"id": erp_outlet_id}, fields) or {}
+    phone = next((str(p).strip() for p in (site.get("phone"), site.get("whatsapp"), erp.get("phone")) if str(p or "").strip()), None)
+    return {"name": site.get("name") or erp.get("name"), "phone": phone}
 
 
 async def auto_link_outlets(site_outlet_id: Optional[str] = None) -> dict:

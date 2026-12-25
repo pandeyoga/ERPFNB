@@ -37,6 +37,7 @@ export default function ValidationQueue() {
   // Default = yang benar-benar menunggu; tanpa filter API mengembalikan juga yang sudah
   // divalidasi/ditolak (dulu tampil "303 menunggu" lengkap dengan tombol Validasi).
   const [status, setStatus] = useState(() => (STATUSES.includes(params.get("status")) ? params.get("status") : "submitted"));
+  const [sort, setSort] = useState(null);       // judul kolom → diurutkan server, untuk semua halaman
   const [meta, setMeta] = useState({ total: 0, per_page: 50 });
   const [reject, setReject] = useState(null);
   const [reason, setReason] = useState("");
@@ -58,14 +59,15 @@ export default function ValidationQueue() {
     setLoading(true);
     try {
       const res = await api.get("/finance/validation-queue", { params: { page, per_page: 50, status,
-        ...(outletId && { outlet_id: outletId }), ...(dateFrom && { date_from: dateFrom }), ...(dateTo && { date_to: dateTo }) } });
+        ...(outletId && { outlet_id: outletId }), ...(dateFrom && { date_from: dateFrom }), ...(dateTo && { date_to: dateTo }),
+        ...(sort && { sort_by: sort.key, sort_dir: sort.dir }) } });
       if (mine !== request.current) return;
       setItems(unwrap(res) || []);
       setMeta(res.data?.meta || {});
     } catch (e) {
       if (mine === request.current) toast.error("Gagal memuat antrian validasi");
     } finally { if (mine === request.current) setLoading(false); }
-  }, [page, status, outletId, dateFrom, dateTo]);
+  }, [page, status, outletId, dateFrom, dateTo, sort]);
   useEffect(() => { load(); }, [load]);
 
   /** Rincian dibuka di layar ini: pemeriksa Finance tidak punya menu Outlet, jadi tautan ke sana berakhir /no-access. */
@@ -177,13 +179,14 @@ export default function ValidationQueue() {
           keyField="id"
           loading={loading}
           rowTestIdPrefix="vq-row"
+          onSort={(next) => { setSort(next); setPage(1); }}
           empty={<div className="p-6"><EmptyState icon={ClipboardCheck}
             title={filtered ? "Tidak ada yang cocok" : status === "submitted" ? "Inbox kosong" : "Belum ada data"}
             description={filtered ? "Ubah tanggal atau tokonya, atau hapus filter." : status === "submitted" ? "Tidak ada daily sales yang menunggu validasi." : "Tidak ada daily sales dengan status ini."} /></div>}
           columns={[
             { key: "sales_date", label: "Tanggal", sortable: true, primary: true,
               render: (ds) => <span className="font-medium">{fmtDate(ds.sales_date)}</span> },
-            { key: "outlet_name", label: "Outlet", sortable: true,
+            { key: "outlet_name", label: "Outlet",
               render: (ds) => (
                 <div className="min-w-0">
                   <div>{ds.outlet_name}</div>

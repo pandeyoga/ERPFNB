@@ -301,7 +301,9 @@ async def apply_movement(m: dict, item: Optional[dict], qty: float, kind: str) -
     if not is_tracked(item) or abs(qty) <= EPS:
         return []
     db = get_db()
-    outlet_id, on_date = m["outlet_id"], str(m.get("movement_date") or _today())[:10]
+    # opname bulan lalu bertanggal mundur; batch-nya tetap memakai hari menghitung (`counted_on`) supaya tidak tampak masuk
+    # sebelum diterima
+    outlet_id, on_date = m["outlet_id"], str(m.get("counted_on") or m.get("movement_date") or _today())[:10]
     ref = {"ref_type": m.get("ref_type"), "ref_id": m.get("ref_id")}
     name = item.get("name") or item.get("id")
     if qty < 0:

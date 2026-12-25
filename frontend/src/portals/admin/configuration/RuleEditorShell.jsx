@@ -1,6 +1,9 @@
 /** Shared editor shell used by all 4 self-service rule editors.
  * Wraps a Sheet (default) or Dialog (compact) with header + footer +
  * scope/effective-dating fields, and slots a custom editor body.
+ *
+ * `rule_data` hanya berisi yang diatur di lingkup ini. Nilai lain diambil dari server (`/effective`) supaya formulir menampilkan
+ * angka yang berlaku beserta asalnya tanpa menyimpannya; body memakainya lewat `form.get(key)` / `set` / `unset` (RuleField).
  */
 import { useEffect, useMemo, useState } from "react";
 import { CalendarIcon, Save, AlertTriangle, Eye } from "lucide-react";
@@ -17,18 +20,36 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { RULE_LABELS } from "./configHelpers";
+import LoadingState from "@/components/shared/LoadingState";
+import { todayJakartaISO } from "@/lib/format";
+import { RULE_LABELS, sendRule } from "./configHelpers";
+
+/** Nilai di `rule_data` untuk kunci datar ("detektor.isian"); undefined = tidak diatur di sini. */
+const read = (data, key) => key.split(".").reduce((d, k) => d?.[k], data);
+
+function write(data, key, value) {
+  const [section, name] = key.split(".");
+  const next = { ...data };
+  if (!name) {
+    if (value === undefined) delete next[section]; else next[section] = value;
+    return next;
+  }
+  const inner = { ...(data[section] || {}) };
+  if (value === undefined) delete inner[name]; else inner[name] = value;
+  if (Object.keys(inner).length) next[section] = inner; else delete next[section];
+  return next;
+}
 
 export default function RuleEditorShell({
   variant = "sheet", // 'sheet' | 'dialog'
   size = "max-w-3xl",
   open,
   onClose,
-  rule, // {id?, rule_type, scope_type, scope_id, rule_data, name, ...}
-  scope, // {scope_type, scope_id}
+  rule, // {id?, rule_type, scope_type, scope_id, rule_data, name, replaces?, ...}
+  scope, // {scope_type, scope_id, name}
   onSaved,
-  renderBody, // ({ ruleData, setRuleData, errors }) => JSX
-  renderPreview, // ({ ruleData }) => JSX
+  renderBody, // (form) => JSX
+  renderPreview, // (form) => JSX
 }) {
   const isEdit = !!rule?.id;
   const [name, setName] = useState(rule?.name || "");
@@ -40,6 +61,33 @@ export default function RuleEditorShell({
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [serverWarn, setServerWarn] = useState("");
+  const [fields, setFields] = useState(null);   // {kunci: {above, above_source, unlimited_ok, looser_if}} dari server
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  // Aturan di atasnya dibaca pada tanggal aturan ini mulai berlaku (yang sudah lewat = hari ini)
+  const today = todayJakartaISO();
+  const onDate = effFrom > today ? effFrom : today;
+  useEffect(() => {
+    if (!open || !rule?.rule_type) return undefined;
+    let off = false;
+    setLoadError("");
+    api.get("/admin/business-rules/effective", {
+      params: { rule_type: rule.rule_type, scope_type: scope.scope_type, scope_id: scope.scope_id, on_date: onDate } })
+      .then((r) => { if (!off) setFields(Object.fromEntries(unwrap(r).fields.map((f) => [f.field, f]))); })
+      .catch((e) => { if (!off) { setFields(null); setLoadError(unwrapError(e)); } });
+    return () => { off = true; };
+  }, [open, rule?.rule_type, scope.scope_type, scope.scope_id, onDate, attempt]);
+
+  const form = {
+    get: (key) => {
+      const mine = read(ruleData, key);
+      const info = fields?.[key] || {};
+      return { own: mine !== undefined, value: mine !== undefined ? mine : info.above, info };
+    },
+    set: (key, value) => setRuleData((d) => write(d, key, value)),
+    unset: (key) => setRuleData((d) => write(d, key, undefined)),
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -62,6 +110,9 @@ export default function RuleEditorShell({
     const errs = {};
     if (!name.trim()) errs.name = "Nama wajib diisi";
     if (effFrom && effTo && effFrom > effTo) errs.effective_to = "Tanggal akhir tidak boleh sebelum tanggal mulai";
+    const mine = Object.keys(fields || {}).map(form.get).filter((f) => f.own);
+    if (mine.some((f) => f.value === null && !f.info.unlimited_ok)) errs.rule_data = "Ada angka yang masih kosong. Isi, atau ikuti aturan di atasnya.";
+    else if (active && mine.length === 0) errs.rule_data = "Belum ada yang diubah. Ubah minimal satu isian, atau tutup formulir ini.";
     setErrors(errs);
     return Object.keys(errs).length === 0;
   }
@@ -84,19 +135,12 @@ export default function RuleEditorShell({
     };
     setSaving(true); setServerWarn("");
     try {
-      let res;
-      if (isEdit) {
-        res = await api.patch(`/admin/business-rules/${rule.id}`, payload);
-      } else {
-        res = await api.post("/admin/business-rules", payload);
-      }
-      const created = unwrap(res);
-      if (created?.overlaps_with?.length > 0) {
-        toast.warning("Aturan disimpan, namun ada bentrok periode dengan versi lain");
-      } else {
-        toast.success(isEdit ? "Perubahan disimpan" : "Aturan dibuat");
-      }
-      onSaved?.(created);
+      const res = await sendRule((params) => (isEdit
+        ? api.patch(`/admin/business-rules/${rule.id}`, payload, { params })
+        : api.post("/admin/business-rules", payload, { params })));
+      if (!res) return;
+      toast.success(isEdit ? "Perubahan disimpan" : "Aturan dibuat");
+      onSaved?.(unwrap(res));
     } catch (e) {
       const msg = unwrapError(e);
       setServerWarn(msg);
@@ -115,11 +159,17 @@ export default function RuleEditorShell({
         </div>
       )}
 
+      {rule?.replaces && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300" data-testid="config-editor-replaces">
+          Aturan ini menggantikan &quot;{rule.replaces}&quot; yang sedang berlaku mulai tanggal di bawah. Isinya disalin dari sana; ubah seperlunya.
+        </p>
+      )}
+
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h4 className="text-sm font-semibold">Identitas</h4>
-          <span className="text-xs text-muted-foreground">
-            Scope: <span className="font-medium text-foreground/80">{scope.scope_type}</span> / <span className="font-medium text-foreground/80">{scope.scope_id}</span>
+          <span className="text-xs text-muted-foreground" data-testid="config-editor-scope">
+            Berlaku untuk: <span className="font-medium text-foreground/80">{scope.name || scope.scope_type}</span>
           </span>
         </div>
         <div>
@@ -128,7 +178,7 @@ export default function RuleEditorShell({
             id="rule-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={`Contoh: ${ruleTypeLabel} — Outlet Senayan`}
+            placeholder={`Contoh: ${ruleTypeLabel} ${scope.name || ""}`.trim()}
             data-testid="config-editor-name-input"
           />
           {errors.name && <p className="text-xs text-destructive mt-1">{errors.name}</p>}
@@ -189,16 +239,22 @@ export default function RuleEditorShell({
 
       <section className="space-y-3">
         <h4 className="text-sm font-semibold">Konfigurasi {ruleTypeLabel}</h4>
-        {renderBody?.({ ruleData, setRuleData, errors })}
+        {errors.rule_data && <p className="text-xs text-destructive" data-testid="config-editor-data-error">{errors.rule_data}</p>}
+        {fields ? renderBody(form) : loadError ? (
+          <p className="text-xs text-destructive" data-testid="config-editor-above-error">
+            Angka yang berlaku belum termuat: {loadError}{" "}
+            <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>Coba lagi</Button>
+          </p>
+        ) : <LoadingState rows={3} />}
       </section>
 
-      {renderPreview && (
+      {renderPreview && fields && (
         <section className="space-y-2" data-testid="config-editor-preview-panel">
           <h4 className="text-sm font-semibold flex items-center gap-2">
             <Eye className="h-4 w-4" /> Pratinjau
           </h4>
           <div className="rounded-xl border border-border/50 grad-aurora-soft p-3">
-            {renderPreview({ ruleData })}
+            {renderPreview(form)}
           </div>
         </section>
       )}
@@ -216,7 +272,7 @@ export default function RuleEditorShell({
       </div>
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={onClose} disabled={saving} data-testid="config-editor-cancel-btn">Batal</Button>
-        <Button onClick={save} disabled={saving} data-testid="config-editor-save-schedule-button">
+        <Button onClick={save} disabled={saving || !fields} data-testid="config-editor-save-schedule-button">
           <Save />
           {saving ? "Menyimpan…" : (isEdit ? "Simpan Perubahan" : "Simpan & Jadwalkan")}
         </Button>

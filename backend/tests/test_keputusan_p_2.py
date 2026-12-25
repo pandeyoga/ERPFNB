@@ -198,7 +198,7 @@ def test_sc_approval_belongs_to_finance_and_someone_else(app, db):  # noqa: F811
         mine = await ok(app, "POST", f"{SC}/calculate", {"period": P, "outlet_id": "o-1"}, user=both)
         assert not [x for x in await ok(app, "GET", "/api/approvals/queue", user=both) if x["entity_type"] == "service_charge"]
         r = await call(app, "POST", f"{SC}/{mine['id']}/approve", user=both)
-        assert r.status_code == 403 and "pengguna lain" in msg(r)
+        assert r.status_code == 403 and "orang lain" in msg(r)
         r = await call(app, "POST", "/api/approvals/quick-action",
                        {"entity_type": "service_charge", "entity_id": d["id"], "action": "approve"}, user=both)
         assert r.status_code == 403
@@ -207,7 +207,7 @@ def test_sc_approval_belongs_to_finance_and_someone_else(app, db):  # noqa: F811
         told = await db.notifications.find_one({"user_id": both["id"], "source_id": d["id"], "title": {"$regex": "Disetujui"}})
         assert told
         r = await call(app, "POST", f"{SC}/{d['id']}/post", user=both)              # penghitung juga tidak membukukan
-        assert r.status_code == 403 and "pengguna lain" in msg(r)
+        assert r.status_code == 403 and "orang lain" in msg(r)
         posted = await ok(app, "POST", f"{SC}/{d['id']}/post", user=u["fm"])
         assert posted["status"] == "posted" and posted["approved_by"] == u["fm"]["id"]
         await ok(app, "POST", f"{SC}/{d['id']}/cancel", {"reason": "Salah hitung hari"}, user=u["hrm"])
@@ -492,4 +492,102 @@ def test_reopening_sales_while_posting_never_leaves_a_stale_posting(app, db, mon
         assert not errs and sorted(r.status_code for r in res) == [200, 409], (errs, [r.text[:300] for r in res])
         posted = (await ok(app, "GET", f"{url}/{d['id']}", user=u["fm"]))["status"] == "posted"
         assert posted == ((await db.daily_sales.find_one({"id": s["id"]}))["status"] == "validated")
+    run(go())
+
+
+# ───────────────────────────── insentif yang sudah diposting bisa dibatalkan (syarat melanjutkan M-462) ─────────────────────────────
+
+WHY = {"reason": "Penjualan 10 Nov keliru"}
+
+
+async def posted_incentive(app, db, u) -> dict:  # noqa: F811
+    await sales(db, u, 0, 10_000_000)
+    sid = (await scheme(app, u, 0.05)).json()["data"]["id"]
+    r = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": sid, "period": P}, user=u["hr"])
+    await ok(app, "POST", f"{INC}/{r['id']}/approve", user=u["fm"])
+    return await ok(app, "POST", f"{INC}/{r['id']}/post", user=u["fm"])
+
+
+async def expense(db) -> int:  # noqa: F811
+    """Beban insentif di buku besar (sen), jurnal asli dan pembaliknya."""
+    je = await db.journal_entries.find_one({"source_type": "incentive"})
+    acc = next(ln["coa_id"] for ln in je["lines"] if ln["dr_sen"])
+    return sum([ln["dr_sen"] - ln["cr_sen"] async for j in db.journal_entries.find({"status": "posted"}) for ln in j["lines"]
+                if ln["coa_id"] == acc])
+
+
+def test_posted_incentive_is_cancelled_then_sales_reopened_and_recounted(app, db):  # noqa: F811
+    async def go():
+        u = await team(db)
+        r = await posted_incentive(app, db, u)
+        url, day = f"{INC}/{r['id']}/cancel", await db.daily_sales.find_one({"outlet_id": "o-1"})
+        x = await call(app, "POST", f"/api/outlet/daily-sales/{day['id']}/reopen", {"reason": "Salah ketik"}, user=u["fm2"])
+        assert x.status_code == 409 and "Batalkan dulu" in msg(x) and "Uang Karyawan" in msg(x), x.text
+        for who in ("fs", "om"):
+            assert (await call(app, "POST", url, WHY, user=u[who])).status_code == 403, who
+        assert (await call(app, "POST", url, {"reason": "ya"}, user=u["fm2"])).status_code == 400
+        assert await expense(db) == 50_000_000
+        done = await ok(app, "POST", url, WHY, user=u["fm2"])
+        assert done["status"] == "cancelled" and done["cancel_reason"] == WHY["reason"] and await expense(db) == 0
+        n = await db.notifications.find_one({"user_id": u["hr"]["id"], "source_id": r["id"], "title": {"$regex": "^Dibatalkan"}})
+        assert n and WHY["reason"] in n["body"]
+        assert (await call(app, "POST", url, WHY, user=u["fm2"])).status_code == 409
+        # M-462 bisa dilanjutkan; hitungan baru = dokumen baru dan hanya itu yang ikut payroll
+        await reopened(app, db, u)
+        await sales(db, u, 0, 8_000_000)
+        new = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": r["scheme_id"], "period": P}, user=u["hr"])
+        assert new["id"] != r["id"] and new["doc_no"] == f"{r['doc_no']}-R2" and new["total_amount"] == 400_000
+        x = await call(app, "POST", f"{INC}/{new['id']}/cancel", WHY, user=u["fm"])
+        assert x.status_code == 409 and "belum diposting" in msg(x)
+        await ok(app, "POST", f"{INC}/{new['id']}/approve", user=u["fm"])
+        await ok(app, "POST", f"{INC}/{new['id']}/post", user=u["fm"])
+        assert await expense(db) == 40_000_000
+        pay = await draft_payroll(app, db, u)
+        assert sum(e["incentive_share"] for e in pay["employees"]) == 400_000
+        await ok(app, "POST", f"/api/hr/payroll/{pay['id']}/approve", {}, user=u["hrm2"])
+        x = await call(app, "POST", f"{INC}/{new['id']}/cancel", WHY, user=u["fm"])
+        assert x.status_code == 409 and pay["doc_no"] in msg(x) and "disetujui" in msg(x), x.text
+        assert (await db.incentive_runs.find_one({"id": new["id"]}))["status"] == "posted"
+    run(go())
+
+
+async def draft_payroll(app, db, u) -> dict:  # noqa: F811
+    from services import hr_service
+    for eid in ("e-1", "e-2", "e-3", "e-4"):
+        await db.employees.update_one({"id": eid, "join_date": None}, {"$set": {"join_date": f"{P}-01"}})
+        await hr_service.set_salary_master(eid, {"basic_salary": 4_000_000, "bpjs_enrolled": False}, user=u["hrm"])
+    return await ok(app, "POST", "/api/hr/payroll", {"period": P}, user=u["hrm"])
+
+
+def test_posted_incentive_in_a_closed_month_stays(app, db):  # noqa: F811
+    async def go():
+        u = await team(db)
+        r = await posted_incentive(app, db, u)
+        await db.accounting_periods.update_one({"period": P}, {"$set": {"status": "closed"}})
+        x = await call(app, "POST", f"{INC}/{r['id']}/cancel", WHY, user=u["fm2"])
+        assert x.status_code == 400 and "ditutup" in msg(x), x.text
+        assert (await db.incentive_runs.find_one({"id": r["id"]}))["status"] == "posted" and await expense(db) == 50_000_000
+    run(go())
+
+
+@pytest.mark.parametrize("other", ["cancel", "payroll"])
+def test_cancelling_an_incentive_at_the_same_time_as(app, db, monkeypatch, other):  # noqa: F811
+    """Dua pembatalan: satu pembalik. Pembatalan ∥ payroll disetujui: tidak pernah dibatalkan sekaligus dibayar."""
+    async def go():
+        u = await team(db)
+        r = await posted_incentive(app, db, u)
+        url = f"/api/hr/incentive-runs/{r['id']}/cancel"
+        pay = await draft_payroll(app, db, u) if other == "payroll" else None
+        yield_db_ops(monkeypatch)
+        rival = call(app, "POST", f"/api/hr/payroll/{pay['id']}/approve", {}, user=u["hrm2"]) if pay else \
+            call(app, "POST", url, WHY, user=u["fm"])
+        res, errs = await race(call(app, "POST", url, WHY, user=u["fm2"]), rival)
+        codes = [x.status_code for x in res]
+        assert not errs and codes.count(200) == 1, (errs, [x.text[:300] for x in res])
+        gone = (await db.incentive_runs.find_one({"id": r["id"]}))["status"] == "cancelled"
+        assert await expense(db) == (0 if gone else 50_000_000)
+        if pay:
+            assert gone == ((await db.payroll_cycles.find_one({"id": pay["id"]}))["status"] != "approved")
+        else:
+            assert gone and await db.journal_entries.count_documents({"source_type": "reversal"}) == 1
     run(go())

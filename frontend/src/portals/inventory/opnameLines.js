@@ -22,6 +22,15 @@ export function lineVariance(ln, c) {
   return readable(c?.counted_qty) ? parseQty(c.counted_qty) - Number(ln.system_qty || 0) : null;
 }
 
+/** Batch yang belum diisi padahal batch lain barang itu sudah: { missing, total }, atau null. Batch yang menurut catatan
+ *  sudah kosong tidak ditagih (aturan yang sama dengan server, `_inventory/opname_check.partial_lines`). */
+export function batchesLeft(ln, c) {
+  const rows = ln.batches || [];
+  const done = rows.filter((r) => filled(c?.batches?.[batchKey(r)])).length;
+  const missing = rows.filter((r) => !filled(c?.batches?.[batchKey(r)]) && Number(r.system_qty || 0) > 1e-6).length;
+  return done && missing ? { missing, total: done + missing } : null;
+}
+
 /** Isi kotak hitung dari baris yang tersimpan di server. */
 export function countsOf(lines) {
   const out = {};
@@ -74,6 +83,22 @@ export function collectUpdates(lines, counts) {
     if (qty === (ln.counted_qty ?? null)) return notes ? [{ item_id, ...notes }] : [];
     return [{ item_id, counted_qty: qty, ...notes }];
   });
+}
+
+/** Sesi dimuat ulang di luar tombol simpan (ganti periode, "sudah ikut terhitung"): isian yang belum disimpan tetap, sisanya
+ *  mengikuti server. `before` = baris yang sedang tampil, `after` = baris dari jawaban server. */
+export function keepUnsaved(counts, before, after) {
+  const mine = new Set(collectUpdates(before, counts).map((u) => u.item_id));
+  return { ...countsOf(after), ...Object.fromEntries(Object.entries(counts).filter(([id]) => mine.has(id))) };
+}
+
+/** Kiriman ulang hitungan yang tersimpan (angkanya sama): dianggap dihitung sekarang, jadi barang yang keluar-masuk sebelumnya
+ *  sudah termasuk di dalamnya. */
+export function recountOf(ln) {
+  if (!ln) return [];
+  if (!ln.batches?.length) return [{ item_id: ln.item_id, counted_qty: ln.counted_qty }];
+  return ln.batches.filter((r) => r.counted_qty != null)
+    .map((r) => ({ item_id: ln.item_id, ...batchRef(r), counted_qty: r.counted_qty }));
 }
 
 /** Hitungan jauh dari stok sistem — aturan & angka batas yang sama dengan server (`_inventory/opname_check.is_large`). */

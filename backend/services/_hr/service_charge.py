@@ -9,7 +9,6 @@ from typing import Optional
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.claims import claim_transition, release_claim
 from core.clock import period_label, today_str
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
@@ -17,7 +16,6 @@ from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import allocate, apply_rate, cents_to_float, dual, read_cents
-from core.tx import run_in_transaction
 from services import journal_service, outlet_reads
 from services._approval.permissions import enforce_sod
 from services._hr import staff_pay_approval, workdays
@@ -139,18 +137,19 @@ async def _assert_payable(d: dict) -> None:
 
 
 async def service_charge_policy(outlet_id: str, period: str, *, outlet: Optional[dict] = None) -> dict:
-    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin (toko → brand → Group), dan
-    asalnya (`source` = outlet | brand | group | default). Dipakai hitungan maupun isian awal formulir."""
+    """M-383: potongan yang berlaku untuk toko & periode ini dari aturan admin, digabung per isian (toko → brand → Group → bawaan),
+    dan asalnya: `sources` per isian, `source` = yang paling khusus di antaranya (outlet | brand | group | default). Dipakai
+    hitungan maupun isian awal formulir."""
     from services import business_rules_service  # local import to avoid cycle
     outlet = outlet or await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None})
     if not outlet:
         raise ValidationError("Outlet tidak ditemukan")
-    rule = await business_rules_service.resolve_rule(rule_type="service_charge_policy", outlet_id=outlet_id,
-                                                     brand_id=outlet.get("brand_id"), on_date=f"{period}-01")
-    data = (rule or {}).get("rule_data") or {}
-    return {"lb_pct": float(data.get("lb_pct", 0.05)), "ld_pct": float(data.get("ld_pct", 0)),
-            "source": (rule or {}).get("scope_type") or "default", "effective_from": (rule or {}).get("effective_from"),
-            "rule": rule}
+    eff = await business_rules_service.resolve("service_charge_policy", outlet_id=outlet_id, brand_id=outlet.get("brand_id"),
+                                               on_date=f"{period}-01")
+    sources = {k: (r or {}).get("scope_type") or "default" for k, r in eff.sources.items()}
+    return {"lb_pct": float(eff.values["lb_pct"]), "ld_pct": float(eff.values["ld_pct"]), "sources": sources,
+            "source": min(sources.values(), key=("outlet", "brand", "group", "default").index),
+            "effective_from": (eff.rule or {}).get("effective_from"), "rule": eff.rule}
 
 
 async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
@@ -316,10 +315,10 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
     if d["status"] != "approved":
         raise ValidationError(f"Service charge harus di-approve dulu. Status saat ini: {d['status']}")
     await enforce_sod("service_charge", d, user, action="post")
-    await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
     # atomic claim: a double click / concurrent post cannot write the LB ledger twice. Penjualan dan hari kerja diperiksa sambil
     # dikunci: penjualan yang dibuka kembali atau pembetulan HR yang bersamaan tidak lolos di antara pemeriksaan dan klaim.
     async with staff_pay_approval.sales_basis_lock(d["period"]), workdays.lock(d["period"], d["outlet_id"]):
+        await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
         warnings = await _post_warnings(d)
         if warnings and not confirm_incomplete:
             raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
@@ -366,55 +365,21 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
 
 async def cancel_service_charge(sc_id: str, *, user: dict, reason: Optional[str]) -> dict:
     """M-363: batalkan service charge yang sudah diposting — jurnal dibalik di tanggal yang sama, dana L&B keluar lagi —
-    selama belum ikut payroll yang disetujui/diposting. Dokumennya tetap terlihat ("cancelled"); hitung lagi = dokumen
-    baru. Klaim `posted → reversing` dulu, lalu semua tulisan dalam satu transaksi."""
+    selama belum ikut payroll yang disetujui/diposting (`staff_pay_approval.cancel`)."""
     from services._hr_payroll.cycle import open_payroll_covering
-    db = get_db()
-    d = await db.service_charge_periods.find_one({"id": sc_id, "deleted_at": None})
-    if not d:
-        raise NotFoundError("Service charge tidak ditemukan")
-    reason = (reason or "").strip()
-    if len(reason) < 5:
-        raise ValidationError("Alasan pembatalan wajib diisi (minimal 5 huruf)", field="reason")
-    if d["status"] in RECALCULABLE:
-        raise ConflictError("Service charge ini belum diposting — cukup hitung ulang, tidak perlu dibatalkan")
-    await claim_transition("service_charge_periods", sc_id, "posted", "reversing",
-                           set_fields={"claimed_at": _now(), "claim_from": "posted"},
-                           message="Service charge sudah/sedang dibatalkan pengguna lain — muat ulang halaman")
-
-    async def _write() -> None:
-        rev_id = await _reverse_posting(d, user=user, reason=reason)
-        await claim_transition("service_charge_periods", sc_id, "reversing", "cancelled",
-                               set_fields={"cancelled_at": _now(), "cancelled_by": user["id"], "cancel_reason": reason,
-                                           "reversal_je_id": rev_id}, unset=["claimed_at", "claim_from"])
-
-    try:
-        # dicek SESUDAH klaim: payroll yang disetujui bersamaan melihat sumbernya berubah (`_assert_sources_unchanged`)
-        p = await open_payroll_covering(db, d["period"], d.get("outlet_id"), ["approved", "posting", "posted"])
-        if p:
-            raise ConflictError(
-                f"Tidak bisa dibatalkan: payroll {p.get('doc_no')} periode {d['period']} sudah {p.get('status')} dan "
-                "memuat pembagian ini. Batalkan payroll itu dulu selama belum diposting.")
-        await run_in_transaction(_write)
-    except BaseException:
-        # aman diulang: `_reverse_posting` melewati langkah yang sudah tertulis (mode tanpa transaksi)
-        await release_claim("service_charge_periods", sc_id, "reversing", "posted", unset=["claimed_at", "claim_from"])
-        raise
-    await audit_log(user_id=user["id"], entity_type="service_charge", entity_id=sc_id, action="cancel", reason=reason)
+    d = await staff_pay_approval.load("service_charge", sc_id)
+    await staff_pay_approval.cancel(
+        "service_charge", d, user=user, reason=reason,
+        paid_by=lambda: open_payroll_covering(get_db(), d["period"], d.get("outlet_id"), ["approved", "posting", "posted"]),
+        reverse=lambda why: _reverse_posting(d, user=user, reason=why))
     return await get_service_charge(sc_id)
 
 
 async def _reverse_posting(d: dict, *, user: dict, reason: str) -> Optional[str]:
     """Balik jurnal & mutasi L&B satu service charge; langkah yang sudah pernah tertulis dilewati. → id jurnal pembalik."""
-    from services._finance.journals import get_journal, reverse_journal
     lb = read_cents(d, "lb_amount")
     ref = {"source_type": "service_charge_cancel", "source_id": d["id"]}
-    rev_id = None
-    if d.get("journal_entry_id"):
-        je = await get_journal(d["journal_entry_id"])
-        rev_id = je.get("reversal_je_id") or (await reverse_journal(
-            je["id"], user=user, reason=f"Pembatalan service charge {d.get('doc_no')}: {reason}",
-            allow_sources=("service_charge",), entry_date=je.get("entry_date")))["id"]
+    rev_id = await staff_pay_approval.reverse_entry("service_charge", d, user=user, reason=reason)
     if lb > 0 and not await get_db().lb_fund_ledger.find_one(ref, {"_id": 1}):
         await _lb_ledger_add(entry_date=_today(), direction="out", amount=cents_to_float(lb), **ref,
                              outlet_id=d.get("outlet_id"),

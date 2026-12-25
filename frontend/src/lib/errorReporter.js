@@ -4,7 +4,7 @@
  * - URL relatif bila REACT_APP_BACKEND_URL kosong — di produksi frontend & API satu origin (Caddy), dan dulu laporan
  *   ErrorBoundary tidak pernah terkirim karena hanya dikirim bila variabel itu terisi.
  * - Pembatasan: maks. MAX_PER_WINDOW laporan per 60 dtk per tab, laporan identik (scope + pesan) sekali per 60 dtk —
- *   di bawah kuota server (bucket `public_form` 5/menit per IP, dipakai bersama form publik).
+ *   di bawah kuota server (bucket `public_form` per IP, kuota sendiri).
  * - Tanpa PII: hanya path URL (tanpa query/hash), tanpa user agent, email & deret angka panjang (telepon/NIK/rekening)
  *   disamarkan, teks dipotong. `fetch` langsung (bukan lib/api.js) agar galat pelaporan tidak memicu laporan lagi.
  */

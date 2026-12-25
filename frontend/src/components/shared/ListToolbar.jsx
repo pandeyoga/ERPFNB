@@ -54,8 +54,9 @@ export function StatusTabs({ value, onChange, options, max = 5, ariaLabel = "Fil
   const rest = options.slice(max);
   const activeRest = rest.find((o) => o.key === value);
   return (
-    <div className="flex items-center gap-1.5 min-w-0">
-      <Tabs value={activeRest ? "" : value} onValueChange={onChange}>
+    <div className="flex max-w-full items-center gap-1.5 min-w-0">
+      {/* min-w-0: di HP daftar tab yang menyempit dan bisa digeser, bukan mendorong "Status lain" keluar layar */}
+      <Tabs value={activeRest ? "" : value} onValueChange={onChange} className="min-w-0">
         <TabsList data-testid={testId} aria-label={ariaLabel}>
           {visible.map((o) => (
             <TabsTrigger key={o.key} value={o.key} data-testid={tabTestId ? tabTestId(o.key) : undefined}>

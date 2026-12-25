@@ -37,7 +37,9 @@ def slip_lines(emp: dict) -> dict:
             ("Cicilan Kasbon", read_cents(emp, "advance_repayment")),
         ], cut),
         "total_earnings": cents_to_float(gross), "total_deductions": cents_to_float(cut),
-        "note": f"{partial[0].upper()}{partial[1:]}: gaji pokok dan tunjangan dihitung {days}." if partial else None,
+        "note": " ".join(n for n in (
+            f"{partial[0].upper()}{partial[1:]}: gaji pokok dan tunjangan dihitung {days}." if partial else None,
+            emp.get("advance_note")) if n) or None,
     }
 
 
@@ -66,7 +68,9 @@ async def get_payroll_payslip_data(cycle_id: str, employee_id: str) -> dict:
     return {
         "cycle_id": cycle_id, "doc_no": cycle.get("doc_no"), "period": cycle.get("period"),
         "payroll_date": cycle.get("payroll_date"), "company_name": company_name,
-        "company_npwp": company_npwp, "employee": serialize(emp_data),   # P3/F5: tanpa `*_sen` (API tetap rupiah)
+        "company_npwp": company_npwp,
+        # P3/F5: tanpa `*_sen` (API tetap rupiah); pembanding gaji (`own_pay`) hanya untuk layar persetujuan
+        "employee": {k: v for k, v in serialize(emp_data).items() if k not in ("monthly_pay", "pay_changed_by", "pay_changed_at")},
         "pph21_enabled": cycle.get("pph21_enabled", False),
         "pph21_method": cycle.get("pph21_method"),   # "ter" (PP 58/2023) | "none" | None = siklus lama
         "slip": {**slip_lines(emp_data), "npwp": await _npwp(employee_id), "status": cycle.get("status")},

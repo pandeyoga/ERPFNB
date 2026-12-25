@@ -1,6 +1,5 @@
 """Batas kontrol yang bisa diganti pemilik (`services/control_limits.py`, keputusan 2026-12-25). Tanpa jaringan."""
 import asyncio
-import re
 from pathlib import Path
 
 import mongomock_motor
@@ -71,11 +70,13 @@ def test_isian_salah_ditolak(data, teks):
     assert teks in str(e.value.message if hasattr(e.value, "message") else e.value)
 
 
-def test_bawaan_layar_sama_dengan_server():
-    """Isian awal di layar tidak boleh berbeda dari bawaan yang benar-benar dipakai server."""
-    src = (Path(__file__).parents[2] / "frontend/src/portals/admin/configuration/ControlLimitsPage.jsx").read_text()
-    got = {k: float(v.replace("_", "")) for k, v in re.findall(r"^  (\w+): ([\d_.]+),$", src, re.M)}
-    assert got == {k: float(v) for k, v in DEFAULT_LIMITS.items()}
+def test_layar_mengenal_semua_isian_yang_dijalankan():
+    """Setiap isian yang dipakai server punya label & kotak isian di layar; bawaannya selalu diambil dari server."""
+    from services._business_rules.inherit import KINDS
+    src = (Path(__file__).parents[2] / "frontend/src/components/shared/ruleFields.js").read_text()
+    for kind, spec in KINDS.items():
+        assert f"  {kind}: " in src
+        assert [k for k in spec.defaults if any(f'"{part}"' not in src for part in k.split(".") if part != "enabled")] == []
 
 
 def test_tombol_buat_default_membuat_batas_kontrol(db):

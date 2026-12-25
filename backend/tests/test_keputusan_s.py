@@ -21,7 +21,8 @@ BOS = {"id": "u-bos", "email": "bos@contoh.com", "full_name": "Orang bos", "outl
 # kode → (peran bawaan, toko)
 PEOPLE = {"manager": ("OUTLET_MANAGER", ["o1"]), "manager2": ("OUTLET_MANAGER", ["o2"]), "staff": ("OUTLET_STAFF", ["o1"]),
           "staff2": ("OUTLET_STAFF", ["o2"]), "dapur": ("KITCHEN_STAFF", ["o1"]), "bar": ("BAR_STAFF", ["o1"]),
-          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]), "gudang2": ("INVENTORY_MANAGER", ["*"])}
+          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]),
+          "gudang2": ("INVENTORY_MANAGER", ["o1", "o2"])}                 # tingkat Group lewat daftar semua toko (data contoh)
 
 
 def run(c):
@@ -426,6 +427,333 @@ def test_m187_pratinjau_memberi_tahu_barang_tanpa_harga(app, db):
     run(go())
 
 
+def test_opname_batch_yang_belum_dihitung_ditanyakan_sebelum_diajukan(app, db):
+    """Satu dari tiga batch diisi: barangnya belum selesai dihitung, dan pengajuannya menyebut batch yang tertinggal."""
+    async def go():
+        for no_, qty, exp in (("A", 10, "2027-01-01"), ("B", 5, "2027-02-01"), ("C", 4, "2027-03-01")):
+            await buy("o1", "susu", qty, batch_no=no_, expiry_date=exp)
+        s = await ok(app, "POST", O + "/start", {"outlet_id": "o1"}, by="staff")
+        ids = {b["batch_no"]: b["batch_id"] for b in s["lines"][0]["batches"]}
+
+        async def fill(**qty) -> dict:
+            return await ok(app, "PATCH", f"{O}/{s['id']}/lines", {"lines": [
+                {"item_id": "susu", "batch_id": ids[k], "counted_qty": v} for k, v in qty.items()]}, by="staff")
+        assert (await fill(A=9))["counted_items"] == 0
+        pv = await ok(app, "GET", f"{O}/{s['id']}/submit-preview", by="staff")
+        row, = pv["partial_batches"]
+        assert (pv["counted_items"], row["item_name"], row["missing"], row["total"]) == (0, "Susu UHT", 2, 3)
+        assert [(b["batch_no"], b["expiry_date"], b["system_qty"]) for b in row["batches"]] == [("B", "2027-02-01", 5), ("C", "2027-03-01", 4)]
+        msg = await no(app, "POST", f"{O}/{s['id']}/submit", {}, by="staff", status=409, code="OPNAME_PARTIAL_BATCHES")
+        assert "Susu UHT (2 dari 3 batch)" in msg and await stock("o1", "susu") == 19
+        # selisih besar di barang yang sama disebut sekaligus: satu konfirmasi tidak meloloskan yang belum ditanyakan
+        await fill(A=1_000)
+        both = await no(app, "POST", f"{O}/{s['id']}/submit", {}, by="staff", status=409, code="OPNAME_LARGE_VARIANCE")
+        assert "jauh dari stok sistem: Susu UHT" in both and "Susu UHT (2 dari 3 batch)" in both
+        await fill(A=9)
+        assert (await fill(B=5, C=0))["counted_items"] == 1                      # 0 = batchnya habis, sudah dihitung
+        assert (await ok(app, "GET", f"{O}/{s['id']}/submit-preview", by="staff"))["partial_batches"] == []
+        await fill(C=None)
+        done = await ok(app, "POST", f"{O}/{s['id']}/submit", {"confirmed_item_ids": ["susu"]}, by="staff")
+        assert (done["status"], done["counted_items"]) == ("posted", 0) and await stock("o1", "susu") == 18
+    run(go())
+
+
+# ───────────────────────────── bulan opname: bulan lalu dibukukan ke bulan lalu (M-030) ─────────────────────────────
+
+@pytest.fixture()
+def jam(monkeypatch):
+    """Jam yang bisa dipindah: `jam("2026-12-02")`. Tiap stempel maju sedikit supaya urutan kejadian tetap terbaca."""
+    from datetime import datetime, timedelta
+
+    from core import clock
+    at = {}
+
+    def move(day: str, hour: int = 9):
+        at["t"] = datetime(*map(int, day.split("-")), hour, tzinfo=clock.TZ)
+
+    def now_utc():
+        at["t"] += timedelta(milliseconds=1)
+        return at["t"].astimezone(clock.UTC)
+    monkeypatch.setattr(clock, "now_local", lambda: at["t"])
+    monkeypatch.setattr(clock, "now_utc", now_utc)
+    move("2026-11-20")
+    return move
+
+
+async def sell(db, day: str, amount: int = 5_000_000) -> None:
+    from tests.test_p3_money_f3 import _sales
+    await _sales(db, "o1", day, (amount, 0, 0), [("CASH", amount)])
+
+
+async def opname(app, period: str, counts: dict, *, by="staff") -> str:
+    s = await ok(app, "POST", O + "/start", {"outlet_id": "o1", "period": period}, by=by)
+    await recount(app, s["id"], counts, by=by)
+    return s["id"]
+
+
+async def recount(app, sid: str, counts: dict, *, by="staff") -> dict:
+    return await ok(app, "PATCH", f"{O}/{sid}/lines", {"lines": [{"item_id": i, "counted_qty": q} for i, q in counts.items()]}, by=by)
+
+
+async def journals(db, sid: str) -> dict[str, float]:
+    """{tanggal jurnal: HPP bersih (Dr − Cr)} semua jurnal opname ini; periode jurnal = bulan tanggalnya."""
+    out = {}
+    async for je in db.journal_entries.find({"source_type": "opname", "source_id": {"$regex": f"^{sid}"}, "deleted_at": None}):
+        assert je["period"] == je["entry_date"][:7]
+        out[je["entry_date"]] = sum(ln["dr"] - ln["cr"] for ln in je["lines"] if ln["coa_code"].startswith("5"))
+    return out
+
+
+async def at(day: str, item: str = "beras") -> tuple[float, float]:
+    """(jumlah, nilai) stok o1 per akhir `day`."""
+    from services._inventory.valuation import stock_rows
+    r = await stock_rows(outlet_id="o1", item_ids=[item], as_of=day)
+    return (r[0]["qty"], r[0]["value"]) if r else (0, 0)
+
+
+async def same_as_books(*days: str) -> None:
+    """Kartu stok = saldo buku besar per tiap tanggal (tanpa baris = keduanya nol)."""
+    from services.ai_finance import reconcile
+    seen = {day: (await reconcile.inventory_vs_gl(BOS, as_of=day))["rows"] for day in days}
+    assert any(seen.values()) and all(x["selisih"] == 0 for rows in seen.values() for x in rows), seen
+
+
+async def unfinished(period: str) -> bool:
+    """Tanda M-030 "Belum opname: laba belum final" di Laba Rugi bulan itu."""
+    from services._finance.reports import profit_loss
+    return not (await profit_loss(period=period))["opname"]["final"]
+
+
+async def hpp(period: str) -> float:
+    from services._finance.reports import profit_loss
+    return next(x["total"] for x in (await profit_loss(period=period))["sections"] if x["key"] == "cogs")
+
+
+async def close(period: str) -> None:
+    from services._period import close_period
+    await close_period(period, user=BOS)
+
+
+def test_opname_bulan_lalu_masuk_laba_rugi_bulan_lalu(app, db, jam):
+    """Dihitung 2 Des untuk November: jurnal, mutasi, dan `opname_date` 30 Nov; HPP dan tanda M-030 ikut November. Barang yang
+    datang sebelum dihitung maupun sesudahnya tidak mengganggu, dan harga Desember tidak masuk HPP November."""
+    async def go():
+        await limits(db, opname_approval_idr=2_000_000)
+        await buy("o1", "beras", 100, 10_000)
+        await sell(db, "2026-11-20")
+        assert await unfinished("2026-11")
+        jam("2026-12-02")
+        await sell(db, "2026-12-01")
+        await buy("o1", "beras", 50, 20_000)                                     # datang sebelum dihitung
+        assert [(c["period"], c["book_date"], c["closed"]) for c in await ok(app, "GET", O + "/periods", by="staff")] == [
+            ("2026-12", "2026-12-02", False), ("2026-11", "2026-11-30", False)]
+        sid = await opname(app, "2026-11", {"beras": 60})
+        jam("2026-12-04")
+        await buy("o1", "beras", 20, 20_000)                                     # datang sesudah dihitung, sebelum diajukan
+        d = await ok(app, "GET", f"{O}/{sid}", by="staff")
+        assert (d["period"], d["counted_on"], d["booking"]["date"], d["booking"]["problem"]) == ("2026-11", "2026-12-02", "2026-11-30", None)
+        pv = await ok(app, "GET", f"{O}/{sid}/submit-preview", by="staff")
+        assert (pv["book_date"], pv["loss_value"], pv["late_items"]) == ("2026-11-30", 900_000, 0)
+        assert [(m["item_name"], m["qty"]) for m in pv["moved"]] == [("Beras", 20)]
+        done = await submit(app, sid)
+        assert (done["status"], done["opname_date"], done["counted_on"]) == ("posted", "2026-11-30", "2026-12-02")
+        assert await journals(db, sid) == {"2026-11-30": 900_000}                # 90 kg × harga November
+        mv = await db.inventory_movements.find_one({"ref_id": sid})
+        assert (mv["movement_date"], mv["qty"], mv["counted_on"]) == ("2026-11-30", -90, "2026-12-02")
+        assert (await at("2026-11-30"), await at("2026-12-02"), await at("2026-12-04")) == (
+            (10, 100_000), (60, 1_100_000), (80, 1_500_000))
+        await same_as_books("2026-11-30", "2026-12-02", "2026-12-04")
+        assert not await unfinished("2026-11") and await hpp("2026-11") == 900_000
+        assert await unfinished("2026-12") and await hpp("2026-12") == 0         # Desember tetap harus diopname sendiri
+        assert (await submit(app, await opname(app, "2026-12", {"beras": 80})))["opname_date"] == "2026-12-04"
+        assert not await unfinished("2026-12")
+    run(go())
+
+
+def test_opname_bulan_lalu_kekurangan_sesudah_bulan_itu_dipisah(app, db, jam):
+    """Kurang 160 kg padahal per 30 Nov hanya ada 100 kg: 60 kg pasti habis di Desember. Tanpa dipisah, stok per 30 Nov minus
+    dan HPP November kebesaran."""
+    async def go():
+        await buy("o1", "beras", 100, 10_000)
+        await sell(db, "2026-11-20")
+        jam("2026-12-05")
+        await buy("o1", "beras", 100, 20_000)
+        await sell(db, "2026-12-04")
+        sid = await opname(app, "2026-11", {"beras": 40})
+        pv = await ok(app, "GET", f"{O}/{sid}/submit-preview", by="staff")
+        assert (pv["loss_value"], pv["late_items"], pv["late_value"]) == (2_200_000, 1, 1_200_000)
+        done = await submit(app, sid)
+        assert done["variance_loss_value"] == 2_200_000
+        done = await ok(app, "POST", f"{O}/{sid}/approve", by="gudang")
+        assert (done["opname_date"], done["late_booked_on"], done["variance_loss_value"]) == ("2026-11-30", "2026-12-05", 2_200_000)
+        assert await journals(db, sid) == {"2026-11-30": 1_000_000, "2026-12-05": 1_200_000}
+        assert (await at("2026-11-30"), await at("2026-12-05")) == ((0, 0), (40, 800_000))
+        await same_as_books("2026-11-30", "2026-12-05")
+        linked = {m["movement_date"]: m["journal_entry_id"] async for m in db.inventory_movements.find({"ref_id": sid})}
+        assert linked == {"2026-11-30": done["journal_entry_id"], "2026-12-05": done["late_journal_entry_id"]}
+        # jurnal Desember dari opname November tidak membuat Desember tampak sudah diopname
+        assert not await unfinished("2026-11") and await unfinished("2026-12")
+    run(go())
+
+
+def test_opname_bulan_lalu_sebagian_dilengkapi_opname_kedua(app, db, jam):
+    """Dua opname November yang saling melengkapi menghilangkan tanda November; barang yang baru ada di Desember tidak ditagih."""
+    from services._finance.store_results import opname_note
+
+    async def go():
+        await buy("o1", "beras", 100)
+        await buy("o1", "gula", 10)
+        await sell(db, "2026-11-20")
+        jam("2026-12-03")
+        await buy("o1", "susu", 5, batch_no="D", expiry_date="2027-01-01")
+        await submit(app, await opname(app, "2026-11", {"beras": 98}))
+        note = await opname_note("2026-11-01", "2026-11-30")
+        assert (note["final"], note["badge"]) == (False, "Opname baru 1 dari 2 barang: laba belum final")
+        await submit(app, await opname(app, "2026-11", {"gula": 9}))
+        assert not await unfinished("2026-11") and await hpp("2026-11") == 30_000
+    run(go())
+
+
+def test_opname_bulan_lalu_batch_tetap_sama_dengan_stok(app, db, jam):
+    async def go():
+        await buy("o1", "susu", 10, 10_000, batch_no="N", expiry_date="2027-02-01")
+        jam("2026-12-03")
+        await buy("o1", "susu", 10, 20_000, batch_no="D", expiry_date="2027-01-01")
+        s = await ok(app, "POST", O + "/start", {"outlet_id": "o1", "period": "2026-11"}, by="staff")
+        ids = {b["batch_no"]: b["batch_id"] for b in s["lines"][0]["batches"]}
+        await ok(app, "PATCH", f"{O}/{s['id']}/lines", {"lines": [
+            {"item_id": "susu", "batch_id": ids["N"], "counted_qty": 6}, {"item_id": "susu", "batch_id": ids["D"], "counted_qty": 11}]},
+            by="staff")
+        await submit(app, s["id"])
+        rows = {b["batch_no"]: b async for b in db.inventory_batches.find({"item_id": "susu"})}
+        assert {k: b["qty_remaining"] for k, b in rows.items()} == {"N": 6, "D": 11} and await stock("o1", "susu") == 17
+        assert rows["D"]["first_in_date"] == "2026-12-03"                        # batch Desember tidak tampak masuk November
+        assert await at("2026-11-30", "susu") == (7, 70_000) and await journals(db, s["id"]) == {"2026-11-30": 30_000}
+        await same_as_books("2026-11-30", "2026-12-03")
+    run(go())
+
+
+def test_opname_hanya_bulan_ini_atau_bulan_lalu_yang_belum_ditutup(app, db, jam):
+    async def go():
+        await buy("o1", "beras", 100)
+        jam("2026-12-25")
+        for period, words in (("2027-01", "Jan 2027 belum berjalan"), ("2026-10", "Okt 2026 sudah lewat lebih dari satu bulan")):
+            msg = await no(app, "POST", O + "/start", {"outlet_id": "o1", "period": period}, by="staff", status=400, code="OPNAME_PERIOD")
+            assert words in msg and "Des 2026 (bulan ini) atau Nov 2026 (bulan lalu)" in msg
+        await close("2026-11")
+        msg = await no(app, "POST", O + "/start", {"outlet_id": "o1", "period": "2026-11"}, by="staff", status=400, code="PERIOD_CLOSED")
+        assert msg == ("Buku Nov 2026 sudah ditutup, jadi opname tidak bisa dibukukan ke bulan itu. Pilih Des 2026, atau minta "
+                       "manajer keuangan membuka kembali buku Nov 2026.")
+        assert [(c["period"], c["closed"]) for c in await ok(app, "GET", O + "/periods", by="staff")] == [("2026-12", False), ("2026-11", True)]
+        assert await db.opname_sessions.count_documents({}) == 0
+        assert (await ok(app, "POST", O + "/start", {"outlet_id": "o1"}, by="staff"))["period"] == "2026-12"
+    run(go())
+
+
+def test_opname_berjalan_yang_bulannya_ditutup_pindah_bulan_tanpa_hitung_ulang(app, db, jam):
+    from services._period.checks import closing_checks
+
+    async def warned(period: str) -> dict:
+        return next(c for c in (await closing_checks(period))["checks"] if c["id"] == "open_opname")
+
+    async def go():
+        await buy("o1", "beras", 100)
+        jam("2026-12-03")
+        sid = await opname(app, "2026-11", {"beras": 98})
+        other = await opname(app, "2026-12", {"beras": 98})
+        row = await warned("2026-11")                                            # hanya opname November yang disebut
+        doc = (await ok(app, "GET", f"{O}/{sid}", by="staff"))["doc_no"]
+        assert (row["status"], row["count"]) == ("warn", 1) and f"{doc} Toko Satu" in row["detail"] and "Nov 2026 ditutup" in row["detail"]
+        assert (await warned("2026-12"))["count"] == 2
+        await close("2026-11")
+        for path, method in (("submit-preview", "GET"), ("submit", "POST")):
+            msg = await no(app, method, f"{O}/{sid}/{path}", by="staff", status=400, code="PERIOD_CLOSED")
+            assert "Buku Nov 2026 sudah ditutup" in msg and "Ganti periode opname ini ke Des 2026" in msg
+        assert (await ok(app, "GET", f"{O}/{sid}", by="staff"))["booking"]["problem"] == msg
+        assert await stock("o1") == 100
+        await no(app, "PATCH", f"{O}/{sid}/period", {"period": "2026-10"}, by="staff", status=400)
+        await no(app, "PATCH", f"{O}/{sid}/period", {"period": "2026-12"}, by="staff2", status=404)
+        d = await ok(app, "PATCH", f"{O}/{sid}/period", {"period": "2026-12"}, by="staff")
+        assert (d["period"], d["counted_items"], d["booking"]["problem"]) == ("2026-12", 1, None)
+        await submit(app, sid)
+        assert await journals(db, sid) == {"2026-12-03": 20_000}
+        await no(app, "PATCH", f"{O}/{sid}/period", {"period": "2026-12"}, by="staff", status=409)      # sudah dibukukan
+        await ok(app, "POST", f"{O}/{other}/cancel", by="staff")
+    run(go())
+
+
+def test_opname_disahkan_bulan_berikutnya_tetap_masuk_bulan_opnamenya(app, db, jam):
+    async def go():
+        jam("2026-12-01")
+        await buy("o1", "beras", 100)
+        jam("2026-12-30")
+        sid = await count(app, {"beras": 40})
+        doc = await submit(app, sid)
+        assert (doc["status"], doc["opname_date"]) == ("awaiting_approval", "2026-12-30")
+        assert "30 Des 2026" in (await told(db, "gudang", doc["doc_no"]))[0]["body"]
+        jam("2027-01-03")
+        await buy("o1", "beras", 10)
+        await close("2026-12")
+        d = await ok(app, "GET", f"{O}/{sid}", by="gudang")
+        msg = await no(app, "POST", f"{O}/{sid}/approve", by="gudang", status=400, code="PERIOD_CLOSED")
+        assert d["booking"]["problem"] == msg and "Tolak opname ini supaya tim toko memindahkannya ke Jan 2027" in msg
+        assert "membuka kembali buku Des 2026" in msg and await stock("o1") == 110
+        from services._period import reopen_period
+        await reopen_period("2026-12", user=BOS, reason="Opname belum disahkan")
+        await ok(app, "POST", f"{O}/{sid}/approve", by="gudang")
+        assert await journals(db, sid) == {"2026-12-30": 600_000} and await stock("o1") == 50
+        await same_as_books("2026-12-30", "2027-01-03")
+    run(go())
+
+
+@pytest.mark.parametrize("menunggu", [False, True])
+def test_opname_lama_bertanggal_bulan_lain_mengikuti_periodenya(app, db, jam, menunggu):
+    """Sesi dari sebelum aturan ini: periode November tetapi `opname_date` 25 Des."""
+    async def go():
+        await limits(db, opname_approval_idr=0 if menunggu else 5_000_000)
+        await buy("o1", "beras", 100)
+        jam("2026-12-25")
+        sid = await opname(app, "2026-11", {"beras": 98})
+        if menunggu:
+            await submit(app, sid)
+        await db.opname_sessions.update_one({"id": sid}, {"$set": {"opname_date": "2026-12-25"}, "$unset": {"counted_on": ""}})
+        d = await ok(app, "GET", f"{O}/{sid}", by="gudang")
+        assert (d["booking"]["date"], d["counted_on"]) == ("2026-11-30", "2026-12-25")
+        done = await (ok(app, "POST", f"{O}/{sid}/approve", by="gudang") if menunggu else submit(app, sid))
+        assert (done["status"], done["opname_date"]) == ("posted", "2026-11-30") and await journals(db, sid) == {"2026-11-30": 20_000}
+    run(go())
+
+
+def test_opname_barang_bergerak_antara_dihitung_dan_diajukan(app, db, jam):
+    """Yang bergerak sesudah dihitung bukan selisih; yang hanya terlambat dicatat (barangnya sudah ada/hilang waktu dihitung)
+    tetap ikut pembanding. Menyimpan ulang hitungan = dihitung sekarang."""
+    from services import procurement_service as ps
+
+    async def left(sid: str) -> dict:
+        return await ok(app, "GET", f"{O}/{sid}/submit-preview", by="staff")
+
+    async def go():
+        jam("2026-12-10")
+        await buy("o1", "beras", 100)
+        w = await ok(app, "POST", "/api/inventory/waste", {"outlet_id": "o1", "cause": "tumpah", "lines": [{"item_id": "beras", "qty": 5}]}, by="dapur")
+        sid = await count(app, {"beras": 125})                                   # 100 − 5 tumpah + 30 yang datang kemarin
+        jam("2026-12-11")
+        await ps.post_gr({"vendor_id": "v1", "outlet_id": "o1", "invoice_no": "TELAT", "receive_date": "2026-12-09", "lines": [
+            {"item_id": "beras", "item_name": "Beras", "qty_received": 30, "unit": "kg", "unit_cost": 10_000}]}, user=BOS)
+        await ok(app, "POST", f"/api/inventory/waste/{w['id']}/approve", by="manager")
+        pv = await left(sid)
+        assert (pv["moved"], pv["variance_items"]) == ([], 0)                    # sudah ikut terhitung: tidak ada selisih
+        await use("o1", "beras", 7)                                              # benar-benar keluar sesudah dihitung
+        pv = await left(sid)
+        assert ([m["qty"] for m in pv["moved"]], pv["variance_items"]) == ([-7], 0)
+        await recount(app, sid, {"beras": 117})
+        pv = await left(sid)
+        assert (pv["moved"], pv["loss_value"]) == ([], 10_000)                   # stok 118, dihitung 117
+        await submit(app, sid)
+        assert await stock("o1") == 117
+    run(go())
+
+
 # ───────────────────────────── M-196: siapa mengirim, siapa menerima ─────────────────────────────
 
 T = "/api/inventory/transfers"
@@ -459,7 +787,8 @@ def test_m196_manajer_toko_kirim_manajer_tujuan_terima(app, db):
         assert await stock("o1") == 40 and await transit(db) == (600_000, 600_000)
         note, = await told(db, "manager2", "Barang dalam perjalanan")
         assert "Toko Satu" in note["body"] and note["link"] == f"/inventory/transfers/{t['id']}"
-        assert not await told(db, "gudang", "Barang dalam perjalanan")            # toko tujuan sudah punya orangnya
+        for g in ("gudang", "gudang2"):
+            assert not await told(db, g, "Barang dalam perjalanan"), g            # toko tujuan sudah punya orangnya
         assert (await ok(app, "GET", "/api/outlet/home", by="manager2"))["incoming_transfer_count"] == 1
         assert (await ok(app, "GET", "/api/outlet/home", by="manager"))["incoming_transfer_count"] == 0
         user = await person("manager2")
@@ -469,6 +798,11 @@ def test_m196_manajer_toko_kirim_manajer_tujuan_terima(app, db):
         assert got["viewer"]["can_receive"] and (got["from_outlet_name"], got["people"]["sent_by"]) == ("Toko Satu", "Orang manager")
         r = await ok(app, "POST", f"{T}/{t['id']}/receive", by="manager2")
         assert r["status"] == "received" and not r.get("shortage_status")
+        # yang kalah cepat membaca kata di layar, bukan kode status
+        assert await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409) == (
+            "Kiriman ini sekarang berstatus Diterima, jadi tidak bisa diterima lagi. Muat ulang halaman.")
+        await db.transfers.update_one({"id": t["id"]}, {"$set": {"status": "receiving"}})
+        assert "berstatus Proses Terima" in await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409)
         assert await stock("o2") == 60 and await transit(db) == (0, 0)
     run(go())
 

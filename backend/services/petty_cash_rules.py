@@ -25,6 +25,7 @@ from utils.rupiah import rp
 
 SETTING_KEY = "petty_cash_categories"     # dokumen di system_settings
 ACCOUNT_TYPES = ("expense",)
+MAPPING_PERM = "finance.coa.manage"       # = guard simpan Pemetaan Akun
 APPROVER_PERMS = ("finance.payment.approve", "outlet.daily_sales.validate")   # = guard approve/reject: harus punya keduanya
 # (id, nama, kode akun beban COA standar)
 DEFAULTS = (("bahan", "Bahan", "5101"), ("kebersihan", "Kebersihan", "5301"), ("transport", "Parkir & Transport", "5303"),
@@ -80,9 +81,23 @@ async def resolve_category(payload: dict) -> dict:
     if not cat or not cat["active"]:
         raise ValidationError("Kategori ini tidak ada atau sudah dinonaktifkan. Pilih kategori lain.", field="category_id")
     if cat["problem"]:
-        raise ValidationError(f"Kategori {cat['name']} belum bisa dipakai: {cat['problem']}. Minta keuangan memperbaikinya di "
-                              "Pemetaan Akun.", field="category_id")
+        raise ValidationError(f"Kategori {cat['name']} sedang tidak bisa dipakai. Pilih kategori lain, atau minta keuangan "
+                              "memperbaikinya di Pemetaan Akun.", field="category_id")
     return {"category_id": cat["id"], "category_name": cat["name"], "gl_account_id": cat["gl_account_id"]}
+
+
+async def tell_finance(coa: dict, *, user: dict) -> None:
+    """Akun yang dimatikan membuat kategorinya hilang dari pilihan staf → beri tahu pengatur Pemetaan Akun yang lain."""
+    broken = [c["name"] for c in await list_categories() if c["active"] and c["problem"] and c["gl_account_id"] == coa["id"]]
+    if not broken:
+        return
+    people = await users_with_any_perm([MAPPING_PERM], projection={"_id": 0, "id": 1})
+    await outbox.flush([await outbox.enqueue("notification.push", {
+        "user_id": u["id"], "type": "warn", "title": "Kategori kas kecil tidak bisa dipakai toko", "link": "/finance/gl-mapping",
+        "body": f"{', '.join(broken)}: akun {coa.get('code')} {coa.get('name') or ''} dinonaktifkan. Pilih akun lain di Pemetaan Akun.",
+        "source_type": "petty_cash_categories", "source_id": coa["id"],
+    }, key=f"petty_cash_categories:{coa['id']}:{coa.get('updated_at')}:{u['id']}", source_type="petty_cash_categories",
+        source_id=coa["id"]) for u in people if u["id"] != user["id"]])
 
 
 async def save_categories(rows: list[dict], *, user: dict) -> list[dict]:
@@ -121,15 +136,13 @@ async def save_categories(rows: list[dict], *, user: dict) -> list[dict]:
 # ───────────────────────────── batas & struk (M-382) ─────────────────────────────
 
 async def policy_for(outlet_id: str, on_date: str) -> Optional[dict]:
-    """Aturan kas kecil yang berlaku untuk toko itu pada tanggal transaksi (toko → brand → grup); None = tanpa aturan."""
-    outlet = await get_db().outlets.find_one({"id": outlet_id}, {"_id": 0, "brand_id": 1}) or {}
-    rule = await business_rules_service.resolve_rule(rule_type="petty_cash_policy", outlet_id=outlet_id,
-                                                     brand_id=outlet.get("brand_id"), on_date=on_date)
-    if not rule:
+    """Batas kas kecil yang berlaku untuk toko itu pada tanggal transaksi, digabung per isian toko → brand → Group; None = tanpa
+    satu pun aturan."""
+    eff = await business_rules_service.resolve("petty_cash_policy", outlet_id=outlet_id, on_date=on_date)
+    if not eff.rule:
         return None
-    data = rule.get("rule_data") or {}
-    return {**{f: (None if data.get(f) is None else float(data[f])) for f in _POLICY_FIELDS},
-            "require_receipt": data.get("require_receipt") is not False}
+    return {**{f: (None if eff.values[f] is None else float(eff.values[f])) for f in _POLICY_FIELDS},
+            "require_receipt": eff.values["require_receipt"] is not False}
 
 
 async def month_spent_sen(outlet_id: str, on_date: str) -> int:

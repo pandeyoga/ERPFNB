@@ -39,21 +39,7 @@ ANOMALY_TYPE_LABELS: dict[str, str] = {
 
 VALID_STATUSES = ("open", "acknowledged", "investigating", "resolved", "false_positive")
 
-DEFAULT_THRESHOLDS: dict[str, dict] = {
-    "sales_deviation": {
-        "enabled": True, "sigma_mild": 1.5, "sigma_severe": 2.5,
-        "window_days": 14, "min_points": 7,
-    },
-    "vendor_price_spike": {
-        "enabled": True, "pct_mild": 15, "pct_severe": 30, "window_days": 90,
-    },
-    "vendor_leadtime": {
-        "enabled": True, "days_mild": 3, "days_severe": 7, "window_days": 90,
-    },
-    "ap_cash_spike": {
-        "enabled": True, "pct_mild": 15, "pct_severe": 30,
-    },
-}
+DEFAULT_THRESHOLDS = business_rules_service.ANOMALY_DEFAULTS
 
 
 # ============================================================
@@ -117,26 +103,10 @@ async def resolve_thresholds(
     *, outlet_id: Optional[str] = None, brand_id: Optional[str] = None,
     on_date: Optional[str] = None,
 ) -> dict:
-    """Resolve effective anomaly thresholds per scope (outlet → brand → group).
-
-    Returns a fully-populated threshold dict with defaults merged in for any
-    missing sub-detector.
-    """
-    on_date = on_date or _today_iso()
-    rule = await business_rules_service.resolve_rule(
-        rule_type="anomaly_threshold_policy",
-        outlet_id=outlet_id, brand_id=brand_id, on_date=on_date,
-    )
-    merged = {k: dict(v) for k, v in DEFAULT_THRESHOLDS.items()}
-    if rule:
-        data = rule.get("rule_data") or {}
-        for k, v in data.items():
-            if k in merged and isinstance(v, dict):
-                merged[k].update(v)
-        merged["_rule_id"] = rule.get("id")
-        merged["_rule_scope_type"] = rule.get("scope_type")
-        merged["_rule_scope_id"] = rule.get("scope_id")
-        merged["_rule_version"] = rule.get("version")
-    else:
-        merged["_rule_id"] = None
-    return merged
+    """Ambang yang berlaku untuk lingkup ini, digabung per isian (outlet → brand → group → bawaan); `_rule_*` = aturan paling
+    khusus yang ikut berlaku."""
+    eff = await business_rules_service.resolve("anomaly_threshold_policy", outlet_id=outlet_id, brand_id=brand_id,
+                                               on_date=on_date or _today_iso())
+    rule = eff.rule or {}
+    return {**eff.nested(), "_rule_id": rule.get("id"), "_rule_scope_type": rule.get("scope_type"),
+            "_rule_scope_id": rule.get("scope_id"), "_rule_version": rule.get("version")}

@@ -23,7 +23,10 @@ class RateLimiter:
         "login":       (10, 60),   # 10 req per 60s per ip
         "ai":          (30, 60),   # 30 req per 60s per user
         "voice":       (120, 60),  # 120 req per 60s per user — STT/TTS suara (tanpa model Claude; bacaan per kalimat)
-        "public_form": (5,  60),   # 5 req per 60s per ip (anti-spam A9 fix)
+        "public_form": (10, 60),         # per formulir per ip: beberapa tamu di satu Wi-Fi toko (S6)
+        "public_form_hour": (60, 3600),  # per formulir per ip: penebak nomor yang sabar (dulu 5/menit = 300/jam)
+        "public_contact": (5, 3600),     # per formulir per nomor HP/email, dari ip mana pun (services/public_form_limits.py)
+        "page_view":   (120, 60),        # pencatat kunjungan halaman situs, per ip
         "webhook":     (60, 60),   # 60 req per 60s per ip — webhook tanpa login (Telegram; S-18 / R3-12)
         "api":         (1000, 60), # 1000 req per 60s per user (general; raised to avoid false 429s during fast SPA navigation + dashboard polling)
     }
@@ -33,6 +36,7 @@ class RateLimiter:
         # in-memory store: key -> (window_start, count)
         self._store: dict[str, tuple[float, int]] = {}
         self._lock = asyncio.Lock()
+        self._swept = 0.0
 
     def configure(self, bucket: str, *, limit: int, window_sec: int) -> None:
         self.buckets[bucket] = (limit, window_sec)
@@ -43,6 +47,9 @@ class RateLimiter:
         now = time.time()
         ck = f"{bucket}:{key}"
         async with self._lock:
+            if len(self._store) > 10_000 and now - self._swept > 60:      # kunci per nomor/ip tidak menumpuk selamanya
+                self._swept, longest = now, max(w for _, w in self.buckets.values())
+                self._store = {k: v for k, v in self._store.items() if now - v[0] < longest}
             window_start, count = self._store.get(ck, (now, 0))
             if now - window_start >= window:
                 # Reset window

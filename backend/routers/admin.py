@@ -263,6 +263,17 @@ async def business_rules_timeline(
     return ok_envelope(rows)
 
 
+@router.get("/business-rules/effective")
+async def effective_business_rules(
+    rule_type: str, scope_type: str = Query("group", pattern="^(group|brand|outlet)$"), scope_id: str = "*",
+    on_date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    user: dict = Depends(_RULES_DEP),
+):
+    """Nilai yang berlaku di lingkup ini per isian, asalnya, dan aturan toko/brand di bawahnya yang lebih longgar."""
+    await _require_rule_perm(user, rule_type)
+    return ok_envelope(await business_rules_service.overview(rule_type, scope_type, scope_id, on_date))
+
+
 @router.get("/business-rules/{rule_id}")
 async def get_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     doc = await business_rules_service.get_rule(rule_id)
@@ -270,25 +281,29 @@ async def get_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     return ok_envelope(doc)
 
 
+_REPLACE = Query(False, description="true = akhiri aturan aktif yang bentrok; tanpa ini jawabannya 409 RULE_OVERLAP berisi akibatnya")
+
+
 @router.post("/business-rules")
-async def create_business_rule(payload: BusinessRuleIn, user: dict = Depends(_RULES_DEP)):
+async def create_business_rule(payload: BusinessRuleIn, replace: bool = _REPLACE, user: dict = Depends(_RULES_DEP)):
     body = payload.sent()
     rt = body.get("rule_type", "approval_workflow")
     await _require_rule_perm(user, rt)
 
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.create_workflow(body, user=user))
-    return ok_envelope(await business_rules_service.create_rule(body, user=user))
+    return ok_envelope(await business_rules_service.create_rule(body, user=user, replace=replace))
 
 
 @router.patch("/business-rules/{rule_id}")
-async def update_business_rule(rule_id: str, payload: BusinessRuleIn, user: dict = Depends(_RULES_DEP)):
+async def update_business_rule(rule_id: str, payload: BusinessRuleIn, replace: bool = _REPLACE,
+                               user: dict = Depends(_RULES_DEP)):
     rt = await _existing_rule_type(rule_id)
     await _require_rule_perm(user, rt)
 
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.update_workflow(rule_id, payload.sent(), user=user))
-    return ok_envelope(await business_rules_service.update_rule(rule_id, payload.sent(), user=user))
+    return ok_envelope(await business_rules_service.update_rule(rule_id, payload.sent(), user=user, replace=replace))
 
 
 @router.post("/business-rules/{rule_id}/duplicate")
@@ -314,12 +329,12 @@ async def archive_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
 
 
 @router.post("/business-rules/{rule_id}/activate")
-async def activate_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
+async def activate_business_rule(rule_id: str, replace: bool = _REPLACE, user: dict = Depends(_RULES_DEP)):
     rt = await _existing_rule_type(rule_id)
     await _require_rule_perm(user, rt)
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.update_workflow(rule_id, {"active": True}, user=user))
-    return ok_envelope(await business_rules_service.activate_rule(rule_id, user=user))
+    return ok_envelope(await business_rules_service.activate_rule(rule_id, user=user, replace=replace))
 
 
 @router.delete("/business-rules/{rule_id}")

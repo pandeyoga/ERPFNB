@@ -12,12 +12,12 @@ from typing import Iterable, Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
-from core.clock import now_iso as _now
+from core.clock import date_label, local_date_str, now_iso as _now
 from core.db import get_db, serialize
 from core.enums import OpnameStatus as St
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents, to_cents
-from services._inventory import notices
+from services._inventory import notices, opname_booking
 
 ENTITY = "stock_opname"
 LINK = "/inventory/opname/{}"
@@ -42,6 +42,9 @@ def counters(sess: dict, user: Optional[dict] = None) -> list[str]:
 def plain(sess: dict) -> dict:
     """Dokumen untuk layar. Data sebelum M-187: `submitted` = sudah dibukukan saat diajukan → tampil `posted`."""
     d = serialize(sess)
+    # hari menghitung; sesi lama: hari hitungan terakhir disimpan, atau hari sesinya dibuat (tanggal opname waktu itu)
+    d["counted_on"] = d.get("counted_on") or local_date_str(max((ln.get("counted_at") or "" for ln in d.get("lines") or []),
+                                                               default="") or d.get("created_at")) or d.get("opname_date")
     if d.get("status") == St.SUBMITTED:
         d.update({"status": St.POSTED, "posted_at": d.get("posted_at") or d.get("submitted_at"),
                   "posted_by": d.get("posted_by") or d.get("submitted_by")})
@@ -57,6 +60,8 @@ async def view(sess: dict, user: Optional[dict] = None) -> dict:
                    "approved_by": names.get(d.get("approved_by")), "rejected_by": names.get(d.get("rejected_by"))}
     if d["status"] == St.IN_PROGRESS or d.get("approval_limit_idr") is None:
         d["approval_limit_idr"] = await limit_idr(d["outlet_id"])
+    if d["status"] in (St.IN_PROGRESS, St.AWAITING_APPROVAL):
+        d["booking"] = await opname_booking.state(d)
     if user is not None and d["status"] == St.AWAITING_APPROVAL:
         from services._approval.authority import decide
         d["viewer"] = await decide(ENTITY, d, user, warn=False)
@@ -64,13 +69,6 @@ async def view(sess: dict, user: Optional[dict] = None) -> dict:
 
 
 # ───────────────────────────── cek sebelum mengajukan / membukukan ─────────────────────────────
-
-async def assert_period_open(sess: dict, action: str) -> None:
-    from services._period import assert_period_unlocked, derive_period_from_date
-    p = derive_period_from_date(sess["opname_date"])
-    if p:
-        await assert_period_unlocked(p, action=action)
-
 
 def _counted(sess: dict) -> dict[str, dict]:
     return {ln["item_id"]: ln for ln in sess.get("lines") or [] if ln.get("counted_qty") is not None}
@@ -168,33 +166,38 @@ async def ask_approvers(sess: dict, user: dict) -> None:
     await notices.flush(await notices.enqueue(
         who, event=f"ask:{sess['submitted_at']}", title=f"Opname {sess['doc_no']} menunggu disahkan",
         body=f"{await notices.outlet_name(sess['outlet_id'])}: selisih {notices.rp(read_cents(sess, 'variance_abs_value'))}, "
-             f"{notices.why_waiting(sess['approval_limit_idr'])}. Stok belum berubah.",
+             f"{notices.why_waiting(sess['approval_limit_idr'])}. Dicatat per {date_label(sess['opname_date'])} setelah "
+             "disahkan; stok belum berubah.",
         link=LINK.format(sess["id"]), source_type=ENTITY, source_id=sess["id"]))
 
 
 async def approve_opname(id_: str, *, user: dict, note: Optional[str] = None) -> dict:
-    """Sahkan selisih yang menunggu: stok & jurnal berubah sekarang, sebesar selisih saat diajukan."""
+    """Sahkan selisih yang menunggu: stok & jurnal disesuaikan sebesar selisih saat diajukan, bertanggal di bulan opnamenya
+    walaupun disahkan bulan berikutnya."""
     from services import inventory_service as inv
     from services._approval.permissions import enforce_sod
     sess = await _waiting(id_)
     await enforce_sod(ENTITY, sess, user)
-    await assert_period_open(sess, "mengesahkan stock opname")
+    await opname_booking.assert_approvable(sess)
     keys: list[str] = []
     async with inv.stock_lock(get_db(), sess["outlet_id"], list(_counted(sess))):
         done: dict = {}
         async with claimed("opname_sessions", id_, St.AWAITING_APPROVAL, "posting", St.POSTED, done_fields=done,
                            message="Opname ini sedang/sudah diputus orang lain. Muat ulang halaman.") as cur:
-            specs = inv._opname_specs(cur, cur["lines"], user)
+            cur = {**cur, "opname_date": opname_booking.approval_date(cur)}
+            specs = await inv._dated_specs(cur, cur["lines"], user)
             await assert_fits_stock(cur, specs)
 
             async def tell():
                 keys.extend(await notices.enqueue(
                     set(counters(cur)) - {user["id"]}, event=f"approved:{cur['submitted_at']}", type_="done",
                     title=f"Opname {cur['doc_no']} disahkan", link=LINK.format(id_), source_type=ENTITY, source_id=id_,
-                    body=f"Disahkan {user.get('full_name') or 'manajer gudang'}. Stok sudah disesuaikan."))
+                    body=f"Disahkan {user.get('full_name') or 'manajer gudang'}. Stok disesuaikan per "
+                         f"{date_label(cur['opname_date'])}."))
             now = _now()
             done.update(await inv.book_opname(cur, cur["lines"], specs, user=user, extra=tell))
-            done.update({"approved_at": now, "approved_by": user["id"], "approval_note": (note or "").strip() or None,
+            done.update({"opname_date": cur["opname_date"], "approved_at": now, "approved_by": user["id"],
+                         "approval_note": (note or "").strip() or None,
                          "approval_chain": [{"action": "approved", "approver_id": user["id"],
                                              "approver_name": user.get("full_name"), "at": now, "note": note}]})
     await notices.flush(keys)

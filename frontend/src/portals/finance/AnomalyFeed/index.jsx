@@ -2,7 +2,7 @@
  * Lists anomaly_events with filter + triage actions + detail drawer.
  */
 import { useEffect, useRef, useState, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useDebounce } from "@/hooks/useDebounce"; // Phase 5C.5
 import {
   AlertTriangle, CheckCircle2, Play,
@@ -28,12 +28,16 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import AnomalyAnalyticsDashboard from "@/components/shared/AnomalyAnalyticsDashboard"; // Phase 5C.6
 import AnomalyDetailSheet, { SEVERITY_LABELS, sevBucket, severityStyle } from "@/components/shared/AnomalyDetailSheet";
-import { ThresholdSettingsDialog } from "./ThresholdSettingsDialog";
+import { canOpenPath } from "@/lib/unifiedNav";
+import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
 import { MoreFilters } from "@/components/shared/ListToolbar";
 
 const LABEL = "text-xs font-medium text-muted-foreground";
+
+/** Ambang diatur di satu tempat (Business Rules), dengan asal tiap angka dan riwayatnya. */
+const RULES_PATH = "/admin/configuration";
 
 /** Status triage anomali — label & warna dari kamus global StatusPill. */
 const TRIAGE_STATUSES = ["open", "acknowledged", "investigating", "resolved", "false_positive"];
@@ -67,7 +71,7 @@ export default function AnomalyFeed({ embedded = false }) {
   const [showScanDialog, setShowScanDialog] = useState(false);
   const [lastScan, setLastScan] = useState(null);
   const [scanResult, setScanResult] = useState(null);
-  const [showThresholdSettings, setShowThresholdSettings] = useState(false);
+  const { user } = useAuth();
   
   // Phase 5C.5: Debounced search query
   const debouncedQuery = useDebounce(fQuery, 300);
@@ -204,13 +208,13 @@ export default function AnomalyFeed({ embedded = false }) {
         aria-label="Muat ulang" title="Muat ulang" data-testid="anomaly-reload-btn">
         <RefreshCw className={cn(loading && "animate-spin")} />
       </Button>
-      <Button variant="outline" size="icon"
-        onClick={() => setShowThresholdSettings(true)}
-        aria-label="Pengaturan threshold anomali"
-        title="Pengaturan threshold anomali"
-        data-testid="anomaly-threshold-settings-btn">
-        <SlidersHorizontal />
-      </Button>
+      {canOpenPath(user, RULES_PATH) && (
+        <Button variant="outline" size="icon" asChild>
+          <Link to={`${RULES_PATH}/anomaly-thresholds`} aria-label="Atur ambang anomali" title="Atur ambang anomali" data-testid="anomaly-threshold-settings-btn">
+            <SlidersHorizontal />
+          </Link>
+        </Button>
+      )}
       <Button onClick={() => setShowScanDialog(true)} disabled={scanning} data-testid="anomaly-scan-btn">
         <Play className={cn(scanning && "animate-pulse")} />
         {scanning ? "Memindai…" : "Jalankan Scan"}
@@ -437,10 +441,6 @@ export default function AnomalyFeed({ embedded = false }) {
         />
       )}
 
-      {/* Threshold Settings Dialog */}
-      {showThresholdSettings && (
-        <ThresholdSettingsDialog onClose={() => setShowThresholdSettings(false)} />
-      )}
       </div>
     </div>
   );

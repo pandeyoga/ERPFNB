@@ -35,7 +35,7 @@ async def _final_effects(s: dict) -> Optional[str]:
             and r.get("brand_id") in (None, "", s.get("brand_id"))]
     if runs:
         return (f"Insentif {period_label(month)} ({runs[0].get('doc_no') or runs[0].get('scheme_name') or 'insentif'}) sudah diposting "
-                "dari penjualan bulan ini, jadi penjualannya tidak bisa dibuka lagi. Koreksi lewat jurnal manual.")
+                "dari penjualan bulan ini. Batalkan dulu di Keuangan > Uang Karyawan, lalu buka kembali penjualannya.")
     if await credit_note_service.active_notes_for_ref(s["id"]):
         return "Penjualan ini sudah punya refund. Batalkan refundnya dulu di Credit Notes, lalu buka kembali."
     return None

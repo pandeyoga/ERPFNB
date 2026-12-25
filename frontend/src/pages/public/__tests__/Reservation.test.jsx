@@ -53,3 +53,20 @@ test("waLink: nomor telepon rumah tidak dijadikan WhatsApp; format nomor dinorma
   expect(waLink({ whatsapp: "+62 813-9876-5432" }, "a b")).toBe("https://wa.me/6281398765432?text=a%20b");
   expect(waLink({})).toBe("");
 });
+
+test("jam, area, dan batas tamu mengikuti toko yang dipilih, tanpa memanggil API yang butuh login (R9)", async () => {
+  global.fetch = jest.fn((url) => Promise.resolve({ json: () => Promise.resolve({ success: true,
+    data: url.includes("reservation-settings") ? { time_slots: ["17:00", "19:30"], area_options: ["Teras"], max_pax: 3 }
+      : url.endsWith("contact-channels") ? {} : outlets }) }));
+  const { container } = render(<Reservation />);
+  fireEvent.click(await screen.findByRole("button", { name: /Toko Aktif/ }));
+  expect(await screen.findByRole("button", { name: "Teras" })).toBeInTheDocument();
+  fireEvent.change(container.querySelector("input[type=date]"), { target: { value: "2099-01-10" } });
+  expect(screen.getByRole("button", { name: /19:30/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /18:00/ })).toBeNull();
+  for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole("button", { name: "+" }));
+  expect(screen.getByText("3")).toBeInTheDocument();
+  const urls = global.fetch.mock.calls.map(([u]) => u);
+  expect(urls).toContain("/api/public/reservation-settings?outlet_id=a");
+  expect(urls.some((u) => u.startsWith("/api/reservations"))).toBe(false);
+});

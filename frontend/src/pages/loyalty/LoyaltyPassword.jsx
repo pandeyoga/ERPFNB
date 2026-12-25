@@ -36,9 +36,23 @@ export default function LoyaltyPassword() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [answer, setAnswer] = useState(null);
+  const [canSend, setCanSend] = useState(null);      // null = belum diketahui: tidak menjanjikan apa pun
 
   useEffect(() => {
-    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+    // Tautan yang ditempel di tab yang sudah membuka halaman ini hanya mengganti bagian # (halaman tidak dimuat ulang)
+    const read = () => {
+      const secret = window.location.hash.slice(1);
+      if (!secret) return;
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      setLink(secret); setPw(""); setAgain(""); setError(""); setAnswer(null);
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    axios.get(`${API_URL}/api/public/contact-channels`).then((r) => setCanSend(r.data?.data?.password_link_active ?? null)).catch(() => {});
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+
+  useEffect(() => {
     const prev = document.body.style.background;
     document.body.style.background = "#0D0B07";
     return () => { document.body.style.background = prev; };
@@ -53,7 +67,7 @@ export default function LoyaltyPassword() {
 
   const askLink = (e) => {
     e.preventDefault();
-    send("forgot", { phone: phone.trim() }, (d) => setAnswer(d.data));
+    send("forgot", { phone: phone.trim() }, (d) => { setAnswer(d.data); setCanSend(d.data.whatsapp_active); });
   };
   const savePassword = (e) => {
     e.preventDefault();
@@ -69,7 +83,9 @@ export default function LoyaltyPassword() {
         <div>
           <h1 className="font-['Cormorant_Garamond'] text-3xl font-semibold">{link ? "Buat Sandi" : "Lupa Sandi"}</h1>
           <p className="text-sm mt-1" style={muted}>
-            {link ? "Sandi ini dipakai untuk masuk dengan nomor HP Anda." : "Masukkan nomor HP yang terdaftar sebagai member. Tautannya kami kirim ke WhatsApp nomor itu."}
+            {link ? "Sandi ini dipakai untuk masuk dengan nomor HP Anda."
+              : canSend === false ? "Tautan sandi belum bisa dikirim dari halaman ini."
+              : `Masukkan nomor HP yang terdaftar sebagai member.${canSend ? " Tautannya kami kirim ke WhatsApp nomor itu." : ""}`}
           </p>
         </div>
         {error && (
@@ -86,10 +102,14 @@ export default function LoyaltyPassword() {
           </form>
         ) : answer ? (
           <p className="text-sm" role="status" data-testid="loyalty-forgot-answer">{answer.message}</p>
+        ) : canSend === false ? (
+          <p className="text-sm" role="status" data-testid="loyalty-forgot-off">
+            Untuk membuat sandi baru, hubungi toko tempat Anda mendaftar. <Link to="/contact" className="underline" style={{ color: "#C9A876" }}>Hubungi kami</Link>
+          </p>
         ) : (
           <form onSubmit={askLink} className="space-y-4">
             <Field label="Nomor HP" id="loyalty-forgot-phone" type="tel" autoComplete="tel" placeholder="081234567890" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            <Submit loading={loading}>Kirim tautan ke WhatsApp</Submit>
+            <Submit loading={loading}>{canSend ? "Kirim tautan ke WhatsApp" : "Minta tautan sandi"}</Submit>
           </form>
         )}
         <Link to="/loyalty/login" className="block text-sm underline" style={{ color: "#C9A876" }}>Kembali ke halaman masuk</Link>

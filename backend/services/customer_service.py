@@ -6,7 +6,7 @@ from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.exceptions import ForbiddenError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, ValidationError
 from core.pii import mask_fields
 from core.security import dummy_password_hash, run_hash  # S-13: bcrypt di threadpool, bukan event loop
 from core.validators import validate_password_strength
@@ -303,6 +303,29 @@ async def create_customer_from_phone(
     return CustomerInDB(**customer_doc)
 
 
+def number_replaced(stored: dict) -> dict:
+    """Field yang ikut berubah saat STAF mengganti nomor HP member (dibetulkan di admin, atau lewat impor data).
+
+    Yang memegang nomor lama bisa jadi orang lain (kasir salah ketik): sesinya berakhir, tautan sandinya mati, dan sandi
+    yang lahir dari nomor itu dihapus. Sandi yang dibuat member sendiri saat mendaftar di web tetap berlaku."""
+    out = {"token_version": int(stored.get("token_version") or 0) + 1, "password_link": {}, "password_link_quota": {}}
+    if stored.get("password_set_at") or stored.get("is_auto_created"):
+        out.update(hashed_password=None, password_set_at=None)
+    return out
+
+
+def import_ready(stored: Optional[dict], incoming: dict) -> dict:
+    """Baris impor member (Data Management): kunci nomor selalu mengikuti nomornya, dan nomor yang berganti diperlakukan
+    seperti dibetulkan admin. `incoming` boleh hanya sebagian field."""
+    if "phone" not in incoming:
+        return {k: v for k, v in incoming.items() if k != "phone_key"} if stored else incoming
+    key = phone_key(incoming["phone"])
+    out = {**incoming, "phone_key": key}
+    if stored and key != (stored.get("phone_key") or phone_key(stored.get("phone"))):
+        out.update(number_replaced(stored))
+    return out
+
+
 async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_data: CustomerUpdate, *, actor: str,
                           may_edit_identity: bool = True) -> Optional[CustomerInDB]:
     """Ubah profil member; hanya field yang benar-benar berubah yang disimpan dan dicatat di audit_log.
@@ -334,17 +357,22 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
             raise IdentityTakenError("Nomor HP sudah dipakai member lain")
         changes["phone"] = "+" + key
 
-    extra = {"phone_key": changes["phone"][1:]} if "phone" in changes else {}
+    flt, extra = {"id": customer_id}, {}
+    if "phone" in changes:
+        # M-289: tautan sandi yang terkirim ke nomor lama tidak boleh berlaku lagi
+        extra = {"phone_key": changes["phone"][1:], "password_link": {}}
+        if actor != member_actor(customer_id):
+            stored = await db.customers.find_one(flt, {"_id": 0, "token_version": 1, "password_set_at": 1, "is_auto_created": 1}) or {}
+            extra.update(number_replaced(stored))
+            # penerima tautan bisa membuat sandi tepat saat nomornya dibetulkan → bandingkan-lalu-simpan
+            flt["token_version"] = stored.get("token_version")
     try:
         # money-ok: CustomerUpdate hanya nama/HP/tanggal lahir/gender — tanpa field uang
-        await db.customers.update_one(
-            {"id": customer_id},
-            {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)},
-             # M-289: tautan sandi yang terkirim ke nomor lama tidak boleh berlaku lagi
-             **({"$unset": {"password_link": ""}} if "phone" in changes else {})}
-        )
+        res = await db.customers.update_one(flt, {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)}})
     except DuplicateKeyError:
         raise IdentityTakenError("Nomor HP sudah dipakai member lain")
+    if not res.matched_count:
+        raise ConflictError("Data member ini baru saja berubah. Muat ulang halaman, lalu simpan lagi.")
     before, after = _audit_diff({k: getattr(customer, k) for k in changes}, changes)
     await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id, action="update",
                     before=before, after=after)

@@ -192,7 +192,7 @@ def _bpa1(rows: list[dict], period: str, wh: dict, ids: dict) -> str:
             _xml("Honorarium", 0), _xml("InsurancePaidByEmployer", _int(comp.get("premi_bpjs_pemberi_kerja"))),
             _xml("Natura", 0), _xml("TantiemBonusThr", _int(comp.get("insentif"))),
             _xml("PensionContributionJhtThtFee", _int(comp.get("iuran_pensiun_pegawai"))), _xml("Zakat", 0),
-            _xml("PrevWhTaxSlip", None), _xml("TaxCertificate", "N/A"), _xml("Article21IncomeTax", 0),
+            _xml("PrevWhTaxSlip", det.get("bukti_potong_lama")), _xml("TaxCertificate", "N/A"), _xml("Article21IncomeTax", 0),
             _xml("IDPlaceOfBusinessActivity", wh["nitku"]),
             _xml("WithholdingDate", str(c.get("payroll_date") or f"{period}-25")[:10]))) + "\t\t</A1>\n")
     return ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"

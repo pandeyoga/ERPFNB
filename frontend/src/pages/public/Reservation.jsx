@@ -80,17 +80,20 @@ export default function Reservation() {
   }, []);
 
   useEffect(() => {
-    if (!form.outlet_id) return;
-    fetch(`/api/reservations/settings?outlet_id=${form.outlet_id}`)
+    if (!form.outlet_id) return undefined;
+    let current = true;                              // jawaban toko sebelumnya yang terlambat diabaikan
+    fetch(`/api/public/reservation-settings?outlet_id=${encodeURIComponent(form.outlet_id)}`)
       .then(r => r.json())
-      .then(data => {
-        if (data.success && data.data?.items?.length > 0) {
-          setSettings(data.data.items[0]);
-        } else {
-          setSettings(null);
-        }
+      .then(({ data }) => {
+        if (!current) return;
+        setSettings(data || null);
+        // pilihan yang tidak ada di toko ini dikosongkan, bukan terkirim diam-diam
+        setForm(f => ({ ...f, pax: Math.min(f.pax, data?.max_pax || f.pax),
+          area_preference: data?.area_options?.includes(f.area_preference) ? f.area_preference : "",
+          reservation_time: (data?.time_slots?.length ? data.time_slots : DEFAULT_TIME_SLOTS).includes(f.reservation_time) ? f.reservation_time : "" }));
       })
-      .catch(() => setSettings(null));
+      .catch(() => { if (current) setSettings(null); });
+    return () => { current = false; };
   }, [form.outlet_id]);
 
   const timeSlots = settings?.time_slots?.length ? settings.time_slots : DEFAULT_TIME_SLOTS;

@@ -350,6 +350,14 @@ async def post_incentive(run_id: str,
     return ok_envelope(await hr_service.post_incentive(run_id, user=user))
 
 
+@router.post("/incentive-runs/{run_id}/cancel")
+async def cancel_incentive(run_id: str, body: ReasonIn = Body(default=ReasonIn()),
+                           user: dict = Depends(require_any_perm("hr.service_charge.post", "finance.staff_pay.approve"))):
+    """Batalkan yang sudah diposting: jurnal dibalik, lalu penjualannya bisa dibuka kembali dan dihitung ulang."""
+    await _incentive_run(run_id, user)
+    return ok_envelope(await hr_service.cancel_incentive(run_id, user=user, reason=body.reason))
+
+
 # ============================================================
 # VOUCHER
 # ============================================================
@@ -453,7 +461,7 @@ async def export_payroll_xlsx(
 async def get_payroll(p_id: str,
                        user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve"))):
     await _payroll(p_id, user)
-    return ok_envelope(await hr_service.get_payroll(p_id))
+    return ok_envelope(await hr_service.get_payroll(p_id, user=user))
 
 
 @router.post("/payroll")
@@ -499,7 +507,7 @@ async def list_salary_masters(
 ):
     """List all employees with their salary master (or defaults)."""
     return ok_envelope(await hr_service.list_salary_masters(outlet_id=outlet_id, per_page=per_page,
-                                                            outlet_ids=scoped_outlet_ids(user)))
+                                                            outlet_ids=scoped_outlet_ids(user), user=user))
 
 
 @router.get("/salary-master/{employee_id}")

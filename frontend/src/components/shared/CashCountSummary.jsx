@@ -8,9 +8,10 @@ import { fmtDateTime, fmtRp } from "@/lib/format";
 const rp = (v) => fmtRp(v || 0, { decimals: 2 });
 export const cashDiffText = (diff) => (diff ? `${diff < 0 ? "kurang" : "lebih"} ${rp(Math.abs(diff))}` : "cocok");
 
-/** Satu kalimat untuk baris daftar & dialog validasi; null bila cocok atau belum dihitung. */
+/** Satu kalimat untuk baris daftar & dialog validasi; null bila cocok atau belum dihitung. Hanya `cash_count` dari server yang
+ *  dibaca: `cash_difference` di laporan penjualan adalah angka saat menghitung, basi begitu penjualannya diubah. */
 export function cashDiffNote(ds) {
-  const { difference, reason } = ds?.cash_count || { difference: ds?.cash_difference, reason: ds?.cash_difference_reason };
+  const { difference, reason } = ds?.cash_count || {};
   return difference ? `Uang laci ${cashDiffText(difference)}${reason ? `: ${reason}` : ", belum ada alasannya"}` : null;
 }
 
@@ -35,7 +36,7 @@ export default function CashCountSummary({ count }) {
       {(count.history || []).length > 0 && (
         <ul className="text-xs text-muted-foreground space-y-1" data-testid="cash-count-history">
           {count.history.map((h, i) => (
-            <li key={h.at || i}>Hitungan sebelumnya: {rp(h.counted)}, {cashDiffText(h.difference)}{h.reason ? ` (${h.reason})` : ""}{h.at ? `, ${fmtDateTime(h.at)}` : ""}</li>
+            <li key={h.at || i}>Hitungan sebelumnya: {rp(h.counted)}, {cashDiffText(h.difference)}{h.reason ? ` (${h.reason})` : ""}{h.by_name ? `, oleh ${h.by_name}` : ""}{h.at ? `, ${fmtDateTime(h.at)}` : ""}</li>
           ))}
         </ul>
       )}

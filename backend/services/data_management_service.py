@@ -58,9 +58,19 @@ def money_ready(coll: str, record, base: dict | None = None):
                               f"{record.get('id') or '(tanpa id)'} — tidak ada data yang diimpor", field="file") from None
 
 
+def _member_ready(coll: str, record, base: dict | None):
+    """M-289: member yang nomor HP-nya berganti lewat impor kehilangan sesi & sandi dari nomor lama."""
+    if coll != "customers" or not isinstance(record, dict):
+        return record
+    from services.customer_service import import_ready
+    return import_ready(base, record)
+
+
 async def replace_all(db, coll: str, records: list) -> int:
     """mode='replace': kosongkan koleksi lalu insert semua. SEC-11: delete_many (index tetap), bukan drop()."""
-    records = [money_ready(coll, r) for r in records]     # validasi uang dulu — galat tidak mengosongkan koleksi
+    stored = {d["id"]: d async for d in db[coll].find({"id": {"$exists": True}})} if coll == "customers" else {}
+    records = [money_ready(coll, _member_ready(coll, r, stored.get(r.get("id")) if isinstance(r, dict) else None))
+               for r in records]                          # validasi uang dulu — galat tidak mengosongkan koleksi
     await db[coll].delete_many({})
     await db[coll].insert_many(records)
     return len(records)
@@ -78,7 +88,7 @@ async def merge_by_id(db, coll: str, records: list) -> int:
             base = stored.get(r.get("id"))
             if body and (base is None or any(k not in base or base[k] != v for k, v in body.items())):
                 # baris yang identik dengan tersimpan dibiarkan (round-trip ekspor→impor = 0 perubahan)
-                body = money_ready(coll, body, base)
+                body = money_ready(coll, _member_ready(coll, body, base), base)
                 ops.append(UpdateOne(filter_key, {"$set": body}, upsert=True))
     if not ops:
         return 0

@@ -29,6 +29,9 @@ COUNTABLE = ("submitted", "validating", "validated")     # angka penjualannya su
 _LABELS = {"sales": "Penjualan tunai", "deposit_in": "Uang muka reservasi diterima tunai",
            "deposit_out": "Uang muka reservasi dikembalikan tunai", "urgent": "Urgent Purchase dibayar tunai"}
 
+# Isian yang tersimpan saat menghitung: basi begitu penjualannya diubah. Pembaca memakai `daily_close_service.cash_counts_of`.
+STORED_FIELDS = ("cash_counted", "cash_expected", "cash_difference", "cash_difference_reason", "cash_breakdown")
+
 
 async def _breakdown(outlet_id: str, date_str: str, sales: dict) -> list[tuple[str, int]]:
     """Uang tunai yang seharusnya ada: [(kunci, sen)]. Metode bayar yang sama dengan yang dijurnal ke Kas (tanpa metode = tunai)."""

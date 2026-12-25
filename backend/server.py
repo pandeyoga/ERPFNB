@@ -304,7 +304,8 @@ app.add_middleware(
 rate_limiter.configure("login",       limit=int(os.environ.get("RATE_LIMIT_LOGIN", "30")),       window_sec=60)
 rate_limiter.configure("ai",          limit=int(os.environ.get("RATE_LIMIT_AI", "30")),          window_sec=60)
 rate_limiter.configure("api",         limit=int(os.environ.get("RATE_LIMIT_API", "1000")),       window_sec=60)
-rate_limiter.configure("public_form", limit=int(os.environ.get("RATE_LIMIT_PUBLIC_FORM", "5")),  window_sec=60)
+rate_limiter.configure("public_form", limit=int(os.environ.get("RATE_LIMIT_PUBLIC_FORM", "10")), window_sec=60)
+rate_limiter.configure("public_form_hour", limit=int(os.environ.get("RATE_LIMIT_PUBLIC_FORM_HOUR", "60")), window_sec=3600)
 rate_limiter.configure("webhook",     limit=int(os.environ.get("RATE_LIMIT_WEBHOOK", "60")),     window_sec=60)
 
 if os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true":

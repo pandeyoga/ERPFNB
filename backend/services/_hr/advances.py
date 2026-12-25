@@ -340,6 +340,11 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
     d = await db.employee_advances.find_one({"id": adv_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Employee advance tidak ditemukan")
+    if d.get("status") != "repaying":
+        raise ValidationError("Kasbon ini tidak sedang dicicil, jadi belum ada yang bisa dicatat lunas")
+    from services._hr_payroll import own_pay     # impor lokal: hindari siklus
+    await own_pay.assert_not_own(await db.employees.find_one({"id": d.get("employee_id")}) or {}, user,
+                                 "Ini kasbon Anda sendiri, jadi pelunasannya harus dicatat orang HR lain.")
     schedule = d.get("schedule", [])
     found = None
     for line in schedule:

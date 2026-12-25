@@ -5,7 +5,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float
-from services import outlet_reads
+from services import cash_count_service, daily_close_service, outlet_reads
 
 
 async def sales_validation_queue(
@@ -18,23 +18,31 @@ async def sales_validation_queue(
     date_to: Optional[str] = None,
     page: int = 1,
     per_page: int = 20,
+    sort_by: Optional[str] = None,
+    sort_dir: str = "asc",
 ) -> tuple[list[dict], dict]:
     """Queue of daily sales waiting for Finance validation. Yang menunggu: terlama dulu (dikerjakan berurutan);
-    yang sudah diproses: terbaru dulu."""
+    yang sudah diproses: terbaru dulu. `sort_by` (judul kolom di layar) mengurutkan seluruh daftar, bukan satu halaman."""
     db = get_db()
     crit = {"month": period or None, "outlet": outlet_ids if outlet_ids is not None else (outlet_id or None),
             "date_from": date_from or None, "date_to": date_to or None, "status": status or ["submitted", "validated", "rejected"]}
     order = 1 if status == outlet_reads.SALES_AWAITING_VALIDATION else -1
+    sort = [("sales_date", order), ("outlet_id", 1)]
+    if sort_by:
+        field = {"grand_total": "grand_total_sen"}.get(sort_by, sort_by)
+        sort = [(field, -1 if sort_dir == "desc" else 1)] + [s for s in sort if s[0] != field]
     skip = (page - 1) * per_page
-    items = await outlet_reads.find_sales(**crit, sort=[("sales_date", order), ("outlet_id", 1)], skip=skip, limit=per_page)
+    items = await outlet_reads.find_sales(**crit, sort=sort, skip=skip, limit=per_page)
     total = await outlet_reads.count_sales(**crit)
     outlet_ids = list({d.get("outlet_id") for d in items if d.get("outlet_id")})
     outlet_names: dict[str, str] = {}
     async for o in db.outlets.find({"id": {"$in": outlet_ids}}):
         outlet_names[o["id"]] = o.get("name", o["id"])
+    cash_counts = await daily_close_service.cash_counts_of(items)     # M-228: angka yang sama dengan rinciannya
     result = []
     for d in items:
-        r = serialize(d)
+        r = {k: v for k, v in serialize(d).items() if k.removesuffix("_sen") not in cash_count_service.STORED_FIELDS}
+        r["cash_count"] = cash_counts.get(d["id"])
         r["outlet_name"] = outlet_names.get(r.get("outlet_id"), r.get("outlet_id", ""))
         result.append(r)
     return result, {"page": page, "per_page": per_page, "total": total}

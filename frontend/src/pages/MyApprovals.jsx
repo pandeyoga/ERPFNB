@@ -308,7 +308,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
   const title = itemTitle(item);
-  const canReject = item.can_reject !== false;                        // selisih harga GR hanya disetujui, tidak ditolak (M-160)
+  const canReject = item.can_reject !== false;                        // selisih harga GR: diselesaikan lewat batal penerimaan (M-160)
   const refuse = item.reject_label || "Tolak";                        // draf invoice: "Kembalikan" ke pembuatnya (M-473)
   const verb = item.approve_label || (item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui");
   const party = item.party && !title.includes(item.party) ? item.party : null;
@@ -376,7 +376,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
           {/* isi dokumen, mis. "Terbuang: Susu UHT −2 liter" (arah stok tidak terlihat dari nominal, M-193) */}
           {item.summary && <div className="text-xs mt-0.5 break-words" data-testid={`queue-summary-${item.entity_id}`}>{item.summary}</div>}
           {item.funds?.short && <div className="text-xs mt-0.5 break-words text-amber-800 dark:text-amber-400" data-testid={`queue-low-funds-${item.entity_id}`}>{item.funds.message}</div>}
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground mt-0.5">
             <span>
               {item.current_step_label && !item.is_legacy ? <>menunggu <b className="text-foreground">{item.current_step_label}</b></> : "menunggu persetujuan"}
             </span>

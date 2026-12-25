@@ -351,7 +351,8 @@ export default function VoucherRedemption() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-3 text-sm">
+                    {/* Kode tidak dikenal atau jenisnya belum dipilih: tidak ada masa berlaku yang bisa ditulis */}
+                    {["invalid", "ambiguous"].includes(verifyResult.status) ? null : <div className="grid grid-cols-2 gap-3 text-sm">
                       <div className="p-3 rounded-lg bg-muted/30 border">
                         <div className="text-xs text-muted-foreground">{isCompany ? "Jenis" : "Poin Digunakan"}</div>
                         <div className="font-semibold mt-0.5">{isCompany ? "Voucher perusahaan" : `${(verifyResult.points_used || 0).toLocaleString()} pts`}</div>
@@ -364,13 +365,13 @@ export default function VoucherRedemption() {
                         }`}>
                           {verifyResult.expiry ? fmtDate(verifyResult.expiry) : "Tidak ada batas"}
                           {daysUntil(verifyResult.expiry) !== null && daysUntil(verifyResult.expiry) > 0 && (
-                            <span className="font-normal text-xs text-muted-foreground ml-1">
-                              ({daysUntil(verifyResult.expiry)}h)
+                            <span className="font-normal text-xs text-muted-foreground">
+                              {" "}({daysUntil(verifyResult.expiry)} hari lagi)
                             </span>
                           )}
                         </div>
                       </div>
-                    </div>
+                    </div>}
 
                     {/* Customer info */}
                     {verifyResult.customer && (

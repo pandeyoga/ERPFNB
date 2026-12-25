@@ -121,6 +121,9 @@ def test_sec5_identity_change_and_status_are_audited_without_plain_contact(db):
             assert set(log["before"]) == set(log["after"]) == {"phone", "full_name"}
             assert all(log["before"][k] != log["after"][k] for k in log["after"])        # ringkasan menyebut field-nya
             assert "Budi" not in json.dumps(log) and "81398765432" not in json.dumps(log)
+            # uji C S4: nomor dibetulkan → sesi lama berakhir; sandi buatan member sendiri tetap berlaku
+            assert (await c.get("/api/loyalty/me", headers=sess)).status_code == 401
+            sess = _session(await _login(c))
             # nonaktif → sesi berakhir; diaktifkan lagi → sesi lama tetap tidak berlaku
             assert (await c.get("/api/loyalty/me", headers=sess)).status_code == 200
             assert (await c.post(f"{url}/disable", headers=adm)).status_code == 200

@@ -10,6 +10,9 @@ benar: cukup dikonfirmasi. "Jauh" bila salah satu terpenuhi:
 2. selisih minimal `share` bagian dari stok sistem dan nilainya minimal `share_min_value` rupiah.
 
 Hitungan 0 (habis) hanya dinilai dengan aturan 2 karena bukan pola salah koma.
+
+Barang ber-batch yang baru sebagian batchnya diisi belum terhitung selesai (`partial_lines`): sisanya dianggap sama dengan
+catatan, jadi pengajuannya juga ditahan sampai dipastikan memang tidak dihitung.
 """
 from __future__ import annotations
 
@@ -38,6 +41,31 @@ def _system(row: dict) -> float:
     """Stok pembanding: stok saat diajukan bila sudah dihitung, selain itu stok saat sesi dimulai."""
     now = row.get("system_qty_at_submit")
     return float((row.get("system_qty") if now is None else now) or 0)
+
+
+def _missing(ln: dict) -> list[dict]:
+    """Batch yang menurut catatan masih ada isinya tetapi belum dihitung, padahal batch lain barang itu sudah."""
+    if ln.get("counted_qty") is None:
+        return []
+    return [b for b in ln.get("batches") or [] if b.get("counted_qty") is None and float(b.get("system_qty") or 0) > EPS]
+
+
+def counted_items(lines: Iterable[dict]) -> int:
+    """Barang yang selesai dihitung; barang ber-batch baru selesai bila semua batchnya yang masih ada isinya sudah diisi."""
+    return sum(1 for ln in lines if ln.get("counted_qty") is not None and not _missing(ln))
+
+
+def partial_lines(lines: Iterable[dict]) -> list[dict]:
+    """Barang yang baru sebagian batchnya dihitung + batch yang tertinggal."""
+    out = []
+    for ln in lines:
+        left = _missing(ln)
+        if left:
+            done = sum(1 for b in ln["batches"] if b.get("counted_qty") is not None)
+            out.append({"item_id": ln["item_id"], "item_name": ln.get("item_name") or ln["item_id"], "unit": ln.get("unit"),
+                        "missing": len(left), "total": len(left) + done,
+                        "batches": [{k: b.get(k) for k in ("batch_no", "expiry_date", "system_qty")} for b in left]})
+    return out
 
 
 def large_lines(lines: Iterable[dict], costs: Optional[Mapping[str, float]] = None) -> list[dict]:

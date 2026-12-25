@@ -190,6 +190,7 @@ export default function DataTable({
   className = "",
   footer = null,
   rowClassName = undefined,
+  onSort = null,     // daftar berhalaman dari server: (sort | null) => muat ulang; tabel tidak mengurutkan halaman ini sendiri
   pageSize = 0,      // > 0: bagi `rows` per halaman SESUDAH diurutkan (semua baris sudah di tangan); paging server → TablePager
 }) {
   const [sort, setSort] = useState(defaultSort);
@@ -207,14 +208,13 @@ export default function DataTable({
   }, []);
 
   const cycleSort = useCallback((key) => {
-    setSort((cur) => {
-      if (!cur || cur.key !== key) return { key, dir: "asc" };
-      if (cur.dir === "asc") return { key, dir: "desc" };
-      return null;
-    });
-  }, []);
+    const next = sort?.key !== key ? { key, dir: "asc" } : sort.dir === "asc" ? { key, dir: "desc" } : null;
+    setSort(next);
+    onSort?.(next);
+  }, [sort, onSort]);
 
-  const all = useMemo(() => sortRows(rows || [], columns, sort), [rows, columns, sort]);
+  const serverSorted = !!onSort;
+  const all = useMemo(() => (serverSorted ? rows || [] : sortRows(rows || [], columns, sort)), [rows, columns, sort, serverSorted]);
   // saringan/urutan berubah → kembali ke halaman 1
   useEffect(() => { setPage(1); }, [all.length, sort]);
   const current = pageSize ? Math.min(page, Math.max(1, Math.ceil(all.length / pageSize))) : 1;

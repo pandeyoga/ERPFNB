@@ -103,6 +103,20 @@ test("filter tanggal dan toko diteruskan ke server, kembali ke halaman pertama, 
   expect(mockSetOutlet).toHaveBeenCalledWith("");
 });
 
+test("klik judul kolom mengurutkan seluruh daftar lewat server, dari halaman pertama (uji C R12)", async () => {
+  const terakhir = () => mockGet.mock.calls.filter(([u]) => u === "/finance/validation-queue").at(-1)[1].params;
+  mockGet.mockImplementation((url) => jawab(url).then((r) => { r.data.meta.total = 420; return r; }));
+  mockQuery = "status=validated";
+  await buka({ ...ROW, status: "validated" });
+  await klik("vq-page-next");
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", sort_by: "grand_total", sort_dir: "asc" });
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated", sort_by: "grand_total", sort_dir: "desc" });
+  await klik("vq-row-sort-grand_total");
+  expect(terakhir()).toEqual({ page: 1, per_page: 50, status: "validated" });
+});
+
 describe("M-462 buka kembali penjualan", () => {
   const SAH = { ...ROW, status: "validated", journal_entry_id: "je-1", reopen_history: [
     { at: "2026-12-20T03:00:00+00:00", by_name: "Manajer Keuangan", reason: "Total kartu salah", grand_total: 8000000 }] };
@@ -152,12 +166,20 @@ describe("M-228 uang tunai di laci", () => {
     breakdown: [{ key: "sales", label: "Penjualan tunai", amount: 7900000 }], history: [] };
 
   test("selisihnya terlihat di daftar, di rincian, dan di dialog validasi", async () => {
-    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: laci });
+    await buka({ ...ROW, cash_count: laci });
     expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 10.000: Salah kembalian");
     await klik("fin-vq-view-d1");
     expect(await screen.findByTestId("cash-count-summary")).toHaveTextContent("Alasan: Salah kembalian");
     await klik("vq-detail-validate");
     expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 10.000");
+  });
+
+  test("daftar dan dialog memakai selisih terbaru dari server, bukan angka saat menghitung", async () => {
+    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: { ...laci, difference: -150000, reason: null } });
+    expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    await klik("fin-vq-validate-d1");
+    expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    expect(document.body).not.toHaveTextContent("Salah kembalian");
   });
 
   test("belum dihitung: dikatakan apa adanya, tanpa angka", async () => {

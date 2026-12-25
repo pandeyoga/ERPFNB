@@ -39,6 +39,7 @@ from services._hr.incentive import (  # noqa: F401
     approve_incentive,
     reject_incentive,
     post_incentive,
+    cancel_incentive,
 )
 from services._hr.voucher import (  # noqa: F401
     list_vouchers,

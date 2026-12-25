@@ -5,6 +5,7 @@ import IncentiveList from "../IncentiveList";
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockConfirm = jest.fn();
+const mockPrompt = jest.fn();
 let mockPerms = [];
 const RUN = { id: "r1", doc_no: "INC-1", scheme_name: "Skema A", period: "2026-11", status: "approved", total_amount: 500000,
   base_sales: 10000000, calculated_by: "u-hr", allocations: [{ employee_id: "e1", employee_name: "Satu", amount: 500000 }] };
@@ -17,7 +18,7 @@ jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({
 jest.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), () => {}] }), { virtual: true });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ actions }) => <div>{actions}</div> }));
 jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
-jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) => mockConfirm(...a), promptDialog: jest.fn() }));
+jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) => mockConfirm(...a), promptDialog: (...a) => mockPrompt(...a) }));
 jest.mock("../WorkdaysDialog", () => ({ __esModule: true, default: () => null }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
@@ -51,6 +52,30 @@ test("penjualan dasarnya berubah: sebabnya terlihat dan tombol posting mati", as
   await klik((await screen.findAllByTestId("hr-inc-run-row-r1"))[0]);
   expect(await screen.findByTestId("hr-inc-detail-held")).toHaveTextContent("menghitung ulang");
   expect(screen.getByTestId("hr-inc-detail-post")).toBeDisabled();
+  // tombol di baris daftar: dialognya menyebut sebabnya, tanpa pilihan lanjut
+  await klik(screen.getAllByTestId("hr-inc-post-r1")[0]);
+  expect(mockConfirm).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ description: held.approve_blocked, cancelText: null }));
+  expect(mockPost).not.toHaveBeenCalled();
+});
+
+test("yang sudah diposting bisa dibatalkan dengan alasan, hanya oleh yang berizin", async () => {
+  const posted = { ...RUN, status: "posted" };
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url.endsWith("/r1") ? posted : url === "/hr/incentive-runs" ? [posted] : [] } }));
+  mockPerms = ["finance.staff_pay.approve"];
+  const { unmount } = render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-run-row-r1"))[0]);
+  mockPrompt.mockResolvedValueOnce(null).mockResolvedValueOnce("Penjualan keliru");
+  await klik(await screen.findByTestId("hr-inc-detail-cancel"));
+  expect(mockPost).not.toHaveBeenCalled();
+  await klik(screen.getByTestId("hr-inc-detail-cancel"));
+  expect(mockPost).toHaveBeenCalledWith("/hr/incentive-runs/r1/cancel", { reason: "Penjualan keliru" });
+  unmount();
+  mockPerms = ["hr.incentive.calculate"];
+  render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-run-row-r1"))[0]);
+  await screen.findByTestId("hr-inc-detail-total");
+  expect(screen.queryByTestId("hr-inc-detail-cancel")).toBeNull();
 });
 
 test("HR: skema tanpa penerima ditolak di layar, dan tidak ada tombol setujui atau posting", async () => {

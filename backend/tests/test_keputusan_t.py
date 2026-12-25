@@ -355,7 +355,7 @@ def test_m462_daftar_validasi_terbaru_dulu_dan_bisa_disaring(db):
         async with client() as c:
             for hari in ("2026-12-10", "2026-12-12", "2026-12-11"):
                 for h, outlet in ((o["toko"], "o-1"), (toko2, "o-2")):
-                    ds = await _draf(c, h, db, 50_000, day=hari, outlet=outlet)
+                    ds = await _draf(c, h, db, 90_000 if (hari, outlet) == ("2026-12-11", "o-2") else 50_000, day=hari, outlet=outlet)
                     await _ajukan(c, h, ds["id"])
                     if hari != "2026-12-10" or outlet == "o-1":
                         await _sah(c, o["fin"], ds["id"])
@@ -368,11 +368,15 @@ def test_m462_daftar_validasi_terbaru_dulu_dan_bisa_disaring(db):
                 return [(d["sales_date"][-2:], d["outlet_id"]) for d in r.json()["data"]], r.json()["meta"]["total"]
             return (await daftar(status="validated"), await daftar(status="submitted"),
                     await daftar(status="validated", date_from="2026-12-11", date_to="2026-12-11", outlet_id="o-2"),
+                    await daftar(status="validated", sort_by="sales_date", sort_dir="asc", per_page=2),
+                    await daftar(status="validated", sort_by="grand_total", sort_dir="desc", per_page=1),
                     (await c.get("/api/finance/validation-queue", headers=o["fin"], params={"date_from": "kemarin"})).status_code)
-    sah, tunggu, saring, salah = run(go())
+    sah, tunggu, saring, urut_tanggal, urut_nominal, salah = run(go())
     assert sah == ([("12", "o-1"), ("12", "o-2"), ("11", "o-1"), ("11", "o-2"), ("10", "o-1")], 5)
     assert tunggu == ([("10", "o-2"), ("13", "o-2")], 2)
     assert saring == ([("11", "o-2")], 1) and salah == 422
+    # uji C R12: urutan dari judul kolom berlaku untuk seluruh daftar, bukan hanya halaman yang sedang tampil
+    assert urut_tanggal == ([("10", "o-1"), ("11", "o-1")], 5) and urut_nominal == ([("11", "o-2")], 5)
 
 
 def test_m462_hari_tanpa_penjualan_bisa_dibuka_kembali(db):
@@ -577,6 +581,42 @@ def test_m228_penjualan_diperbaiki_sesudah_dihitung_selisihnya_dihitung_ulang(db
     beda, pas = run(go())
     assert beda["ok"] is False and beda["count"]["difference"] == -5_000      # alasan lama untuk selisih lain tidak berlaku
     assert pas["ok"] is True and pas["count"]["difference"] == 0
+
+
+def test_m228_daftar_validasi_memakai_selisih_yang_sama_dengan_rincian(db):
+    """Toko menghitung laci, Finance menolak, toko mengubah tunainya lalu mengajukan lagi: daftar Sales Validation tidak lagi
+    menampilkan selisih & alasan lama. Hari yang sudah ditutup memakai angka yang dibekukan, seperti rinciannya."""
+    async def go():
+        o, out = await _orang(db), []
+        async with client() as c:
+            async def lihat(sid):
+                r = await c.get("/api/finance/validation-queue", headers=o["fin"], params={"date_from": today_str()})
+                assert r.status_code == 200, r.text
+                baris = next(d for d in r.json()["data"] if d["id"] == sid)
+                rinci = (await c.get(f"/api/outlet/daily-sales/{sid}", headers=o["fin"])).json()["data"]
+                out.append((baris, rinci["cash_count"]))
+            sid = (await _draf(c, o["toko"], db, 100_000, day=today_str()))["id"]
+            await _ajukan(c, o["toko"], sid)
+            await lihat(sid)                                                            # belum dihitung
+            await _hitung(c, o["toko"], 50_000, day=today_str(), alasan="Salah memberi kembalian")
+            await lihat(sid)
+            r = await c.post(f"/api/outlet/daily-sales/{sid}/reject", headers=o["fin"], json={"reason": "Tunai kurang satu nota"})
+            assert r.status_code == 200, r.text
+            await _draf(c, o["toko"], db, 200_000, day=today_str())
+            await _ajukan(c, o["toko"], sid)
+            await lihat(sid)                                                            # tunai berubah sesudah dihitung
+            await _hitung(c, o["toko"], 199_000, day=today_str(), alasan="Kembalian")
+            await _sah(c, o["fin"], sid)
+            assert (await _tutup(c, o["toko"])).status_code == 200
+            await lihat(sid)                                                            # hari sudah ditutup
+        return out
+    belum, hitung, ubah, tutup = run(go())
+    for baris, rinci in (belum, hitung, ubah, tutup):
+        assert baris["cash_count"] == rinci
+        assert "cash_difference" not in baris                                           # angka saat menghitung tidak ikut dikirim
+    assert belum[1] is None
+    assert [(r["difference"], r["reason"]) for _b, r in (hitung, ubah, tutup)] == [
+        (-50_000, "Salah memberi kembalian"), (-150_000, None), (-1_000, "Kembalian")]
 
 
 def test_m228_beberapa_laci_dan_uang_modal_siap_untuk_aplikasi_kasir(db):

@@ -122,7 +122,7 @@ def test_m258_belum_aktif_dikatakan_apa_adanya_dan_tidak_dikirim_belakangan(db, 
         adm = await make_user(db, ["*"])
         async with client() as c:
             site, _ = await _toko(c, adm)
-            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": False}
+            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": False, "password_link_active": False}
             r = await _pesan_meja(c, site)
             assert r["whatsapp_sent"] is False
             url = f"/api/reservations/{r['reservation_id']}"
@@ -134,7 +134,7 @@ def test_m258_belum_aktif_dikatakan_apa_adanya_dan_tidak_dikirim_belakangan(db, 
             monkeypatch.setenv("WHATSAPP_PROVIDER", "fonnte")
             monkeypatch.setenv("FONNTE_API_TOKEN", "x")
             runtime_config.invalidate()
-            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": True}
+            assert _ok(await c.get("/api/public/contact-channels"))["whatsapp_active"] is True
     run(go())
 
 
@@ -421,4 +421,181 @@ def test_m289_dua_kali_pakai_bersamaan_satu_yang_berlaku(db, wa, situs, monkeypa
             assert sorted(r.status_code for r in rs) == [200, 400]
             rs = await asyncio.gather(*(_ulang_tautan(c, adm, cid) for _ in range(5)))
             assert [r["status"] for r in rs].count("limited") == 3                          # 1 dari pendaftaran + 2 = 3 per jam
+    run(go())
+
+
+async def _salah_nomor(c, db, wa, adm) -> tuple[str, dict]:  # noqa: F811
+    """Kasir salah ketik nomor (PHONE); penerimanya membuat sandi dan masuk. → (id member, cookie penerima)."""
+    oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+    cid = (await _daftar(c, adm, oid))["customer"]["id"]
+    r = await _buat_sandi(c, _tautan(wa.texts()[0]), PW1)
+    c.cookies.clear()
+    return cid, {"Cookie": f"loyalty_at={r.cookies['loyalty_at']}"}
+
+
+async def _masuk_nomor(c, phone: str, pw: str) -> int:
+    r = await c.post("/api/loyalty/login-phone", json={"phone": phone, "password": pw})
+    c.cookies.clear()
+    return r.status_code
+
+
+def test_m289_nomor_dibetulkan_mengeluarkan_penerima_yang_salah(db, wa, situs):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            cid, penerima = await _salah_nomor(c, db, wa, adm)
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 200
+            for _ in range(2):                                      # jatah kirim nomor lama tidak menahan nomor yang benar
+                await _ulang_tautan(c, adm, cid)
+            lama, n = _tautan(wa.texts()[-1]), len(wa.sent)
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2}))
+            assert r["phone"] == "+6281398765432" and r["password_link"]["status"] == "sent"
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 401
+            assert await _masuk_nomor(c, PHONE2, PW1) == 401 and await _masuk_nomor(c, PHONE, PW1) == 401
+            assert (await _buat_sandi(c, lama, PW1)).status_code == 400
+            assert len(wa.sent) == n + 1 and wa.sent[-1]["target"] == "6281398765432"
+            assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
+            c.cookies.clear()
+            assert await _masuk_nomor(c, PHONE2, PW2) == 200
+            assert _ok(await c.get("/api/public/contact-channels")) == {"whatsapp_active": True, "password_link_active": True}
+            # simpan ulang tanpa mengganti nomor tidak mengeluarkan member
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2, "gender": "other"}))
+            assert r["password_link"] is None and await _masuk_nomor(c, PHONE2, PW2) == 200
+    run(go())
+
+
+def test_m289_nomor_diganti_sandi_buatan_member_sendiri_tetap(db, wa, situs):  # noqa: F811
+    """Member yang mendaftar di web dengan sandinya sendiri: sesi berakhir, sandinya tetap; member ganti nomor sendiri tidak
+    keluar."""
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            r = await c.post("/api/loyalty/register", json={"email": f"{uuid.uuid4().hex[:8]}@example.com", "full_name": "Member Web",
+                                                            "phone": PHONE, "password": PW1, "consent_membership": True})
+            assert r.status_code == 201, r.text
+            cid, sesi = r.json()["customer"]["id"], {"Cookie": f"loyalty_at={r.cookies['loyalty_at']}"}
+            c.cookies.clear()
+            assert (await c.put("/api/loyalty/me", headers=sesi, json={"phone": "081355550001"})).status_code == 200
+            assert (await c.get("/api/loyalty/me", headers=sesi)).status_code == 200
+            r = _ok(await c.put(f"/api/admin/loyalty/customers/{cid}", headers=adm, json={"phone": PHONE2}))
+            assert r["password_link"] is None and not wa.sent
+            assert (await c.get("/api/loyalty/me", headers=sesi)).status_code == 401
+            assert await _masuk_nomor(c, PHONE2, PW1) == 200
+    run(go())
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_m289_nomor_diganti_lewat_impor_data(db, wa, situs, mode):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        await db.users.update_many({}, {"$set": {"role_codes": ["SUPER_ADMIN"]}})
+        async with client() as c:
+            cid, penerima = await _salah_nomor(c, db, wa, adm)
+            r = await c.post("/api/admin/data/export", headers=adm, json={"collections": ["customers"], "format": "json"})
+            doc = next(d for d in r.json()["customers"] if d["id"] == cid)
+            isi = json.dumps([{**doc, "phone": "0813 5555 0002"}])
+            _ok(await c.post("/api/admin/data/import", headers=adm, data={"collection": "customers", "mode": mode},
+                             files={"file": ("member.json", isi, "application/json")}))
+            assert (await c.get("/api/loyalty/me", headers=penerima)).status_code == 401
+            assert await _masuk_nomor(c, "081355550002", PW1) == 401 and await _masuk_nomor(c, PHONE, PW1) == 401
+            await _lupa(c, "081355550002")
+            assert wa.sent[-1]["target"] == "6281355550002"
+            assert (await _buat_sandi(c, _tautan(wa.texts()[-1]), PW2)).status_code == 200
+    run(go())
+
+
+# ───────────────────────────── perbaikan sesudah uji layar ─────────────────────────────
+
+def test_s1_pesan_memakai_nama_dan_nomor_toko_yang_dilihat_tamu(db, wa):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            erp = await _erp_outlet(c, adm, "TCS", "The Coffeeshop")
+            _ok(await c.patch(f"/api/master/outlets/{erp}", headers=adm, json={"phone": "+62-21-555-0000"}))
+            site = await _site_outlet(c, adm, "tcs-dago", "The Coffeeshop Dago", erp_outlet_id=erp, phone="0811-2222-333")
+            rid = (await _pesan_meja(c, site))["reservation_id"]
+            t = wa.texts()[-1]
+            assert "di The Coffeeshop Dago sudah" in t and "Hubungi toko: 0811-2222-333" in t and "555-0000" not in t
+            assert "pukul 19:00 WIB" in t                                                    # R1
+            # CMS tanpa nomor → nomor toko ERP; keduanya kosong → kalimatnya tidak ditulis
+            _ok(await c.put(f"/api/admin/cms/outlets/{site}", headers=adm, json={"phone": ""}))
+            _ok(await c.post(f"/api/reservations/{rid}/notify", headers=adm))
+            assert "Hubungi toko: +62-21-555-0000" in wa.texts()[-1]
+            _ok(await c.patch(f"/api/master/outlets/{erp}", headers=adm, json={"phone": ""}))
+            _ok(await c.post(f"/api/reservations/{rid}/notify", headers=adm))
+            assert "Hubungi" not in wa.texts()[-1] and "The Coffeeshop Dago" in wa.texts()[-1]
+            # tanpa toko di CMS → data toko ERP
+            _ok(await c.delete(f"/api/admin/cms/outlets/{site}", headers=adm))
+            _ok(await c.post(f"/api/reservations/{rid}/notify", headers=adm))
+            assert "di The Coffeeshop sudah" in wa.texts()[-1]
+    run(go())
+
+
+def test_r2_nomor_tamu_diganti_nomor_baru_langsung_dikabari(db, wa):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            site, _ = await _toko(c, adm)
+            url = f"/api/reservations/{(await _pesan_meja(c, site))['reservation_id']}"
+            _ok(await c.post(f"{url}/status", headers=adm, json={"status": "confirmed"}))
+            _ok(await c.put(url, headers=adm, json={"customer_phone": "+62 812-3456-7890"}))         # nomor sama, lain cara tulis
+            assert len(wa.sent) == 2
+            d = _ok(await c.put(url, headers=adm, json={"customer_phone": PHONE2}))
+            assert d["guest_message"]["status"] == "sent" and len(wa.sent) == 3
+            assert wa.sent[-1]["target"] == "6281398765432" and "SUDAH DIKONFIRMASI" in wa.texts()[-1]
+    run(go())
+
+
+def test_r3_reservasi_dihapus_tamu_dikabari_dan_hasilnya_dikatakan(db, wa):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            site, _ = await _toko(c, adm)
+            a, b, d = [(await _pesan_meja(c, site, reservation_time=f"{jam}:00"))["reservation_id"] for jam in (10, 13, 16)]
+            r = _ok(await c.delete(f"/api/reservations/{a}", headers=adm))
+            assert r["guest_message"]["status"] == "sent" and "DIBATALKAN" in wa.texts()[-1] and a[-8:].upper() in wa.texts()[-1]
+            wa.reply = {"status": False, "reason": "insufficient quota"}
+            r = _ok(await c.delete(f"/api/reservations/{b}", headers=adm))
+            assert r["guest_message"]["status"] == "failed" and "Kuota" in r["guest_message"]["error"]
+            wa.reply, n = OK, len(wa.sent)
+            _ok(await c.post(f"/api/reservations/{d}/status", headers=adm, json={"status": "cancelled", "reason": "x y z"}))
+            r = _ok(await c.delete(f"/api/reservations/{d}", headers=adm))                       # sudah dikabari batal
+            assert r["guest_message"] is None and len(wa.sent) == n + 1
+            assert (await c.get(f"/api/reservations/{a}", headers=adm)).status_code != 200
+    run(go())
+
+
+def test_r9_situs_membaca_jam_area_dan_batas_tamu_toko_yang_dipilih(db):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            site, erp = await _toko(c, adm)
+            url = "/api/public/reservation-settings"
+            assert _ok(await c.get(url, params={"outlet_id": site})) == {"time_slots": [], "area_options": [], "max_pax": None}
+            _ok(await c.put(f"/api/reservations/settings/{erp}", headers=adm, json={
+                "time_slots": ["17:00", "19:30", "malam"], "area_options": ["Teras"], "max_pax": 8, "deposit_amount": 50000,
+                "notes_template": "catatan internal"}))
+            assert _ok(await c.get(url, params={"outlet_id": site})) == {
+                "time_slots": ["17:00", "19:30"], "area_options": ["Teras"], "max_pax": 8}
+            assert _ok(await c.get(url, params={"outlet_id": "tidak-ada"}))["max_pax"] is None
+    run(go())
+
+
+def test_r5_layar_integrations_menyebut_setelan_whatsapp_yang_kurang(db, monkeypatch):  # noqa: F811
+    async def go():
+        from core import runtime_config
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            async def info(**env) -> dict:
+                for k in ("WHATSAPP_PROVIDER", "FONNTE_API_TOKEN"):
+                    monkeypatch.setenv(k, env.get(k, ""))
+                runtime_config.invalidate()
+                return _ok(await c.get("/api/system-settings/whatsapp/info", headers=adm))
+            r = await info(FONNTE_API_TOKEN="rahasia-uji")
+            assert r["configured"] is False and "rahasia-uji" not in json.dumps(r)
+            assert r["hint"] == "Data fonnte sudah lengkap, tetapi WhatsApp Provider masih kosong. Isi WhatsApp Provider dengan fonnte."
+            assert (await info(WHATSAPP_PROVIDER="fonnte"))["hint"] == "Belum lengkap untuk fonnte. Isi: Fonnte API Token."
+            assert "tidak dikenal" in (await info(WHATSAPP_PROVIDER="fonte", FONNTE_API_TOKEN="x"))["hint"]
+            assert "salah satu: fonnte" in (await info())["hint"]
+            assert await info(WHATSAPP_PROVIDER="Fonnte ", FONNTE_API_TOKEN="x") == {"provider": "fonnte", "configured": True, "hint": None}
     run(go())

@@ -28,6 +28,7 @@ from core.db import get_db
 from core.exceptions import AuroraException, ValidationError
 from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.clock import now_iso as _now
+from services._hr_payroll import own_pay
 from services.master_refs import guard_employee_exit
 from services.master_service import EMPLOYEE_FORMATS, check_employee_identity
 from utils.mongo_regex import exact_ci
@@ -413,6 +414,7 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, 
 
     db = get_db()
     collection = db[collection_name]
+    actor = await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1, "email": 1}) or {"id": user_id}
 
     created = 0
     updated = 0
@@ -455,6 +457,8 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, 
 
             if existing:
                 _keep_stored(config, row_data, doc)
+            if entity_type == "employees":      # NPWP, tanggal masuk, status, tautan akun milik pengimpornya sendiri
+                await own_pay.guard_employee(existing, doc, actor)
 
             # L-10 (audit 2026-12-12): upsert atomik pada kunci alami yang AKTIF — dulu find_one lalu insert_one (impor
             # paralel/ulang bisa menyisipkan dua kali) dan update_one tanpa `deleted_at` bisa menimpa baris terhapus.

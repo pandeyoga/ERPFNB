@@ -62,6 +62,8 @@ const STATUS = {
   calculated: ["Dihitung", "info"],
   completed: ["Selesai", "success"],
   closed: ["Ditutup", "neutral"],
+  ended: ["Berakhir", "neutral"],
+  superseded: ["Tidak Dipakai", "warning"],   // kalah oleh aturan lain di lingkup & tanggal yang sama
   reversing: ["Proses Batal", "info"],
   reversed: ["Reversed", "neutral"],
   variance: ["Selisih Harga", "warning"],

@@ -16,8 +16,12 @@ from services._business_rules.query import (  # noqa: F401
     list_rules_admin,
     get_rule,
     get_active_rule,
-    resolve_rule,
     get_timeline,
+)
+from services._business_rules.inherit import (  # noqa: F401
+    ANOMALY_DEFAULTS,
+    overview,
+    resolve,
 )
 from services._business_rules.crud import (  # noqa: F401
     create_rule,
