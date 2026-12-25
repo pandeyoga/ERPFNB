@@ -158,6 +158,46 @@ def test_m126_harga_tidak_diketahui_naik_ke_jenjang_tertinggi(app, db, nilai, ta
     run(go())
 
 
+def test_m126_pr_tanpa_harga_tidak_bisa_menjadi_po_rp_0(app, db):
+    """Penguji mandiri: PR yang harganya belum diketahui menjadi PO Rp 0 dan masuk jenjang terendah."""
+    async def go():
+        u = await siap(db)
+        pr = await minta(app, u, baris(500), {"item_name": "Truffle", "qty": 2, "unit": "kg"})
+        await setujui_pr(app, u, pr)
+        isi = {"vendor_id": "v-1", "outlet_id": "o-1", "pr_ids": [pr["id"]]}
+        for kosong in ({"unit_cost": 0}, {}):
+            r = await call(app, "POST", PO, {**isi, "lines": [baris(500, unit_cost=9_000), {"item_name": "Truffle", "qty": 2, "unit": "kg", **kosong}]},
+                           user=u["staff"])
+            assert (r.status_code, r.json()["errors"][0]["code"], r.json()["errors"][0]["field"]) == (400, "PO_PRICE_MISSING", "lines[1].unit_cost"), r.text
+            assert "Harga Truffle belum diisi" in pesan(r) and "Isi harga dari supplier" in pesan(r)
+        assert await db.purchase_orders.count_documents({}) == 0
+        assert (await db.purchase_requests.find_one({"id": pr["id"]}))["status"] == "approved"        # PR tetap bisa dipesan
+        po, r = await buat_po(app, u, [baris(500, unit_cost=9_000), {"item_name": "Truffle", "qty": 2, "unit": "kg", "unit_cost": 5 * JT}], [pr["id"]])
+        assert r.status_code == 200, r.text
+    run(go())
+
+
+def test_m126_po_rp_0_lama_ditahan_dan_naik_ke_jenjang_tertinggi(app, db):
+    async def go():
+        from services import approval_service
+        u = await siap(db)
+        draf, _ = await buat_po(app, u, [baris(10, unit_cost=9_000)], ajukan=False)
+        nunggu, r = await buat_po(app, u, [baris(10, unit_cost=9_000)])
+        assert r.status_code == 200, r.text
+        from core.money import dual
+        for po in (draf, nunggu):       # dokumen seperti buatan versi lama: harga kosong diterima sebagai Rp 0
+            await db.purchase_orders.update_one({"id": po["id"]}, {"$set": {
+                "lines.0.unit_cost": 0, **dual("lines.0.total", 0), **dual("subtotal", 0), **dual("grand_total", 0)}})
+        for aksi in ("submit", "send"):
+            r = await call(app, "POST", f"{PO}/{draf['id']}/{aksi}", user=u["staff"] if aksi == "submit" else u["pm"])
+            assert r.status_code == 400 and "Batalkan PO ini, lalu buat lagi" in pesan(r), r.text
+        state = await ok(app, "GET", f"{PO}/{nunggu['id']}/approval-state", user=u["pm"])
+        wf = await approval_service.get_workflow("purchase_order")
+        assert state["unknown_prices"] == ["Beras"]
+        assert state["tier"]["min_amount"] == max(t.get("min_amount") or 0 for t in wf["rule_data"]["tiers"])
+    run(go())
+
+
 def test_m126_antrean_notifikasi_dan_wa_menyebut_harga_belum_diketahui(app, db):
     async def go():
         from services.wa_bot import limits

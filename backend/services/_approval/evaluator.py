@@ -44,10 +44,14 @@ def compute_amount(entity_type: str, entity: dict, amount_field: Optional[str] =
 
 
 def unknown_prices(entity_type: str, entity: dict) -> list[str]:
-    """M-126: nama barang PR yang harganya belum diketahui. Bila ada, nilai dokumennya TIDAK diketahui (bukan Rp 0)."""
-    if entity_type != "purchase_request":
+    """M-126: nama barang PR/PO yang harganya belum diketahui. Bila ada, nilai dokumennya TIDAK diketahui (bukan Rp 0).
+    PO baru selalu berharga (`line_prices.require_po_prices`); yang ini PO Rp 0 lama yang masih menunggu persetujuan."""
+    if entity_type == "purchase_order":
+        decided = entity.get("status") not in ("draft", "awaiting_approval")
+    elif entity_type == "purchase_request":
+        decided = entity.get("status") in _PR_DECIDED
+    else:
         return []
-    decided = entity.get("status") in _PR_DECIDED
     return [ln.get("item_name") or ln.get("name") or "barang" for ln in entity.get("lines") or [] if isinstance(ln, dict)
             and pr_line_price(ln) == 0 and (ln.get("price_source") == UNKNOWN or not decided)]
 
