@@ -132,7 +132,7 @@ export default function Comparatives() {
               <span className="text-xs text-muted-foreground">{data.compare_to.toUpperCase()}</span>
             </div>
             {data.rolling_12m?.some((d) => d.opname_pending) && (
-              <p className="mb-2 text-xs text-muted-foreground">Tanda * = ada toko yang belum opname, angkanya belum final.</p>
+              <p className="mb-2 text-xs text-muted-foreground">Tanda * = ada toko yang opnamenya belum ada atau belum lengkap, angkanya belum final.</p>
             )}
             <Sparkline data={data.rolling_12m || []} fmt={fmt} highlightPeriod={data.period} />
           </div>

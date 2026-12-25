@@ -1,5 +1,5 @@
 /** Tanda "Belum opname: laba belum final" di layar laba (M-030). `opname` = blok `opname` dari server
- *  ({ final, badge, note, outlets }); tidak tampil bila semua toko sudah opname. */
+ *  ({ final, badge, note, outlets }); tidak tampil bila semua toko sudah opname semua barangnya. */
 import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
