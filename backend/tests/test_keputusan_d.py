@@ -221,6 +221,35 @@ def test_m126_po_rp_0_lama_ditahan_dan_naik_ke_jenjang_tertinggi(app, db):
     run(go())
 
 
+def test_r15_po_diskon_100_persen_naik_ke_jenjang_tertinggi(app, db):
+    async def go():
+        from services import approval_service
+        from services.wa_bot import limits
+        u = await siap(db)
+        batas = [t.get("min_amount") or 0 for t in (await approval_service.get_workflow("purchase_order"))["rule_data"]["tiers"]]
+
+        async def jenjang(po):
+            state = await ok(app, "GET", f"{PO}/{po['id']}/approval-state", user=u["pm"])
+            assert state["unknown_prices"] == []            # harganya diketahui, jadi tidak disebut "belum diketahui"
+            return state["tier"]["min_amount"] or 0
+        gratis, r = await buat_po(app, u, [baris(10, unit_cost=90_000, discount=900_000)])
+        assert r.status_code == 200 and r.json()["data"]["grand_total"] == 0, r.text
+        assert await jenjang(gratis) == max(batas) > min(batas)
+        # baris gratis di pesanan yang tetap dibayar = bonus biasa: jenjang menurut totalnya
+        bonus, _ = await buat_po(app, u, [baris(10, unit_cost=9_000), baris(1, unit_cost=9_000, discount=9_000)])
+        assert await jenjang(bonus) == min(batas)
+        # WhatsApp tidak boleh memutuskan atau membuat PO yang nilainya Rp 0
+        for aksi in ({"path_template": f"{PO}/{{id_}}/approve", "path_params": {"id_": gratis["id"]}, "body": {}},
+                     {"path_template": PO, "body": {"outlet_id": "o-1", "lines": [baris(10, unit_cost=90_000, discount=900_000)]}}):
+            v = await limits.assess({"method": "POST", **aksi}, u["pm"])
+            assert (v.money, v.amount) == (True, None), aksi
+        # sesudah semua tahap setuju, jenjangnya tidak dihitung ulang
+        for orang in ("pm", "fm", "exec", "gm", "owner"):
+            await call(app, "POST", f"{PO}/{gratis['id']}/approve", {}, user=u[orang])
+        assert (await db.purchase_orders.find_one({"id": gratis["id"]}))["status"] == "approved"
+    run(go())
+
+
 def test_m126_antrean_notifikasi_dan_wa_menyebut_harga_belum_diketahui(app, db):
     async def go():
         from services.wa_bot import limits
