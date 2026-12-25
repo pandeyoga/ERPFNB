@@ -18,9 +18,10 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
   const { counted_items: counted, total_items: total, gain_value: gain, loss_value: loss, net_value: net, large,
     needs_approval: waits, abs_value: size, approval_limit_idr: limit, unpriced = [], pending_waste: waste = [],
     book_date: bookDate, counted_on: countedOn, period, today, late_items: lateItems = 0, late_value: lateValue = 0, moved = [],
-    partial_batches: partial = [] } = preview;
+    price_fix_value: priceFix = 0, partial_batches: partial = [] } = preview;
   const left = total - counted - partial.length;
   const pending = large.filter((r) => !sure[r.item_id]).length + partial.filter((r) => !sure[`batch:${r.item_id}`]).length;
+  const later = waits ? "pada hari disahkan" : `per ${fmtDate(today)}`;
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="glass-card max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="opn-submit-dialog">
@@ -39,8 +40,14 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, 
             <p><b>Selisihnya dicatat per {fmtDate(bookDate)}</b> (periode {periodLabel(period)}{countedOn && countedOn !== bookDate ? `, dihitung ${fmtDate(countedOn)}` : ""}).</p>
             {lateItems > 0 && (
               <p className="text-muted-foreground" data-testid="opn-submit-late">
-                Kecuali kekurangan {fmtRp(lateValue)} dari {lateItems} barang, yang dicatat {waits ? "pada hari disahkan" : `per ${fmtDate(today)}`}: per
+                Kecuali kekurangan {fmtRp(lateValue)} dari {lateItems} barang, yang dicatat {later}: per
                 {" "}{fmtDate(bookDate)} stoknya belum sebanyak itu, jadi pasti habis sesudahnya.
+              </p>
+            )}
+            {priceFix !== 0 && (
+              <p className="text-muted-foreground" data-testid="opn-submit-price-fix">
+                Koreksi harga {fmtRp(Math.abs(priceFix))} {priceFix > 0 ? "menambah" : "mengurangi"} HPP, dicatat {later}: barang yang keluar
+                sesudah {fmtDate(bookDate)} telanjur dinilai dengan harga campuran.
               </p>
             )}
           </div>

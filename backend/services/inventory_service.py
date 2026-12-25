@@ -1014,7 +1014,7 @@ async def opname_submit_preview(id_: str) -> dict:
     specs = await _dated_specs({**sess, "opname_date": day}, lines, {"id": None})
     values = await inv_val.quote(sp for _, sp in specs)
     gain, loss = _gain_loss(values)
-    late = [(iid, v) for (iid, sp), v in zip(specs, values) if sp["movement_date"] != day]
+    late = [(iid, v) for (iid, sp), v in zip(specs, values) if sp["movement_date"] != day and not sp.get("price_fix")]
     limit = await opname_approval.limit_idr(sess["outlet_id"])
     return {"counted_items": opname_check.counted_items(lines), "total_items": len(lines),
             "partial_batches": opname_check.partial_lines(lines),
@@ -1029,6 +1029,7 @@ async def opname_submit_preview(id_: str) -> dict:
             # per tanggal berapa selisihnya dicatat; `late_*` = kekurangan yang barangnya belum ada per tanggal itu
             "period": sess["period"], "book_date": day, "today": _biz_today(), "counted_on": sess["counted_on"],
             "late_items": len({i for i, _ in late}), "late_value": cents_to_float(-sum(v for _, v in late)),
+            "price_fix_value": cents_to_float(-sum(v for (_, sp), v in zip(specs, values) if sp.get("price_fix"))),
             "moved": [{"item_id": ln["item_id"], "item_name": ln.get("item_name") or ln["item_id"], "unit": ln.get("unit"),
                        "qty": moved[ln["item_id"]]["qty"]} for ln in counted
                       if ln.get("frozen_system_qty") is None and abs(moved.get(ln["item_id"], {}).get("qty", 0)) >= 0.001]}
@@ -1079,8 +1080,9 @@ async def book_opname(cur: dict, lines: list[dict], specs: list[tuple[str, dict]
     async def _write():
         movs = await inv_val.record_movements([sp for _, sp in specs])
         val: dict = {}
-        for (iid, _), m in zip(specs, movs):
-            val[iid] = (val.get(iid, (0, 0))[0] + m["total_cost_sen"], m["unit_cost"])
+        for m in movs:                       # koreksi harga (qty 0) ikut nilainya, bukan harga satuannya
+            v, uc = val.get(m["item_id"], (0, 0))
+            val[m["item_id"]] = (v + m["total_cost_sen"], m["unit_cost"] if m["qty"] else uc)
         out_lines = []
         for ln in lines:
             if ln["item_id"] in val:

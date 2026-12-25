@@ -633,6 +633,105 @@ def test_opname_bulan_lalu_batch_tetap_sama_dengan_stok(app, db, jam):
     run(go())
 
 
+async def excel_total(day: str) -> tuple[float, float]:
+    """Total nilai di laporan Excel stok dan valuasi per `day`."""
+    from services.reports_excel_inventory_service import generate_inventory_valuation_excel, generate_stock_balance_excel
+    out = []
+    for make, label, col in ((generate_stock_balance_excel, 4, 7), (generate_inventory_valuation_excel, 0, 3)):
+        rows = (await make(as_of_date=day)).active.iter_rows(values_only=True)
+        out.append(next((r[col] for r in rows if r[label] == "TOTAL"), 0))
+    return tuple(out)
+
+
+@pytest.mark.parametrize("nov, des, kirim, hitung, koreksi", [
+    (10_000, 20_000, 5, 5, 25_000),         # sisa 5 kg semuanya beli Desember: bernilai 100.000
+    (20_000, 10_000, 5, 5, -25_000),        # harga turun: HPP Desember yang berkurang
+    (10_000, 20_000, 10, 0, 50_000),        # sekarang pun habis: tidak ada nilai yang menempel di 0 kg
+    (10_000, 20_000, 0, 10, 0)])            # belum ada yang keluar sesudahnya: tidak perlu koreksi
+def test_opname_bulan_lalu_habis_dinilai_dengan_harga_bulan_itu(app, db, jam, nov, des, kirim, hitung, koreksi):
+    """Stok 30 Nov (10 kg) ternyata habis. Kiriman Desember sudah telanjur dinilai dengan harga campuran; selisih harganya masuk
+    HPP Desember, bukan mengubah HPP November atau menempel pada stok."""
+    async def go():
+        await limits(db, opname_approval_idr=5_000_000)
+        await buy("o1", "beras", 10, nov)
+        await buy("o1", "gula", 1, 1_000)
+        await sell(db, "2026-11-20")
+        jam("2026-12-05")
+        await buy("o1", "beras", 10, des)
+        if kirim:
+            await ship(app, kirim)
+        sid = await opname(app, "2026-11", {"beras": hitung})
+        pv = await ok(app, "GET", f"{O}/{sid}/submit-preview", by="staff")
+        assert (pv["net_value"], pv["late_items"], pv["price_fix_value"]) == (-10 * nov - koreksi, 0, koreksi)
+        done = await submit(app, sid)
+        assert done["total_variance_value"] == -10 * nov - koreksi and done["lines"][0]["variance_value"] == -10 * nov - koreksi
+        assert await journals(db, sid) == {"2026-11-30": 10 * nov, **({"2026-12-05": koreksi} if koreksi else {})}
+        assert await at("2026-11-30") == (0, 0) and await at("2026-12-05") == (hitung, hitung * des)
+        assert await hpp("2026-11") == 10 * nov and await hpp("2026-12") == koreksi
+        await same_as_books("2026-11-30", "2026-12-05")
+        assert await excel_total("2026-11-30") == (1_000, 1_000)                 # tinggal gula
+        assert await excel_total("2026-12-05") == (hitung * des + 1_000, hitung * des + 1_000)
+    run(go())
+
+
+def test_opname_bulan_lalu_hampir_habis_di_beberapa_batch(app, db, jam):
+    """Tinggal 1 liter per 30 Nov: nilainya seharga beli November. Dengan harga sekarang, sisa itu bernilai minus."""
+    async def go():
+        await limits(db, opname_approval_idr=5_000_000)
+        for no_, qty, exp in (("N1", 6, "2027-02-01"), ("N2", 4, "2027-03-01")):
+            await buy("o1", "susu", qty, 10_000, batch_no=no_, expiry_date=exp)
+        jam("2026-12-05")
+        await buy("o1", "susu", 90, 40_000, batch_no="D", expiry_date="2027-04-01")
+        await ship(app, 30, item="susu")                                         # N1, N2, dan 20 dari D, harga campuran 37.000
+        for no_, exp in (("N1", "2027-02-01"), ("N2", "2027-03-01")):            # nomor batch yang sama datang lagi
+            await buy("o1", "susu", 5, 40_000, batch_no=no_, expiry_date=exp)
+        sid = await count_batches(app, "2026-11", "susu", {"N1": 0, "N2": 0, "D": 70})
+        await submit(app, sid)                                                   # N1 −5; N2 −4 per 30 Nov dan −1 hari ini
+        assert await at("2026-11-30", "susu") == (1, 10_000) and await at("2026-12-05", "susu") == (70, 2_800_000)
+        assert (await journals(db, sid))["2026-11-30"] == 90_000
+        await same_as_books("2026-11-30", "2026-12-05")
+    run(go())
+
+
+def test_koreksi_harga_opname_dibatalkan_utuh_bila_jurnalnya_gagal(app, db, jam, monkeypatch):
+    from services import journal_service
+
+    async def go():
+        await buy("o1", "beras", 10, 10_000)
+        jam("2026-12-05")
+        await buy("o1", "beras", 10, 20_000)
+        await ship(app, 5)
+        sid = await opname(app, "2026-11", {"beras": 5})
+        before = await db.inventory_cost_balances.find_one({"id": "o1:beras"})
+
+        async def broken(*_a, **_k):
+            raise RuntimeError("jurnal gagal")
+        with monkeypatch.context() as m:
+            m.setattr(journal_service, "post_for_opname", broken)
+            assert (await call(app, "POST", f"{O}/{sid}/submit", {}, user=who("staff"))).status_code == 500
+        after = await db.inventory_cost_balances.find_one({"id": "o1:beras"})
+        assert (after["qty"], after["value_sen"]) == (before["qty"], before["value_sen"]) == (15, 22_500_000)
+        assert await db.inventory_movements.count_documents({"ref_id": sid}) == 0
+        assert (await submit(app, sid))["status"] == "posted" and await at("2026-12-05") == (5, 100_000)
+    run(go())
+
+
+def test_laporan_stok_per_tanggal_memuat_barang_nol_yang_masih_bernilai(app, db, jam):
+    """Barang rusak bertanggal 30 Nov yang baru dicatat Desember dinilai dengan harga campuran, jadi per 30 Nov ada 0 kg yang
+    masih bernilai. Laporan Excel tetap sama dengan buku besar."""
+    async def go():
+        await buy("o1", "beras", 10, 10_000)
+        jam("2026-12-05")
+        await buy("o1", "beras", 10, 20_000)
+        a = await ok(app, "POST", "/api/inventory/adjustments", {"outlet_id": "o1", "reason": "damage", "adjustment_date": "2026-11-30",
+                                                                "lines": [{"item_id": "beras", "qty_delta": -10}]}, by="gudang")
+        await ok(app, "POST", f"/api/inventory/adjustments/{a['id']}/approve", by="bos")
+        assert await at("2026-11-30") == (0, -50_000)
+        await same_as_books("2026-11-30", "2026-12-05")
+        assert await excel_total("2026-11-30") == (-50_000, -50_000) and await excel_total("2026-12-05") == (150_000, 150_000)
+    run(go())
+
+
 async def count_batches(app, period: str, item: str, counts: dict) -> str:
     s = await ok(app, "POST", O + "/start", {"outlet_id": "o1", "period": period}, by="staff")
     ids = {b["batch_no"]: b["batch_id"] for ln in s["lines"] if ln["item_id"] == item for b in ln["batches"]}
