@@ -8,11 +8,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Request
 
 from core import idempotency
+from core.clock import today_str
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseApproveIn, UrgentPurchaseIn)
-from services import approval_service, daily_sales_reopen, outlet_service
+from services import approval_service, daily_sales_reopen, outlet_service, petty_cash_rules
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
 
@@ -145,6 +146,17 @@ async def petty_cash_balance(
     return ok_envelope({"outlet_id": outlet_id, "balance": balance})
 
 
+@router.get("/petty-cash/form-info")
+async def petty_cash_form_info(
+    outlet_id: str = Query(..., description="Toko transaksi"),
+    txn_date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Tanggal transaksi (bawaan hari ini)"),
+    user: dict = Depends(require_any_perm("outlet.petty_cash.create", "outlet.petty_cash.read")),
+):
+    """Bahan formulir belanja: kategori, batas yang berlaku (`policy`, null = tanpa batas), dan belanja bulan itu (M-240, M-382)."""
+    enforce_outlet_scope(user, outlet_id)
+    return ok_envelope(await petty_cash_rules.form_info(outlet_id, txn_date or today_str()))
+
+
 @router.post("/petty-cash")
 async def add_petty_cash(
     request: Request,
@@ -161,7 +173,7 @@ async def approve_petty_cash(
     id_: str,
     user: dict = Depends(require_perm("finance.payment.approve", "outlet.daily_sales.validate")),
 ):
-    """FIN-05: approve replenish/adjustment → JE posted, counted in balance. Toko di luar lingkup → 404."""
+    """FIN-05: approve replenish/adjustment/belanja di atas batas (M-382) → JE posted, counted in balance. Toko di luar lingkup → 404."""
     await load_scoped("petty_cash_transactions", id_, user, label="Petty cash")
     return ok_envelope(await outlet_service.approve_petty_cash(id_, user=user))
 

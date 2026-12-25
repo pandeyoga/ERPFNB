@@ -216,6 +216,10 @@ async def references_to(coll: str, doc_id: str) -> list[str]:
                            ("tax_codes", "gl_account_payable_id", "kode pajak"),
                            ("tax_codes", "gl_account_receivable_id", "kode pajak")):
             add(await _count(c, {f: doc_id}), what)
+        from services.petty_cash_rules import list_categories
+        used = [c["name"] for c in await list_categories() if c["active"] and c["gl_account_id"] == doc_id]
+        if used:
+            out.append(f"kategori kas kecil ({', '.join(used[:5])})")
         keys = await _gl_mapping_keys(doc_id)
         if keys:
             out.append(f"pemetaan akun ({', '.join(sorted(keys)[:5])})")

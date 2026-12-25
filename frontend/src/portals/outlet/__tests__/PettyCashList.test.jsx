@@ -5,6 +5,7 @@ import PettyCashList from "../PettyCashList";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 
 const mockPost = jest.fn();
+let mockInfo = null;        // GET /outlet/petty-cash/form-info
 let mockPerms = [];
 let mockViewer = null;      // keputusan server untuk baris yang menunggu
 const BISA = { can_approve: true, can_reject: true };
@@ -17,7 +18,7 @@ const ROWS = [
 jest.mock("@/lib/api", () => ({
   __esModule: true,
   default: {
-    get: (url) => Promise.resolve({ data: { data: url.endsWith("/balance") ? { balance: 0 } : ROWS.map((r) => (r.id === "t1" ? { ...r, viewer: mockViewer } : r)), meta: { total: 2, per_page: 20 } } }),
+    get: (url) => Promise.resolve({ data: { data: url.endsWith("/form-info") ? mockInfo : url.endsWith("/balance") ? { balance: 0 } : ROWS.map((r) => (r.id === "t1" ? { ...r, viewer: mockViewer } : r)), meta: { total: 2, per_page: 20 } } }),
     post: (...a) => mockPost(...a),
   },
   unwrap: (r) => r.data.data,
@@ -37,6 +38,22 @@ const buka = async () => {
     </QueryClientProvider>,
   );
   await screen.findAllByText("Nominal salah");
+};
+
+const ATURAN = { approval_threshold: 100000, max_per_txn: 300000, monthly_limit: 500000, require_receipt: false };
+window.HTMLElement.prototype.scrollIntoView = () => {};     // Radix Select di jsdom
+
+const isiBelanja = async (nominal, info = {}) => {
+  mockInfo = { categories: [{ id: "bahan", name: "Bahan" }, { id: "atk", name: "ATK" }], policy: ATURAN, month_spent: 0, ...info };
+  await buka();
+  fireEvent.click(screen.getAllByTestId("pc-new")[0]);
+  fireEvent.change(await screen.findByTestId("pc-desc"), { target: { value: "Es batu" } });
+  fireEvent.change(screen.getByTestId("pc-amount"), { target: { value: nominal } });
+};
+const pilihKategori = async (nama) => {
+  await waitFor(() => expect(screen.getByTestId("pc-category")).toBeEnabled());
+  fireEvent.keyDown(screen.getByTestId("pc-category"), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: nama }));
 };
 
 beforeEach(() => { mockPost.mockReset().mockResolvedValue({ data: { data: {} } }); });
@@ -79,4 +96,40 @@ test("setujui → ringkasan nominal & toko dulu, baru dikirim; pembuatnya sendir
   expect(mockPost).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
   await waitFor(() => expect(mockPost.mock.calls[0]?.[0]).toBe("/outlet/petty-cash/t1/approve"));
+});
+
+test("M-240: staf memilih kategori, tanpa akun GL; belum memilih → tidak terkirim", async () => {
+  await isiBelanja("100000");
+  expect(screen.queryByText(/Akun GL/)).toBeNull();
+  fireEvent.click(screen.getByTestId("pc-save"));
+  expect(mockPost).not.toHaveBeenCalled();
+  await pilihKategori("ATK");
+  expect(screen.queryByTestId("pc-needs-approval")).toBeNull();          // tepat di batas = boleh
+  expect(screen.getByTestId("pc-save")).toHaveTextContent("Simpan");
+  await act(async () => { fireEvent.click(screen.getByTestId("pc-save")); });
+  await waitFor(() => expect(mockPost).toHaveBeenCalled());
+  const body = mockPost.mock.calls[0][1];
+  expect(body).toMatchObject({ category_id: "atk", amount: 100000, type: "purchase" });
+  expect(body).not.toHaveProperty("gl_account_id");
+});
+
+test("M-382: di atas batas → sebabnya disebut sebelum disimpan dan tombolnya Ajukan", async () => {
+  await isiBelanja("150000", { month_spent: 400000 });
+  const pesan = await screen.findByTestId("pc-needs-approval");
+  expect(pesan).toHaveTextContent(/di atas batas tanpa persetujuan/);
+  expect(pesan).toHaveTextContent(/550\.000, di atas batas sebulan/);
+  expect(screen.getByTestId("pc-save")).toHaveTextContent("Ajukan");
+});
+
+test("M-382: foto struk wajib → belum dilampirkan tidak terkirim; tanpa aturan → tidak diminta", async () => {
+  await isiBelanja("50000", { policy: { ...ATURAN, require_receipt: true } });
+  await screen.findByTestId("pc-receipt-required");
+  await pilihKategori("Bahan");
+  fireEvent.click(screen.getByTestId("pc-save"));
+  expect(mockPost).not.toHaveBeenCalled();
+  cleanup();
+  await isiBelanja("9000000", { policy: null });
+  await pilihKategori("Bahan");
+  expect(screen.queryByTestId("pc-receipt-required")).toBeNull();
+  expect(screen.queryByTestId("pc-needs-approval")).toBeNull();
 });

@@ -158,6 +158,7 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/finance/cash-bank/accounts"): _CFG,
     ("PATCH", "/api/finance/cash-bank/accounts/{account_id}"): _CFG,
     ("PUT", "/api/finance/gl-mapping"): _CFG,
+    ("PUT", "/api/finance/gl-mapping/petty-cash-categories"): _CFG,
     ("POST", "/api/finance/gl-mapping/autofill"): _CFG,
     ("POST", "/api/finance/recurring-journals"): "templat jurnal berulang (jurnal dibuat oleh /run)",
     ("PATCH", "/api/finance/recurring-journals/{tid}"): _CFG,

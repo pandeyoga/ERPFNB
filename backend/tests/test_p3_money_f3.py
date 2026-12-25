@@ -119,7 +119,7 @@ async def _build(db) -> dict:
                                     "txn_date": _d(2), "description": "Isi ulang"}, user=A)
     await os_.approve_petty_cash(top["id"], user=B)
     await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 125_000.55, "txn_date": _d(2),
-                              "description": "Gas", "gl_account_id": exp}, user=A)
+                              "description": "Gas", "category_id": "bahan"}, user=A)
     adj = await os_.add_petty_cash({"outlet_id": "o-1", "type": "adjustment", "direction": "out", "amount": 10_000.02,
                                     "txn_date": _d(2), "description": "Selisih"}, user=A)
     await os_.approve_petty_cash(adj["id"], user=B)
@@ -453,24 +453,23 @@ def test_f3_petty_cash_balance_exact_sen(db, frozen):
     from services import outlet_service as os_
 
     async def go():
-        ctx = await _base(db)
-        exp = ctx["coa"]["5101"]
+        await _base(db)
         for amt in (0.1, 0.2):
             r = await os_.add_petty_cash({"outlet_id": "o-1", "type": "replenish", "amount": amt, "txn_date": _d(1),
                                           "description": "Isi"}, user=A)
             await os_.approve_petty_cash(r["id"], user=B)
         p = await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 0.3, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         bal = await db.petty_cash_balances.find_one({"outlet_id": "o-1"})
         assert (bal["balance"], bal["balance_sen"], p["balance_after"]) == (0.0, 0, 0.0)
         with pytest.raises(ValidationError, match="tidak cukup"):
             await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 0.01, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         await db.petty_cash_balances.update_one({"outlet_id": "o-1"}, {"$unset": {"balance_sen": ""},
                                                                        "$set": {"balance": 5.0}})
         with pytest.raises(ConflictError, match="belum dimigrasi"):
             await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 1, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         assert (await db.petty_cash_balances.find_one({"outlet_id": "o-1"}))["balance"] == 5.0
 
     run(go())

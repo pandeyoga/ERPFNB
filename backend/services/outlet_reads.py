@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from core.clock import month_bounds
 from core.db import get_db
 from utils.query_parts import put, put_not, put_range
 
@@ -197,6 +198,16 @@ async def get_petty_cash(**crit) -> Optional[dict]:
 
 async def count_petty_cash(**crit) -> int:
     return await get_db().petty_cash_transactions.count_documents(_pc_q(**crit))
+
+
+async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
+    """Σ belanja kas kecil toko sebulan (`YYYY-MM`), sen: yang sudah dibukukan + yang menunggu persetujuan (batas sebulan M-382)."""
+    first, last = month_bounds(month)
+    rows = await get_db().petty_cash_transactions.aggregate([
+        {"$match": _pc_q(outlet=outlet_id, type_="purchase", status=["posted", *_pc_pending()], date_from=first, date_to=last)},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$amount_sen", 0]}}}},
+    ]).to_list(1)
+    return int(rows[0]["total"] or 0) if rows else 0
 
 
 # ───────────────────────────── urgent purchase ─────────────────────────────

@@ -173,7 +173,7 @@ export const inlineHelpRegistry = {
   },
   "petty-cash-purpose": {
     title: "Kategori Petty Cash",
-    content: "• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak tanpa PO\n• **Transport** — ongkos kirim\n• **Lain-lain** — wajib ada keterangan\n\nSelalu lampirkan foto nota/struk sebagai bukti.",
+    content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis sesuai daftar dari keuangan.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Lampirkan foto struk sebagai bukti.",
   },
   "reservation-status": {
     title: "Status Reservasi",

@@ -221,10 +221,19 @@ _RECEIPT_READERS: dict[str, tuple[str, ...]] = {
 }
 
 
+_UPLOAD_URL = re.compile(r"/api/uploads/([0-9a-fA-F-]{36})$")
+
+
+async def receipt_exists(url: Optional[str]) -> bool:
+    """Struk yang disebut dokumen benar-benar berkas yang pernah diunggah (`…/api/uploads/<id>`), bukan teks sembarang."""
+    m = _UPLOAD_URL.search(url or "")
+    return bool(m and await get_db().attachments.find_one({"id": m.group(1), "deleted_at": None}, {"_id": 1}))
+
+
 async def link_receipt(url: Optional[str], *, source_type: str, source_id: str, user: dict) -> None:
     """Tautkan struk yang baru diunggah (`…/api/uploads/<id>`) ke dokumennya. Hanya unggahan pengguna itu sendiri yang belum
     dipakai dokumen lain; selain itu tidak ada yang berubah."""
-    m = re.search(r"/api/uploads/([0-9a-fA-F-]{36})$", url or "")
+    m = _UPLOAD_URL.search(url or "")
     if m:
         await get_db().attachments.update_one(
             {"id": m.group(1), "uploaded_by": user.get("id"), "source_id": {"$in": [None, ""]}, "deleted_at": None},

@@ -129,10 +129,12 @@ async def _daily_sales(rnd, outlets, pms: dict, days: int, maker: dict, checker:
     return n
 
 
+_PETTY_ITEMS = ({"description": "Es batu", "category_id": "bahan"}, {"description": "Gas elpiji", "category_id": "bahan"},
+                {"description": "Sabun cuci", "category_id": "kebersihan"}, {"description": "Plastik", "category_id": "lainnya"})
+
+
 async def _petty_cash(rnd, outlets, days: int, maker: dict, checker: dict, today: date) -> int:
     from services import outlet_service as os_
-    db = get_db()
-    expense = await db.chart_of_accounts.find_one({"code": "5301", "deleted_at": None}, {"id": 1})
     n = 0
     for o in outlets:
         start = (today - timedelta(days=days)).isoformat()
@@ -141,8 +143,8 @@ async def _petty_cash(rnd, outlets, days: int, maker: dict, checker: dict, today
         await os_.approve_petty_cash(top["id"], user=checker)
         for d in range(days - 1, 0, -7):
             await os_.add_petty_cash({"outlet_id": o["id"], "type": "purchase", "txn_date": (today - timedelta(days=d)).isoformat(),
-                                      "amount": round(rnd.uniform(50_000, 250_000), -3), "gl_account_id": (expense or {}).get("id"),
-                                      "description": rnd.choice(["Es batu", "Gas elpiji", "Sabun cuci", "Plastik"])}, user=maker)
+                                      "amount": round(rnd.uniform(50_000, 250_000), -3), **rnd.choice(_PETTY_ITEMS)},
+                                     user=maker)
             n += 1
     return n
 

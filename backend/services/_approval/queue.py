@@ -182,15 +182,16 @@ ENTITY_QUERY_PROFILES = {
                           .get(d.get("kind"), "/finance/sales-refunds"),
         "secondary": "outlet_id",
     },
-    # Kas kecil toko (isi ulang/penyesuaian) — yang menunggu menahan tutup harian, jadi harus terlihat oleh penyetujunya
+    # Kas kecil toko (isi ulang/penyesuaian/belanja di atas batas) — yang menunggu menahan tutup harian, jadi harus terlihat oleh penyetujunya
     "petty_cash": {
         "collection": "petty_cash_transactions",
         "statuses": ["pending_approval"],
         "status_field": "status",
         "amount_label": "Nominal",
         "describe": lambda d: " · ".join(x for x in (
-            {"replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
-            d.get("txn_date") and date_label(d["txn_date"]), d.get("description")) if x),
+            {"purchase": "Pengeluaran", "replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
+            d.get("txn_date") and date_label(d["txn_date"]), d.get("category_name"), d.get("description"),
+            *(d.get("approval_reasons") or [])) if x),
         "link": lambda d: "/outlet/petty-cash",
         "secondary": "outlet_id",
     },

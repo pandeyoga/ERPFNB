@@ -301,7 +301,7 @@ const outletPettyCashTour = {
     {
       target: "body",
       title: "Kategori & Bukti",
-      content: "Kategori yang tersedia:\n\n• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak\n• **Transport** — ongkir\n• **Lain-lain** — wajib ada keterangan\n\nSelalu upload foto nota!",
+      content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Selalu lampirkan foto struk.",
       placement: "center",
       variant: "tip",
     },

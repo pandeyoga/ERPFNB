@@ -197,7 +197,7 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "txn_date": F("txn_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "outlet_id": _o(),
         "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "money", "Nominal"),
         "description": F("description", label="Keterangan"), "status": F("status"),
-        "category_id": F("category_id", "str", "Kategori", "categories"),
+        "category_name": F("category_name", label="Kategori"),
     }, "", "txn_date", "outlet_id"),
     Dataset("inventory_movements", "Mutasi stok", "inventory_movements", INV_PERMS, {
         "movement_date": F("movement_date", "date", "Tanggal"), "outlet_id": _o(),
