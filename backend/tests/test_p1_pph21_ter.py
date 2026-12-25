@@ -146,6 +146,9 @@ def test_tuan_a_pmk168_full_year():
     # Tuan D di PT AB Sep–Des 22,5 jt (9% × 3 bulan), tanpa bukti potong pemberi kerja lama
     (dict(bruto_setahun=90_000_000, bulan_bekerja=4, status="TK/0", iuran_pensiun=400_000,
           pph21_dipotong_sebelumnya=6_075_000), -4_395_000),
+    # Tuan D menyerahkan bukti potong PT W (neto 135,2 jt, PPh 6,18 jt) → Lampiran I.2.2.2: kurang potong 7.065.000
+    (dict(bruto_setahun=90_000_000, bulan_bekerja=4, status="TK/0", iuran_pensiun=400_000,
+          pph21_dipotong_sebelumnya=6_075_000, neto_tempat_lama=135_200_000, pph21_tempat_lama=6_180_000), 7_065_000),
 ])
 def test_final_period_pmk168_examples(kw, expected):
     assert engine.final_period(**kw)["pph21_masa_terakhir"] == expected
@@ -194,7 +197,7 @@ async def _employee(db, eid: str, basic: float, ptkp: str, *, nik=None, bpjs=Fal
     await db.employees.insert_one({"id": eid, "code": eid.upper(), "full_name": f"Karyawan {eid}", "outlet_id": "o-1",
                                    "status": "active", "nik": nik, "position": "Staf Dapur", "deleted_at": None,
                                    **extra})
-    await set_salary_master(eid, {"basic_salary": basic, "bpjs_enrolled": bpjs, "ptkp_status": ptkp}, user=A)
+    await set_salary_master(eid, {"basic_salary": basic, "bpjs_enrolled": bpjs, "ptkp_status": ptkp, "prior_income": "none"}, user=A)
 
 
 async def _run_month(period: str) -> dict:

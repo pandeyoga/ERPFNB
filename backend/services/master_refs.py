@@ -248,9 +248,9 @@ async def references_to(coll: str, doc_id: str) -> list[str]:
 
 
 async def guard_employee_exit(before: dict, patch: dict, *, confirmed: bool) -> Optional[str]:
-    """M-341: karyawan berkasbon tidak bisa diam-diam dinonaktifkan / ditandai keluar — payroll berikutnya tidak lagi
-    memuatnya, jadi cicilannya tidak pernah terpotong. Tanpa konfirmasi → 409 berisi sisa kasbon; dengan konfirmasi →
-    kalimat alasan untuk jejak audit."""
+    """M-341: karyawan berkasbon tidak bisa diam-diam dinonaktifkan / ditandai keluar. Payroll bulan keluarnya memotong sisa
+    kasbon sebesar gajinya cukup; selebihnya harus ditagih. Tanpa konfirmasi → 409 berisi sisa kasbon; dengan konfirmasi
+    → kalimat alasan untuk jejak audit."""
     leaving = (patch.get("status") == "terminated" and before.get("status") != "terminated") \
         or (patch.get("active") is False and before.get("active") is not False)
     if not leaving:
@@ -261,8 +261,9 @@ async def guard_employee_exit(before: dict, patch: dict, *, confirmed: bool) -> 
         return None
     if not confirmed:
         raise ConflictError(
-            f"{before.get('full_name') or 'Karyawan'} masih punya {kasbon}. Karyawan yang keluar tidak ikut payroll lagi, "
-            "jadi sisanya tidak akan terpotong — potong di payroll terakhir atau catat pelunasannya di SDM › Kasbon dulu.",
+            f"{before.get('full_name') or 'Karyawan'} masih punya {kasbon}. Payroll bulan keluarnya memotong seluruh sisa kasbon "
+            "sebesar gajinya cukup, jadi isi juga Tanggal Keluar. Bila payroll bulan itu sudah diposting atau gajinya tidak "
+            "cukup, HR menagih sisanya dan mencatat pelunasannya di SDM › Kasbon, bagian Jadwal Cicilan.",
             code="EMPLOYEE_HAS_ADVANCE", field="status")
     return f"Dinonaktifkan dengan sadar walau masih punya {kasbon}"
 

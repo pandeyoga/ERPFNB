@@ -20,11 +20,59 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
 import { validateNPWP } from "@/lib/utils";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { PTKP_OPTIONS, STD_COMPONENTS } from "@/lib/payroll";
+
+const PRIOR_INCOME = [["unknown", "Belum diketahui"], ["none", "Tidak ada penghasilan sebelumnya"],
+  ["slip", "Ada, isi dari bukti potongnya"], ["no_slip", "Ada, bukti potongnya tidak diserahkan"]];
+
+/** Masuk sesudah Januari, tahun ini atau tahun lalu: penghasilan di tempat lama menentukan PPh 21 setahunnya (M-369). */
+const asksPriorIncome = (joined) => !!joined && joined.slice(5, 7) > "01" && Number(joined.slice(0, 4)) >= Number(todayJakartaISO().slice(0, 4)) - 1;
+
+function PriorIncomeFields({ form, setForm }) {
+  const set = (key) => (v) => setForm((f) => ({ ...f, [key]: v }));
+  return (
+    <div className="space-y-3" data-testid="sm-prior-income">
+      <div className="space-y-1">
+        <Label htmlFor="sm-prior-income-select">Penghasilan sebelumnya di {form.join_date.slice(0, 4)}</Label>
+        <Select value={form.prior_income || "unknown"} onValueChange={(v) => set("prior_income")(v === "unknown" ? "" : v)}>
+          <SelectTrigger id="sm-prior-income-select" data-testid="sm-prior-income-select"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {PRIOR_INCOME.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          Masuk {fmtDate(form.join_date)}. PPh 21 di Desember atau di bulan ia keluar dihitung setahun, jadi payroll bulan itu ditahan
+          selama ini belum diketahui.
+          {form.prior_income === "no_slip" && " Tanpa bukti potong, pajaknya hanya dari penghasilan di sini dan karyawan menghitung keduanya di SPT Tahunan."}
+        </p>
+      </div>
+      {form.prior_income === "slip" && (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label htmlFor="sm-prior-income-net">Penghasilan neto (Rp) *</Label>
+            <MoneyInput id="sm-prior-income-net" value={form.prior_income_net} onValueChange={(v) => set("prior_income_net")(parseFloat(v) || 0)}
+                        data-testid="sm-prior-income-net" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="sm-prior-income-tax">PPh 21 yang sudah dipotong (Rp)</Label>
+            <MoneyInput id="sm-prior-income-tax" value={form.prior_income_tax} onValueChange={(v) => set("prior_income_tax")(parseFloat(v) || 0)}
+                        data-testid="sm-prior-income-tax" />
+          </div>
+          <div className="space-y-1 col-span-2">
+            <Label htmlFor="sm-prior-income-slip">Nomor bukti potong *</Label>
+            <Input id="sm-prior-income-slip" value={form.prior_income_slip_no} onChange={(e) => set("prior_income_slip_no")(e.target.value)}
+                   data-testid="sm-prior-income-slip" />
+            <p className="text-xs text-muted-foreground">Dari bukti potong A1 tempat kerja lama.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
   const [form, setForm] = useState(null);
@@ -50,6 +98,9 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           ptkp_status: d?.ptkp_status ?? "TK/0",
           npwp: d?.npwp ?? "",
           notes: d?.notes ?? "",
+          join_date: d?.join_date ?? "",
+          prior_income: d?.prior_income ?? "", prior_income_net: d?.prior_income_net ?? 0,
+          prior_income_tax: d?.prior_income_tax ?? 0, prior_income_slip_no: d?.prior_income_slip_no ?? "",
         });
       })
       .catch(() => {
@@ -72,7 +123,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
   const handleSave = async () => {
     setBusy(true);
     try {
-      await api.put(`/hr/salary-master/${smData.employee_id}`, form);
+      const { join_date: _joined, ...body } = form;
+      await api.put(`/hr/salary-master/${smData.employee_id}`, body);
       toast.success(`Salary master ${smData.employee_name} disimpan`);
       onSaved();
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
@@ -182,6 +234,8 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
               </p>
             </div>
           )}
+
+          {asksPriorIncome(form.join_date) && <PriorIncomeFields form={form} setForm={setForm} />}
 
           <div className="space-y-1">
             <Label htmlFor="sm-notes">Catatan</Label>

@@ -277,11 +277,13 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     sc_by_emp, inc_by_emp, sc_ids, inc_ids = await _variable_sources(db, period, outlet_id, set(emp_ids))
     # A3-14 / E-54: SEMUA cicilan jatuh tempo ≤ periode yang belum lunas (kasbon disetujui terlambat / bulan terlewat),
     # tertua dulu — dulu hanya baris `period == periode payroll`, sisanya menggantung selamanya.
+    # Gaji terakhir memotong semua sisa kasbon, juga cicilan yang belum jatuh tempo: sesudah ini tidak ada payroll lagi.
+    leaving = {e["id"] for e in emps if last_day(e) and str(last_day(e)) <= _period_end(period)}
     adv_by_emp: dict = {}
     async for a in db.employee_advances.find({"employee_id": {"$in": emp_ids}, "status": "repaying", "deleted_at": None}):
         for line in a.get("schedule", []):
             lp = str(line.get("period") or "")
-            if lp and lp <= period and not line.get("paid"):
+            if lp and (lp <= period or a["employee_id"] in leaving) and not line.get("paid"):
                 adv_by_emp.setdefault(a["employee_id"], []).append(
                     {"advance_id": a["id"], "doc_no": a.get("doc_no"), "period": lp, "amount_sen": read_cents(line, "amount")})
     for lines in adv_by_emp.values():
@@ -295,6 +297,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     if pph21_method == pph_rules.METHOD_TER:
         history = await pph21_payroll.year_history(db, emp_ids, period)
         pph21_payroll.assert_year_complete(period, emps, history, forced)                       # M-369
+        pph21_payroll.assert_prior_income_known(period, emps, sm_by_emp, forced)
 
     # P3/F5 (ADR-0012): semua nominal baris dalam integer sen; total = Σ komponen/baris (tanpa pembulatan ulang),
     # cermin rupiah diturunkan lewat `dual`. Rincian hitung pajak/BPJS (`pph21_detail`, `pph21_components`,
@@ -342,15 +345,17 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             if not tax_id:
                 warnings.append(f"{name}: NIK/NPWP belum valid di Master Karyawan — PPh 21 dipotong 20% lebih tinggi "
                                 "dan bukti potong e-Bupot 21 tidak bisa dibuat")
-            warnings.extend(f"{name}: {n}" for n in tax["pph21_detail"].get("catatan", []) if "K/I" in n or "berbeda" in n)
+            warnings.extend(f"{name}: {n}" for n in tax["pph21_detail"].get("catatan", [])
+                            if any(k in n for k in ("K/I", "berbeda", "tempat kerja lama")))
         pph21_amount = legacy_to_cents(tax["pph21"])            # rupiah penuh dari mesin (round_rupiah) → sen tepat
         bruto_sen = legacy_to_cents(tax["pph21_bruto"])
         deductions = bpjs_sen["employee_sen"] + pph21_amount
         net_before = gross_total - deductions
         advance_lines, repay_amount, unpaid = net_pay.cut_advances(adv_by_emp.get(e["id"], []), net_before)
-        short = net_pay.advance_note(repay_amount + unpaid, repay_amount, leaving=bool(days.left)) if unpaid else None
+        last_pay = e["id"] in leaving and bool(repay_amount or unpaid)
+        short = net_pay.advance_note(repay_amount + unpaid, repay_amount, leaving=last_pay) if unpaid or last_pay else None
         if short:
-            warnings.append(f"{name}: {short[0].lower()}{short[1:].rstrip('.')}")
+            warnings.append(f"{name}: {short[0].lower()}{short[1:].rstrip('.')}" + (net_pay.COLLECT if last_pay and unpaid else ""))
         late = [x for x in advance_lines if x["period"] < period]
         if late:
             warnings.append(f"{name}: {len(late)} cicilan kasbon jatuh tempo bulan sebelumnya ikut dipotong")
@@ -360,6 +365,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             "employment_status": e.get("status"), "position": e.get("position") or e.get("job_title"),
             "active_days": days.active, "month_days": days.total,
             **({"active_note": days.why()} if days.partial else {}), **({"advance_note": short} if short else {}),
+            **({"last_pay": True} if last_pay else {}),
             **dual("basic", basic), **dual("allowances_total", allowances_total), "allowances": allowances_list,
             **dual("monthly_pay", monthly), "pay_changed_by": sm.get("pay_changed_by") or sm.get("updated_by"),
             "pay_changed_at": sm.get("pay_changed_at") or sm.get("updated_at"),
@@ -473,7 +479,7 @@ async def _preflight_advances(db, d: dict) -> None:
                     "sudah dibayar di luar payroll. Batalkan payroll ini lalu generate ulang.")
 
 
-async def _settle_line(db, line: dict, *, p_id: str, period: str) -> None:
+async def _settle_line(db, line: dict, *, p_id: str, period: str, leaving: bool = False) -> None:
     """Satu cicilan dipotong payroll `period`. Yang dipotong sebagian: barisnya menjadi nominal yang dipotong dan sisanya
     pindah ke bulan sesudah payroll ini (digabung bila sudah ada cicilannya), jadi Σ jadwal tetap = pokok kasbon."""
     adv = await db.employee_advances.find_one({"id": line["advance_id"]}) or {}
@@ -485,11 +491,13 @@ async def _settle_line(db, line: dict, *, p_id: str, period: str) -> None:
     cut = read_cents(line, "amount") if "amount" in line else due
     paid = {**row, "paid": True, "paid_at": now, "paid_via": "payroll", "payroll_id": p_id}
     if cut < due:
-        to = shift_period(period, 1)
+        to = shift_period(max(period, line["period"]), 1)
         while any(s.get("period") == to and s.get("paid") for s in rows):
             to = shift_period(to, 1)
         moved = next((s for s in rows if s.get("period") == to), None)
-        paid.update(dual("amount", cut), note=f"Dipotong sebagian. Sisa {rp(from_cents(due - cut))} pindah ke {period_label(to)}")
+        rest_ = rp(from_cents(due - cut))
+        paid.update(dual("amount", cut), note=f"Dipotong sebagian di gaji terakhir. Sisa {rest_} ditagih HR ke karyawan" if leaving
+                    else f"Dipotong sebagian. Sisa {rest_} pindah ke {period_label(to)}")
         rest = {**(moved or {"period": to, "due_date": f"{to}-{str(row.get('due_date') or '')[8:10] or '01'}", "paid": False,
                              "paid_at": None}), **dual("amount", due - cut + (read_cents(moved, "amount") if moved else 0))}
         if rest["due_date"][8:10] > "28":
@@ -512,7 +520,7 @@ async def _settle_advances(db, d: dict, p_id: str) -> None:
             lines = [{"advance_id": a["id"], "period": period} async for a in db.employee_advances.find(
                 {"employee_id": emp["employee_id"], "status": "repaying", "deleted_at": None})]
         for line in lines or []:
-            await _settle_line(db, line, p_id=p_id, period=period)
+            await _settle_line(db, line, p_id=p_id, period=period, leaving=bool(emp.get("last_pay")))
             adv = await db.employee_advances.find_one({"id": line["advance_id"]})
             if adv and adv.get("status") == "repaying" and all(s.get("paid") for s in adv.get("schedule", [])):
                 await db.employee_advances.update_one(
