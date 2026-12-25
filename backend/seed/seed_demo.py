@@ -211,7 +211,7 @@ ROLES = [
      "permissions": [
          "hr.advance.read", "hr.advance.create", "hr.advance.approve",
          "hr.service_charge.calculate", "hr.service_charge.post",
-         "hr.incentive.calculate", "hr.incentive.approve",
+         "hr.incentive.calculate",
          "hr.voucher.issue", "hr.voucher.redeem",
          "hr.foc.create", "hr.travel_incentive.manage",
          "hr.lb_fund.read", "hr.lb_fund.use",

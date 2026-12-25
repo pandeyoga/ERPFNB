@@ -437,8 +437,8 @@ def test_audit_query_e03_zero_on_ter_cycles_and_still_flags_legacy(db, monkeypat
     terhitung."""
     async def go():
         await _base(db)
-        await _employee(db, "e-r", 10_000_000, "K/0", nik=NIK_R)
-        await _employee(db, "e-n", 5_000_000, "TK/0", nik=NIK_D)
+        await _employee(db, "e-r", 10_000_000, "K/0", nik=NIK_R, join_date="2025-11-01")
+        await _employee(db, "e-n", 5_000_000, "TK/0", nik=NIK_D, join_date="2025-11-01")
         for m in (11, 12):
             await _run_month(f"2025-{m:02d}")
         return await db.payroll_cycles.find({}).to_list(None)

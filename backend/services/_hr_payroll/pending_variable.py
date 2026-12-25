@@ -16,8 +16,10 @@ from services.hr_constants import _now
 from utils.rupiah import rp
 
 OPEN_CYCLE_STATUSES = ("draft", "approved")     # payroll yang isinya masih bisa diperbaiki (batal → buat ulang)
-_STATUS = {"calculated": "sudah dihitung", "approved": "sudah disetujui"}
-FIX = ("Agar ikut dibayar: batalkan payroll ini, posting nilainya di HR › Compensation, lalu buat ulang payroll-nya. "
+_STATUS = {"calculated": "sudah dihitung tetapi belum disetujui Finance", "approved": "sudah disetujui tetapi belum diposting",
+           "rejected": "ditolak Finance dan belum dihitung ulang"}
+FIX = ("Agar ikut dibayar: batalkan payroll ini, minta manajer keuangan menyetujui dan memposting nilainya di Finance › Uang "
+       "Karyawan, lalu buat ulang payroll-nya. "
        "Bila payroll tetap dilanjutkan, nilai ini tidak ikut gaji bulan ini dan tidak pindah sendiri ke bulan berikutnya.")
 
 
@@ -61,9 +63,9 @@ def _row(period: str, names: dict, kind: str, status: str, doc_no: Optional[str]
     if status == "not_calculated":
         text = f"Service charge {where} {period} dari penjualan harian ({rp(amount)}) belum dihitung"
     elif kind == "service_charge":
-        text = f"Service charge {where} {period} untuk karyawan ({rp(amount)}) {_STATUS[status]} tetapi belum diposting"
+        text = f"Service charge {where} {period} untuk karyawan ({rp(amount)}) {_STATUS[status]}"
     else:
-        text = f"Insentif {label or doc_no or ''} {period} ({rp(amount)}) {_STATUS[status]} tetapi belum diposting"
+        text = f"Insentif {label or doc_no or ''} {period} ({rp(amount)}) {_STATUS[status]}"
     return {"kind": kind, "status": status, "doc_no": doc_no, "outlet_id": outlet_id, "amount": amount,
             "message": f"{text}, jadi tidak ikut payroll ini."}
 

@@ -1,0 +1,79 @@
+"""Persetujuan service charge & insentif (M-364, M-365, keputusan pemilik 2026-12-25): HR menghitung, manajer keuangan
+menyetujui atau menolak, lalu membukukan. Penghitungnya tidak pernah memutus hitungannya sendiri (`enforce_sod`, tanpa
+pengecualian `finance.sod.override`). Yang ditolak kembali ke HR beserta alasannya dan bisa dihitung ulang.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from core.audit import log as audit_log
+from core.claims import claim_transition
+from core.db import get_db
+from core.exceptions import NotFoundError, ValidationError
+from services._approval.permissions import enforce_sod
+from services._hr.staff_pay_notices import tell_holders
+from services.hr_constants import _now
+
+APPROVE_PERM = "finance.staff_pay.approve"
+# jenis (= `entity_type` antrean & audit) → koleksi, sebutan, tab di Compensation (HR) & Uang Karyawan (Finance)
+KINDS = {
+    "service_charge": ("service_charge_periods", "Service charge", "service-charge"),
+    "incentive_run": ("incentive_runs", "Insentif", "incentive"),
+}
+_REJECTED = ("rejected_at", "rejected_by", "reject_reason")
+CLEAR = dict.fromkeys(_REJECTED, "")          # dihapus saat dihitung ulang
+
+
+async def load(kind: str, doc_id: str) -> dict:
+    coll, label, _ = KINDS[kind]
+    d = await get_db()[coll].find_one({"id": doc_id, "deleted_at": None})
+    if not d:
+        raise NotFoundError(f"{label} tidak ditemukan")
+    return d
+
+
+async def tell_finance(kind: str, doc: dict, *, actor: dict, body: str) -> None:
+    _, label, tab = KINDS[kind]
+    await tell_holders(APPROVE_PERM, title=f"Perlu persetujuan: {label} {doc.get('doc_no') or ''}".rstrip(), body=body,
+                       link=f"/finance/staff-pay?tab={tab}", source_type=kind, source_id=doc["id"],
+                       outlet_id=doc.get("outlet_id"), skip={actor["id"]})
+
+
+async def _tell_calculator(kind: str, doc: dict, *, actor: dict, title: str, body: str, type_: str) -> None:
+    from services import notification_service
+    _, label, tab = KINDS[kind]
+    if doc.get("calculated_by") and doc["calculated_by"] != actor["id"]:
+        await notification_service.push(user_id=doc["calculated_by"], type=type_, title=f"{title}: {label} {doc.get('doc_no') or ''}",
+                                        body=body, link=f"/hr/compensation?tab={tab}", source_type=kind, source_id=doc["id"])
+
+
+async def _decide(kind: str, d: dict, to: str, fields: dict, *, user: dict, reason: Optional[str] = None) -> None:
+    """`calculated → approved | rejected`; angka yang dihitung ulang sesudah dibaca tidak ikut diputus (`calculated_at`)."""
+    label = KINDS[kind][1]
+    if d["status"] != "calculated":
+        raise ValidationError(f"{label} ini tidak sedang menunggu persetujuan. Muat ulang halaman.")
+    how = {"set_fields": fields, "extra_filter": {"calculated_at": d.get("calculated_at")},
+           "message": f"{label} ini baru saja dihitung ulang atau diputuskan orang lain. Muat ulang halaman."}
+    if kind == "service_charge":        # nama koleksi ditulis utuh supaya gerbang G6 bisa memeriksanya
+        await claim_transition("service_charge_periods", d["id"], "calculated", to, **how)
+    else:
+        await claim_transition("incentive_runs", d["id"], "calculated", to, **how)
+    await audit_log(user_id=user["id"], entity_type=kind, entity_id=d["id"], action="approve" if to == "approved" else "reject",
+                    reason=reason)
+
+
+async def approve(kind: str, d: dict, *, user: dict) -> None:
+    await enforce_sod(kind, d, user, action="approve")
+    await _decide(kind, d, "approved", {"approved_at": _now(), "approved_by": user["id"]}, user=user)
+    await _tell_calculator(kind, d, actor=user, title="Disetujui", type_="done",
+                           body=f"Disetujui {user.get('full_name') or 'manajer keuangan'}, lalu dibukukan keuangan.")
+
+
+async def reject(kind: str, d: dict, *, user: dict, reason: Optional[str]) -> None:
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ValidationError("Alasan penolakan wajib diisi (minimal 5 huruf)", field="reason")
+    await _decide(kind, d, "rejected", {"rejected_at": _now(), "rejected_by": user["id"], "reject_reason": reason},
+                  user=user, reason=reason)
+    await _tell_calculator(kind, d, actor=user, title="Ditolak", body=f"Alasan: {reason}. Betulkan, lalu hitung ulang.",
+                           type_="urgent")

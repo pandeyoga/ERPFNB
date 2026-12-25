@@ -125,8 +125,10 @@ _SOD_ACTIONS = {"approve": "menyetujui", "post": "memposting", "post_now": "memp
 
 
 def maker_of(doc: dict) -> Optional[str]:
-    """Pembuat dokumen: `created_by` (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
-    return (doc or {}).get("created_by") or (doc or {}).get("requester_user_id")
+    """Pembuat dokumen: `calculated_by` (service charge & insentif: yang menghitung angkanya terakhir), `created_by`
+    (dokumen keuangan) atau `requester_user_id` (dokumen mesin persetujuan lama)."""
+    doc = doc or {}
+    return doc.get("calculated_by") or doc.get("created_by") or doc.get("requester_user_id")
 
 
 # Dokumen yang dikerjakan beberapa orang (M-187, M-197): semuanya bukan "orang kedua". Modul pemilik mengisi `sod_user_ids`.

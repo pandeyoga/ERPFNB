@@ -61,19 +61,26 @@ class ReasonIn(BodyIn):
 
 # ───────────────────────────── service charge & insentif ─────────────────────────────
 
-class ServiceChargeAllocationIn(BodyIn):
+class WorkdaysRowIn(BodyIn):
     employee_id: Id
-    days_worked: Optional[WorkDays] = None
+    days: Optional[WorkDays] = None            # kosong = belum diisi (bukan 0)
+
+
+class WorkdaysIn(BodyIn):
+    """PUT /api/hr/workdays — hari kerja karyawan satu toko & bulan; `submit` = kirim ke HR (M-362)."""
+    period: Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    outlet_id: Id
+    rows: list[WorkdaysRowIn] = Field(default_factory=list, max_length=2000)
+    submit: bool = False
 
 
 class ServiceChargeCalcIn(BodyIn):
-    """POST /api/hr/service-charges/calculate — `lb_pct`/`ld_pct` pecahan 0–1 (batas 0,5 dicek service)."""
+    """POST /api/hr/service-charges/calculate — `lb_pct`/`ld_pct` pecahan 0–1 (batas 0,5 dicek service). Hari kerjanya dari
+    lembar hari kerja toko (M-362), bukan dari body ini."""
     period: Period = None
     outlet_id: Optional[Id] = None
     lb_pct: Optional[Rate] = None
     ld_pct: Optional[Rate] = None
-    default_working_days: Optional[Annotated[int, Field(strict=True, ge=1, le=31)]] = None
-    allocations: Optional[list[ServiceChargeAllocationIn]] = Field(None, max_length=2000)
     notes: Optional[Text] = None
 
 

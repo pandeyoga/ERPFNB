@@ -96,6 +96,12 @@ async def _sales(db, outlet: str, day: str, buckets, pays, *, sc=0, tax=0, valid
     return ds
 
 
+async def _recipient(db) -> None:
+    """Penerima insentif (M-365: skema tanpa penerima ditolak); di toko lain agar service charge o-1 tetap seperti semula."""
+    await db.employees.insert_one({"id": "e-ins", "full_name": "Penerima", "outlet_id": "o-2", "status": "active",
+                                   "deleted_at": None})
+
+
 async def _build(db) -> dict:
     from services import cash_bank_service as cb, cash_position_service as cps, outlet_service as os_
     from services import daily_close_service as dcs
@@ -152,10 +158,15 @@ async def _build(db) -> dict:
     await cash_count_service.save("o-1", _d(1), [{"counted_cash": 950_000.5, "opening_float": 0.25}], reason="Kembalian", user=A)
     close = await dcs.submit(outlet_id="o-1", date_str=_d(1), deposit_slip_attachment_id="att-1", notes=None, user=A)
     # insentif & service charge (pembaca $sum)
+    await _recipient(db)
     sch = await incentive.create_scheme({"code": "INS1", "name": "Insentif", "scope_type": "outlet", "scope_id": "o-1",
-                                         "rule_type": "pct_of_sales", "rule_data": {"pct": 0.015}}, user=B)
+                                         "rule_type": "pct_of_sales", "rule_data": {"pct": 0.015}, "employee_ids": ["e-ins"]},
+                                        user=B)
     period = FROZEN.strftime("%Y-%m")
     ins = await incentive.calculate_incentive({"scheme_id": sch["id"], "period": period}, user=B)
+    # golden dibuat tanpa karyawan & penerima: run ini tidak ikut menunggu persetujuan (M-365)
+    await db.employees.delete_one({"id": "e-ins"})
+    await db.incentive_runs.update_one({"id": ins["id"]}, {"$set": {"allocations": []}})
     svc = await service_charge.calculate_service_charge({"outlet_id": "o-1", "period": period, "lb_pct": 0.05,
                                                          "ld_pct": 0.05}, user=B)
     return {"ctx": ctx, "acc": acc, "session": s, "close": close, "ins": ins, "svc": svc, "period": period}
@@ -459,9 +470,10 @@ def test_f3_b11_legacy_text_bucket_counted_and_unreadable_text_reported(db, froz
         doc = await db.daily_sales.find_one({"id": ds["id"]})
         assert [b["amount_sen"] for b in doc["revenue_buckets"]] == [10_000_000, 25_000_000]
         assert doc["revenue_buckets"][1]["amount"] == "250000"               # cermin lama tidak dibuang/diubah
+        await _recipient(db)
         sch = await incentive.create_scheme({"code": "INS9", "name": "Insentif", "scope_type": "outlet",
-                                             "scope_id": "o-1", "rule_type": "pct_of_sales", "rule_data": {"pct": 0.1}},
-                                            user=B)
+                                             "scope_id": "o-1", "rule_type": "pct_of_sales", "rule_data": {"pct": 0.05},
+                                             "employee_ids": ["e-ins"]}, user=B)
         run_ = await incentive.calculate_incentive({"scheme_id": sch["id"], "period": FROZEN.strftime("%Y-%m")}, user=B)
         return run_["base_sales"]
 
