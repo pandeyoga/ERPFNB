@@ -126,11 +126,7 @@ async def approve_waste(id_: str, *, user: dict, note: Optional[str] = None) -> 
     await enforce_sod(ENTITY, doc, user)
     items = [ln["item_id"] for ln in doc["lines"]]
     async with inv.stock_lock(get_db(), doc["outlet_id"], items):
-        hit = await opname_approval.counted_since(doc["outlet_id"], items, doc["created_at"])
-        if hit:
-            raise ConflictError(f"{hit['item_name']} sudah dihitung di opname {hit['doc_no']} sesudah catatan ini dibuat, jadi "
-                                "stoknya sudah disesuaikan di sana. Tolak catatan ini supaya tidak dikurangi dua kali.",
-                                code="WASTE_ALREADY_COUNTED")
+        await opname_approval.assert_not_counted(doc)
         await inv._post_adjustment_movements_locked(doc, user=user, waiting="submitted", extra={
             "approval_note": (note or "").strip() or None,
             "approval_chain": [{"action": "approved", "approver_id": user["id"], "approver_name": user.get("full_name"),

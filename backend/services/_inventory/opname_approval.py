@@ -12,7 +12,7 @@ from typing import Iterable, Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
-from core.clock import date_label, local_date_str, now_iso as _now
+from core.clock import business_day_bounds, date_label, local_date_str, now_iso as _now
 from core.db import get_db, serialize
 from core.enums import OpnameStatus as St
 from core.exceptions import ConflictError, NotFoundError, ValidationError
@@ -127,18 +127,29 @@ async def assert_fits_stock(sess: dict, specs: list[tuple[str, dict]]) -> None:
                             code="OPNAME_RECOUNT")
 
 
-async def counted_since(outlet_id: str, item_ids: Iterable[str], since: str) -> Optional[dict]:
-    """Opname yang menghitung salah satu barang SESUDAH `since` dan selisihnya sudah/akan dibukukan → {doc_no, item_name}.
-    Dipakai pengesahan bahan terbuang: barangnya sudah tidak ikut terhitung, jadi tidak dikurangi dua kali."""
-    items = set(item_ids)
+async def assert_not_counted(doc: dict) -> None:
+    """Barang terbuang, rusak, atau kedaluwarsa (catatan toko maupun penyesuaian gudang) yang sudah tidak ikut terhitung di
+    opname: selisihnya sudah/akan dibukukan di sana, jadi pengesahannya ditahan supaya tidak dikurangi dua kali. Panggil di
+    dalam `stock_lock` barangnya.
+    Sudah tidak ikut terhitung = dihitung pada hari sesudah tanggal kejadiannya, atau pada hari itu juga sesudah dicatat."""
+    if MT.normalize_reason(doc.get("reason")) not in MT.WASTE_REASONS:
+        return
+    items = {ln["item_id"] for ln in doc["lines"] if float(ln.get("qty_delta") or 0) < 0}
+    day, noted = str(doc["adjustment_date"])[:10], doc["created_at"]
+
+    def gone(ln: dict) -> bool:
+        at = ln.get("counted_at") or ""
+        on = local_date_str(at) or ""
+        return on > day or (on == day and at > noted)
     async for o in get_db().opname_sessions.find(
-            {"outlet_id": outlet_id, "deleted_at": None, "status": {"$ne": St.CANCELLED},
-             "lines": {"$elemMatch": {"item_id": {"$in": list(items)}, "counted_at": {"$gt": since}}}},
+            {"outlet_id": doc["outlet_id"], "deleted_at": None, "status": {"$ne": St.CANCELLED},
+             "lines": {"$elemMatch": {"item_id": {"$in": list(items)}, "counted_at": {"$gte": business_day_bounds(day)[0]}}}},
             {"_id": 0, "doc_no": 1, "status": 1, "lines": 1}):
         for i, ln in _counted(o).items():
-            if i in items and (ln.get("counted_at") or "") > since and (o["status"] != St.IN_PROGRESS or _frozen(ln)):
-                return {"doc_no": o.get("doc_no"), "item_name": ln.get("item_name") or i}
-    return None
+            if i in items and gone(ln) and (o["status"] != St.IN_PROGRESS or _frozen(ln)):
+                raise ConflictError(f"{ln.get('item_name') or i} sudah dihitung di opname {o.get('doc_no')} tanpa barang yang "
+                                    f"{MT.reason_label(doc['reason']).lower()} ini, jadi stoknya sudah disesuaikan di sana. Tolak "
+                                    "catatan ini supaya tidak dikurangi dua kali.", code="WASTE_ALREADY_COUNTED")
 
 
 async def pending_waste(outlet_id: str, item_ids: Iterable[str]) -> list[str]:
