@@ -47,6 +47,7 @@ from core.claims import claim_transition, release_claim
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, from_cents, read_cents, to_cents
+from core.status_labels import status_label
 from core.tx import run_in_transaction
 from models.reservation import DP_PAYMENT_METHODS
 from services._reservation._common import _now
@@ -258,7 +259,7 @@ async def receive_deposit(reservation_id: str, *, user_id: str, amount=None, met
         if not method:
             require_receive_method(method)
     if doc.get("status") not in ACTIVE_RES_STATUSES:
-        raise ValidationError(f"Reservasi berstatus {doc.get('status')} tidak bisa menerima DP", field="status")
+        raise ValidationError(f"Reservasi berstatus {status_label(doc.get('status'))} tidak bisa menerima DP", field="status")
     date = (received_date or today_str())[:10]
 
     async def plan(cur: dict):

@@ -53,6 +53,10 @@ STATUS_LABELS: dict[str, str] = {
     "closed": "Ditutup",
     "voiding": "Proses Batal",
     "void": "Void",
+    "rescheduled": "Dijadwal Ulang",
+    "waitlist": "Waitlist",
+    "seated": "Sudah Datang",
+    "no_show": "Tidak Hadir",
 }
 
 

@@ -8,6 +8,7 @@ from core import outbox
 from core.db import get_db
 from core.clock import date_label, now_local, today_str
 from core.money import read_cents
+from core.status_labels import status_label
 from core.tx import run_in_transaction
 from models.reservation import DEPOSIT_STATUSES
 from services._reservation import guest_message as guest
@@ -152,7 +153,7 @@ async def reschedule_reservation(
     if current_status not in reschedulable:
         from core.exceptions import ValidationError
         raise ValidationError(
-            f"Reservasi dengan status '{current_status}' tidak dapat dijadwalkan ulang."
+            f"Reservasi berstatus {status_label(current_status)} tidak bisa dijadwalkan ulang."
         )
     require_upcoming(new_date, "new_date")
     now = _now()
