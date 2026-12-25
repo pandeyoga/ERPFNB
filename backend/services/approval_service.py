@@ -57,6 +57,7 @@ from services._approval import (  # noqa: F401
     NO_NOMINAL_TYPES,
     SELF_SERVICE_TYPES,
     QUEUE_ENTITY_LABELS,
+    attach_funds,
     build_queue,
     counts_of,
     attach_viewer,

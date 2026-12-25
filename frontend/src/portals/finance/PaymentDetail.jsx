@@ -21,6 +21,7 @@ import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import KeyFacts from "@/components/shared/KeyFacts";
 import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canOpenPath } from "@/lib/unifiedNav";
@@ -67,7 +68,7 @@ export default function PaymentDetail() {
   async function doAction(action, body = {}) {
     setActing(true);
     try {
-      await api.post(`/finance/payments/${id}/${action}`, body);
+      if (!(await postMoneyOut(`/finance/payments/${id}/${action}`, body))) return false;
       toast.success({ submit: "PAY diajukan untuk approval", approve: "PAY disetujui", reject: "PAY ditolak", "mark-paid": "PAY ditandai dibayar & jurnal diposting", cancel: "PAY dibatalkan" }[action] || "Berhasil");
       await load();
     } catch (e) {
@@ -98,8 +99,9 @@ export default function PaymentDetail() {
     const ok = await confirmApprove({
       label: "Payment", title: doc.doc_no, party: doc.payee_name || doc.payee_text, amount: Number(doc.amount || 0),
       step: st.has_workflow ? decision.stepLabel : null, nextStep: decision.nextStepLabel, warning: decision.warning,
+      funds: doc.funds,
     });
-    if (ok) await doAction("approve", { note: "" });
+    if (ok) await doAction("approve", withReason(ok, { note: "" }));
   }
 
   return (
@@ -147,6 +149,7 @@ export default function PaymentDetail() {
             {doc.journal_entry_id && canOpenPath(user, `/finance/journals/${doc.journal_entry_id}`) && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.reconciled_at && <Row label="Direkonsiliasi" value={`✓ ${fmtDateTime(doc.reconciled_at)}`} />}
             {doc.notes && <Row label="Catatan" value={doc.notes} />}
+            {(doc.low_funds_notes || []).map((n) => <Row key={n.at} label="Saldo kurang" value={`Dilanjutkan ${n.by_name}: ${n.reason}`} />)}
           </div>
 
           {doc.cancelled_at && (
@@ -172,6 +175,7 @@ export default function PaymentDetail() {
               <div className="text-xs text-muted-foreground" data-testid="pay-no-workflow">Tidak ada workflow approval untuk tier ini — cukup satu langkah.</div>
             )}
             {pending && <ApprovalNote viewer={st.viewer} id="pay-approval-note" testId="pay-approval-step-info" />}
+            {doc.funds?.short && <p className="mt-3 text-xs text-amber-800 dark:text-amber-400" data-testid="pay-low-funds">{doc.funds.message}</p>}
             {st.tier && (
               <div className="mt-3 text-xs text-muted-foreground" data-testid="pay-tier-info">
                 Tier: <span className="font-semibold">{st.tier.label}</span>
@@ -214,6 +218,9 @@ export default function PaymentDetail() {
               <SimpleSelect ariaLabel="Bank Account (dari)" value={payForm.bank_account_id} onValueChange={v => setPayForm(f => ({ ...f, bank_account_id: v }))} className="glass-input mt-1 w-full" testId="pay-paybank" placeholder="Pilih..."
                 options={[{ value: "", label: "Pilih..." }, ...banks.map(b => ({ value: b.id, label: `${b.bank} ${b.account_number} — ${b.name}` }))]} />
             </div>
+            {doc.funds?.short && doc.funds.account_id === payForm.bank_account_id && (
+              <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="pay-paid-low-funds">{doc.funds.message} Alasan akan diminta.</p>
+            )}
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowPay(false)} data-testid="pay-paid-cancel">Batal</Button>
             <Button disabled={!payForm.payment_date || !payForm.bank_account_id || acting || payPeriodLocked} onClick={async () => { await doAction("mark-paid", payForm); setShowPay(false); }} data-testid="pay-paid-confirm">Tandai dibayar & posting jurnal</Button>

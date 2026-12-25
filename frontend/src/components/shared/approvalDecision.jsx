@@ -5,7 +5,7 @@
  */
 import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { fmtApprovalAmount, fmtRp } from "@/lib/format";
 
 /** Ringkas `viewer` server. `blocked` = berwenang di tahap ini tetapi terhalang aturan dua orang (tombol mati + alasan). */
@@ -25,9 +25,10 @@ export function viewerDecision(viewer) {
  * Dialog konfirmasi sebelum menyetujui: jenis dokumen, nomor, pihak, pengaju, toko, nominal, tahap, akibat.
  * `amountLabel` = sebutan nilainya bila bukan nominal dokumen (mis. "Lama" cuti, "Total beban" anggaran).
  * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). `action` = tombol bila bukan "Setujui" (mis. "Kirim
- * invoice"). → Promise<boolean>
+ * invoice"). `funds` = keadaan saldo rekening dari server: kurang → alasan wajib ditulis di dialog ini (M-019).
+ * → Promise<boolean | string> (teks = alasan; kirim lewat `withReason` di lowFunds.js)
  */
-export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, testId = "approve-confirm-dialog" }) {
+export function confirmApprove({ label, title, party, requester, outlet, amount, amountLabel, summary, step, nextStep, effect, warning, action, funds, testId = "approve-confirm-dialog" }) {
   const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
   const lines = [
     title,
@@ -38,13 +39,15 @@ export function confirmApprove({ label, title, party, requester, outlet, amount,
     `${amountLabel || "Nominal"}: ${nominal || "tidak tercatat di dokumen"}`,
     step && `Tahap: ${step}${nextStep ? ` (sesudah ini: ${nextStep})` : " (tahap terakhir)"}`,
   ].filter(Boolean).join("\n");
-  return confirmDialog({
+  const low = funds?.short ? funds.message : null;
+  const cfg = {
     title: action ? `${action}?` : `Setujui ${label}?`,
-    description: [lines, effect, warning && `Perhatian: ${warning}`].filter(Boolean).join("\n\n"),
+    description: [lines, effect, warning && `Perhatian: ${warning}`, low && `Perhatian: ${low}`].filter(Boolean).join("\n\n"),
     confirmText: action || "Setujui",
     destructive: false,
     testId,
-  });
+  };
+  return low ? promptDialog({ ...cfg, label: "Alasan tetap dilanjutkan", required: true }) : confirmDialog(cfg);
 }
 
 /** Akibat tombol antrean yang bukan persetujuan biasa. */
@@ -68,6 +71,7 @@ export function confirmQueueItem(it, title) {
     warning: it.approve_warning,
     action: it.approve_label,
     effect: QUEUE_EFFECTS[it.entity_type],
+    funds: it.funds,
   });
 }
 

@@ -30,6 +30,7 @@ import { approvalDocPath } from "@/lib/unifiedNav";
 import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
 const PRESET_SECTIONS = {
@@ -55,7 +56,8 @@ function PendingApprovalsWidget() {
   useEffect(() => { load(); }, []);
 
   async function quickAction(item, action) {
-    if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;      // M-100: ringkasan dulu
+    const ok = action !== "approve" || await confirmQueueItem(item, itemTitle(item));      // M-100: ringkasan dulu
+    if (!ok) return;
     const body = { entity_type: item.entity_type, entity_id: item.entity_id, action };
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
@@ -73,7 +75,7 @@ function PendingApprovalsWidget() {
     }
     setBusy(`${item.entity_id}-${action}`);
     try {
-      await api.post("/approvals/quick-action", body);
+      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
       const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} \u2014 ${itemTitle(item)}`);
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));

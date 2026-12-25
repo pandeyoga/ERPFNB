@@ -147,7 +147,28 @@ async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
         out["gr_doc_no"] = (await procurement_reads.get_gr(gr_id=out["gr_id"]) or {}).get("doc_no")
     # Attach approval state for UI
     out["approval_state"] = await approval_service.with_viewer("payment_request", out, user)
+    if user and out["status"] in (PayStatus.SUBMITTED, PayStatus.AWAITING_APPROVAL, PayStatus.APPROVED):
+        from services.cash_bank_service import funds_statuses      # M-019: saldo kurang terlihat sebelum disetujui/dibayar
+        out["funds"] = (await funds_statuses([funds_source(out)], user=user))[0]
     return out
+
+
+def funds_source(doc: dict) -> dict:
+    """Uang yang keluar bila Payment ini dibayar (sesudah dipotong PPh) dan rekeningnya → `cash_bank_service.funds_*`."""
+    return {"account_id": doc.get("bank_account_id"), "exclude_payments": [doc["id"]],
+            "amount": cents_to_float(read_cents(doc, "amount") - read_cents(doc, "wh_amount"))}
+
+
+async def approved_unpaid(bank_account_ids: list[str]) -> list[dict]:
+    """[{id, bank_account_id, sen}] Payment yang sudah disetujui tetapi uangnya belum keluar dari rekening-rekening itu."""
+    if not bank_account_ids:
+        return []
+    q = payment_only({"deleted_at": None, "status": {"$in": [PayStatus.APPROVED, PayStatus.PAYING]},
+                      "bank_account_id": {"$in": bank_account_ids}})
+    return [{"id": p["id"], "bank_account_id": p["bank_account_id"],
+             "sen": read_cents(p, "amount") - read_cents(p, "wh_amount")}
+            async for p in get_db().payment_requests.find(q, {"_id": 0, "id": 1, "bank_account_id": 1, "amount": 1,
+                                                              "amount_sen": 1, "wh_amount": 1, "wh_amount_sen": 1})]
 
 
 async def _enrich(d: dict) -> dict:
@@ -604,21 +625,26 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
         await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.APPROVED},
                                              {"$set": {"wh_coa_id": doc["wh_coa_id"], "updated_at": _now()}})
 
-    # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
-    claim = await db.payment_requests.update_one(
-        {"id": pay_id, "status": PayStatus.APPROVED}, {"$set": {"status": PayStatus.PAYING, "updated_at": _now()}})
-    if claim.modified_count == 0:
-        raise ConflictError("Payment sedang/sudah diproses")
-    # L-20 (audit data 2026-12-12): AP → PPh potong → jurnal → status paid → audit = SATU transaksi (core/tx.py).
-    # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan. Klaim `paying` di luar transaksi
-    # (terlihat permintaan lain), dikembalikan ke `approved` bila transaksi gagal. Fallback standalone: kompensasi lama.
-    try:
-        await run_in_transaction(_finish_mark_paid, db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                                 ba, cr_coa_id, amount, description, user)
-    except Exception:
-        await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.PAYING},
-                                             {"$set": {"status": PayStatus.APPROVED}})
-        raise
+    from services import cash_bank_service as cb
+    src = funds_source(doc)
+    async with cb.funds_guard(bank_account_id, src["amount"], user=user, entity=("payment_request", pay_id),
+                              reason=payload.get("low_funds_reason"), exclude_payments=[pay_id]) as low:   # M-019
+        doc.update(cb.low_funds_fields(doc, low))
+        # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
+        claim = await db.payment_requests.update_one(
+            {"id": pay_id, "status": PayStatus.APPROVED}, {"$set": {"status": PayStatus.PAYING, "updated_at": _now()}})
+        if claim.modified_count == 0:
+            raise ConflictError("Payment sedang/sudah diproses")
+        # L-20 (audit data 2026-12-12): AP → PPh potong → jurnal → status paid → audit = SATU transaksi (core/tx.py).
+        # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan. Klaim `paying` di luar transaksi
+        # (terlihat permintaan lain), dikembalikan ke `approved` bila transaksi gagal. Fallback standalone: kompensasi lama.
+        try:
+            await run_in_transaction(_finish_mark_paid, db, doc, pay_id, payment_date, payment_ref, bank_account_id,
+                                     ba, cr_coa_id, amount, description, user)
+        except Exception:
+            await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.PAYING},
+                                                 {"$set": {"status": PayStatus.APPROVED}})
+            raise
 
     after = await db.payment_requests.find_one({"id": pay_id})
     # Setelah commit: notifikasi "payment paid" (outbox, dicatat di transaksi — L-33)
@@ -747,6 +773,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
         "outlet_id": doc.get("outlet_id"),
         "journal_entry_id": je["id"],
         "updated_at": _now(),
+        **({"low_funds_notes": doc["low_funds_notes"]} if doc.get("low_funds_notes") else {}),     # M-019
     }
     # P1-7 / L-27: status akhir hanya dari klaim `paying` milik alur ini (penyapu klaim yang sudah melepas klaim basi →
     # 409, transaksi dibatalkan utuh) — dulu `{"id"}` saja menimpa status apa pun menjadi `paid`

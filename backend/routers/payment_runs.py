@@ -52,7 +52,7 @@ async def get_run(
     run_id: str,
     user: dict = Depends(require_perm(READ_PERM)),
 ):
-    run = await payment_runs_service.get_payment_run(run_id)
+    run = await payment_runs_service.get_payment_run(run_id, user=user)
     return ok_envelope(run)
 
 

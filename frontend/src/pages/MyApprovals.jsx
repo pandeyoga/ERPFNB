@@ -26,6 +26,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
+import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import ApprovalDelegations, { APPROVAL_ENTITY_LABELS, QUEUE_ONLY_LABELS } from "@/components/shared/ApprovalDelegations";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
@@ -129,7 +130,8 @@ export default function MyApprovals() {
 
   async function quickAction(item, action, reason = null) {
     // M-100: tombol maupun geser hanya MEMBUKA ringkasan; dokumen disetujui sesudah tombol di dialog ditekan
-    if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;
+    const ok = action !== "approve" || await confirmQueueItem(item, itemTitle(item));
+    if (!ok) return;
     setActioning(`${item.entity_id}-${action}`);
     try {
       const body = {
@@ -139,7 +141,7 @@ export default function MyApprovals() {
       };
       if (action === "reject") body.reason = reason || "-";
       else body.note = reason || "";
-      await api.post("/approvals/quick-action", body);
+      if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
       const next = action === "approve" && item.next_step_label;
       const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
@@ -365,6 +367,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
           </div>
           {/* isi dokumen, mis. "Terbuang: Susu UHT −2 liter" (arah stok tidak terlihat dari nominal, M-193) */}
           {item.summary && <div className="text-xs mt-0.5 break-words" data-testid={`queue-summary-${item.entity_id}`}>{item.summary}</div>}
+          {item.funds?.short && <div className="text-xs mt-0.5 break-words text-amber-800 dark:text-amber-400" data-testid={`queue-low-funds-${item.entity_id}`}>{item.funds.message}</div>}
           <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
             <span>
               {item.current_step_label && !item.is_legacy ? <>menunggu <b className="text-foreground">{item.current_step_label}</b></> : "menunggu persetujuan"}
