@@ -445,6 +445,11 @@ def test_opname_batch_yang_belum_dihitung_ditanyakan_sebelum_diajukan(app, db):
         assert [(b["batch_no"], b["expiry_date"], b["system_qty"]) for b in row["batches"]] == [("B", "2027-02-01", 5), ("C", "2027-03-01", 4)]
         msg = await no(app, "POST", f"{O}/{s['id']}/submit", {}, by="staff", status=409, code="OPNAME_PARTIAL_BATCHES")
         assert "Susu UHT (2 dari 3 batch)" in msg and await stock("o1", "susu") == 19
+        # selisih besar di barang yang sama disebut sekaligus: satu konfirmasi tidak meloloskan yang belum ditanyakan
+        await fill(A=1_000)
+        both = await no(app, "POST", f"{O}/{s['id']}/submit", {}, by="staff", status=409, code="OPNAME_LARGE_VARIANCE")
+        assert "jauh dari stok sistem: Susu UHT" in both and "Susu UHT (2 dari 3 batch)" in both
+        await fill(A=9)
         assert (await fill(B=5, C=0))["counted_items"] == 1                      # 0 = batchnya habis, sudah dihitung
         assert (await ok(app, "GET", f"{O}/{s['id']}/submit-preview", by="staff"))["partial_batches"] == []
         await fill(C=None)
@@ -588,6 +593,24 @@ def test_opname_bulan_lalu_kekurangan_sesudah_bulan_itu_dipisah(app, db, jam):
         assert linked == {"2026-11-30": done["journal_entry_id"], "2026-12-05": done["late_journal_entry_id"]}
         # jurnal Desember dari opname November tidak membuat Desember tampak sudah diopname
         assert not await unfinished("2026-11") and await unfinished("2026-12")
+    run(go())
+
+
+def test_opname_bulan_lalu_sebagian_dilengkapi_opname_kedua(app, db, jam):
+    """Dua opname November yang saling melengkapi menghilangkan tanda November; barang yang baru ada di Desember tidak ditagih."""
+    from services._finance.store_results import opname_note
+
+    async def go():
+        await buy("o1", "beras", 100)
+        await buy("o1", "gula", 10)
+        await sell(db, "2026-11-20")
+        jam("2026-12-03")
+        await buy("o1", "susu", 5, batch_no="D", expiry_date="2027-01-01")
+        await submit(app, await opname(app, "2026-11", {"beras": 98}))
+        note = await opname_note("2026-11-01", "2026-11-30")
+        assert (note["final"], note["badge"]) == (False, "Opname baru 1 dari 2 barang: laba belum final")
+        await submit(app, await opname(app, "2026-11", {"gula": 9}))
+        assert not await unfinished("2026-11") and await hpp("2026-11") == 30_000
     run(go())
 
 

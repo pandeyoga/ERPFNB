@@ -133,7 +133,7 @@ BODY_HINTS: dict[str, str] = {
         ' tanyakan dulu ke pengguna; setelah jumlahnya dipastikan benar, kirim ulang dengan "confirmed_item_ids": ["<item_id>"].'),
     "POST /api/inventory/opname/{id_}/submit": (
         '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang atau keuangan (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
-        ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan. OPNAME_PARTIAL_BATCHES: tanyakan hitungan batch yang tertinggal.'),
+        ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan. Bila ada batch yang belum dihitung (OPNAME_PARTIAL_BATCHES), tanyakan juga hitungannya.'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),
