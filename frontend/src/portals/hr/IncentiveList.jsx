@@ -8,6 +8,7 @@ import {
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import {
   Tabs, TabsList, TabsTrigger, TabsContent,
@@ -274,8 +275,8 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
           {form.rule_type === "pct_of_sales" && (
             <div className="space-y-1">
               <Label htmlFor="hr-inc-scheme-pct">Persentase (desimal, mis. 0.01 = 1%)</Label>
-              <Input id="hr-inc-scheme-pct" type="number" min="0" max="1" step="0.001" value={form.pct}
-                      onChange={(e) => setForm(f => ({ ...f, pct: e.target.value }))}
+              <QtyInput decimals={4} placeholder="0" id="hr-inc-scheme-pct" value={form.pct}
+                      onValueChange={(v) => setForm(f => ({ ...f, pct: v }))}
                       data-testid="hr-inc-scheme-pct" />
             </div>
           )}
@@ -283,14 +284,14 @@ function SchemeFormDialog({ open, onOpenChange, employees, outlets, onCreated })
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="hr-inc-scheme-target">Target Sales</Label>
-                <Input id="hr-inc-scheme-target" type="number" value={form.target_sales}
-                        onChange={(e) => setForm(f => ({ ...f, target_sales: e.target.value }))}
+                <MoneyInput id="hr-inc-scheme-target" value={form.target_sales}
+                        onValueChange={(v) => setForm(f => ({ ...f, target_sales: v }))}
                         data-testid="hr-inc-scheme-target" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="hr-inc-scheme-flat">Nominal Flat (Rp)</Label>
-                <Input id="hr-inc-scheme-flat" type="number" value={form.flat_amount}
-                        onChange={(e) => setForm(f => ({ ...f, flat_amount: e.target.value }))}
+                <MoneyInput id="hr-inc-scheme-flat" value={form.flat_amount}
+                        onValueChange={(v) => setForm(f => ({ ...f, flat_amount: v }))}
                         data-testid="hr-inc-scheme-flat" />
               </div>
             </div>

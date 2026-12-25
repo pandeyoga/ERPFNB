@@ -1,7 +1,7 @@
 /** TaxCenter/constants.js */
 import { useEffect, useState } from "react";
 import { Receipt, Calculator, TrendingDown } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 
 // ───── helpers ────────────────────────────────────────────────────────
@@ -54,11 +54,10 @@ function RateInput({ label, keyName, value, onChange, pctDisplay, disabled, hint
     <div className="space-y-1">
       <Label htmlFor={id} className="text-xs md:text-sm font-medium">{label}</Label>
       <div className="flex items-center gap-2">
-        <Input
+        <QtyInput decimals={4} placeholder="0"
           id={id}
-          type="number" step="0.001" min="0" max="1"
           value={local}
-          onChange={e => setLocal(e.target.value)}
+          onValueChange={setLocal}
           onBlur={() => { const v = parseFloat(local); if (!isNaN(v)) onChange(keyName, v); }}
           disabled={disabled}
           className="w-32 tabular-nums"

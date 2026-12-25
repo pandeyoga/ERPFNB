@@ -116,7 +116,8 @@ function DailySalesPreview({ rows, meta, loading, error }) {
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground" data-testid="daily-sales-preview-totals">
             <span>Baris <b className="text-foreground tabular-nums">{fmtNumber(total)}</b></span>
             <span>Transaksi <b className="text-foreground tabular-nums">{fmtNumber(meta.transaction_count || 0)}</b></span>
-            <span>Grand total <b className="text-foreground tabular-nums">{fmtRp(meta.grand_total || 0)}</b></span>
+            <span>Revenue <b className="text-foreground tabular-nums">{fmtRp(meta.net_sales || 0)}</b></span>
+            <span>Total diterima <b className="text-foreground tabular-nums">{fmtRp(meta.grand_total || 0)}</b></span>
           </div>
         )}
       </div>
@@ -133,7 +134,8 @@ function DailySalesPreview({ rows, meta, loading, error }) {
             { key: "outlet_name", label: "Outlet" },
             { key: "brand_name", label: "Brand", render: r => r.brand_name || "—" },
             { key: "transaction_count", label: "Transaksi", numeric: true, render: r => fmtNumber(r.transaction_count) },
-            { key: "grand_total", label: "Grand total", numeric: true, render: r => fmtRp(r.grand_total) },
+            { key: "net_sales", label: "Revenue", numeric: true, render: r => fmtRp(r.net_sales) },
+            { key: "grand_total", label: "Total diterima", numeric: true, render: r => fmtRp(r.grand_total) },
             { key: "status", label: "Status", render: r => <StatusPill status={r.status} /> },
           ]}
           empty={<EmptyState title="Tidak ada sales tervalidasi" description="Ubah rentang tanggal atau filter outlet/brand." />}

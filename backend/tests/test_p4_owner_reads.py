@@ -69,9 +69,10 @@ def test_outlet_reads_match_producer_documents(db):
         assert await outlet_reads.count_awaiting_validation() == 1
         assert await outlet_reads.count_sales(status=outlet_reads.SALES_VALIDATED, on=d1) == 2
         rows = await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", status="validated", on=d1)
-        assert [(r["_id"], r["total"], r["days"]) for r in rows] == sorted(
-            ((o, s, 1) for o, s in sen.items()), key=lambda x: -x[1])
-        assert await outlet_reads.total_sales_sen(status="validated", date_from=d1, date_to=d1) == sum(sen.values())
+        # M-042: penjualan = total diterima − service charge (Toko Satu 5.000) − pajak
+        assert [(r["_id"], r["total"], r["received"], r["days"]) for r in rows] == [
+            ("o-1", sen["o-1"] - 500_000, sen["o-1"], 1), ("o-2", sen["o-2"], sen["o-2"], 1)]
+        assert await outlet_reads.total_sales_sen(status="validated", date_from=d1, date_to=d1) == sum(sen.values()) - 500_000
         assert await outlet_reads.sum_service_charge_sen(status="validated", outlet="o-1", on=d1) == 500_000
         got = await outlet_reads.get_sales(outlet="o-1", on=d1)
         assert got["id"] == v1["id"]
@@ -116,8 +117,10 @@ def test_pending_petty_cash_counted_in_close_checklist_and_briefing_regression(d
     run(go())
 
 
-def test_owner_digest_mtd_excludes_deleted_sales_regression(db):
-    from core.clock import today_local
+def test_owner_digest_mtd_is_profit_loss_and_deleted_sales_are_not_read_regression(db):
+    from core.clock import period_now, today_local
+    from services import outlet_reads
+    from services._finance.reports import profit_loss
     from services.owner_digest_service import build_digest_payload
 
     async def go():
@@ -128,7 +131,10 @@ def test_owner_digest_mtd_excludes_deleted_sales_regression(db):
         # hapus lunak (Data Management / arsip menulis `deleted_at` pada dokumen produsen)
         await db.daily_sales.update_one({"id": gone["id"]}, {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}})
         payload = await build_digest_payload(A)
-        assert payload["mtd_revenue"] == 200_000.0, payload["mtd_revenue"]   # kode lama: 1.199.000
+        # M-042: penjualan bulan ini = pendapatan Laba Rugi (jurnal yang sudah terposting), bukan jumlah laporan harian
+        pl = await profit_loss(period=period_now())
+        assert payload["mtd_revenue"] == next(s["total"] for s in pl["sections"] if s["key"] == "revenue")
+        assert await outlet_reads.total_sales_sen(status="validated", on=day) == 20_000_000      # laporan terhapus tidak dibaca
 
     run(go())
 

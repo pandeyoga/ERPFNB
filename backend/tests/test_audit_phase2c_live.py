@@ -108,15 +108,15 @@ class TestFIN05PettyCash:
         assert oids, "cfs.manager expected to have at least 1 outlet_id"
         return oids[0]
 
-    def test_purchase_without_gl_account_400(self):
+    def test_purchase_without_category_400(self):
         oid = self._outlet_id()
         payload = {
             "outlet_id": oid, "txn_date": "2026-01-05", "type": "purchase",
-            "amount": 25000, "description": "TEST_no_gl", "item_text": "TEST",
+            "amount": 25000, "description": "TEST_no_category", "item_text": "TEST",
         }
         r = requests.post(f"{BASE}/api/outlet/petty-cash", headers=_h("cfs.manager@fnbgroup.id"), json=payload, timeout=15)
         assert r.status_code == 400, f"expected 400 got {r.status_code} {r.text[:200]}"
-        assert "gl" in r.text.lower() or "akun" in r.text.lower()
+        assert "kategori" in r.text.lower()          # M-240: staf memilih kategori, akunnya ditentukan server
 
     def test_amount_zero_rejected(self):
         oid = self._outlet_id()

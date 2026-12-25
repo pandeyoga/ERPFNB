@@ -9,6 +9,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -334,14 +335,14 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-sc-lb">L&amp;B % (0.05 = 5%)</Label>
-              <Input id="hr-sc-lb" type="number" min="0" max="0.5" step="0.01" value={shown("lb_pct")}
-                      onChange={(e) => setForm(f => ({ ...f, lb_pct: e.target.value }))}
+              <QtyInput decimals={4} placeholder="0" id="hr-sc-lb" value={shown("lb_pct")}
+                      onValueChange={(v) => setForm(f => ({ ...f, lb_pct: v }))}
                       data-testid="hr-sc-lb" />
             </div>
             <div className="space-y-1">
               <Label htmlFor="hr-sc-ld">L&amp;D %</Label>
-              <Input id="hr-sc-ld" type="number" min="0" max="0.5" step="0.01" value={shown("ld_pct")}
-                      onChange={(e) => setForm(f => ({ ...f, ld_pct: e.target.value }))}
+              <QtyInput decimals={4} placeholder="0" id="hr-sc-ld" value={shown("ld_pct")}
+                      onValueChange={(v) => setForm(f => ({ ...f, ld_pct: v }))}
                       data-testid="hr-sc-ld" />
             </div>
             <p className="col-span-2 text-xs text-muted-foreground" data-testid="hr-sc-policy-origin">{origin}</p>

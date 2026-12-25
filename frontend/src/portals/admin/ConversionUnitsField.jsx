@@ -2,6 +2,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 
 export default function ConversionUnitsField({ value, onChange, baseUnit }) {
@@ -18,8 +19,8 @@ export default function ConversionUnitsField({ value, onChange, baseUnit }) {
           <Input value={r.unit || ""} placeholder="dus" aria-label={`Nama satuan konversi ${i + 1}`}
             onChange={(e) => set(i, { unit: e.target.value })} className="glass-input w-28" data-testid={`conversion-unit-${i}`} />
           <span>=</span>
-          <Input type="number" min="0" step="any" value={r.factor ?? ""} placeholder="12" aria-label={`Isi satuan konversi ${i + 1} dalam ${base}`}
-            onChange={(e) => set(i, { factor: e.target.value })} className="glass-input w-24 text-right tabular-nums" data-testid={`conversion-factor-${i}`} />
+          <QtyInput decimals={6} value={r.factor ?? ""} placeholder="12" aria-label={`Isi satuan konversi ${i + 1} dalam ${base}`}
+            onValueChange={(v) => set(i, { factor: v })} className="glass-input w-24 text-right tabular-nums" data-testid={`conversion-factor-${i}`} />
           <span className="text-muted-foreground">{base}</span>
           <Button variant="ghost" size="icon-sm" aria-label={`Hapus konversi ${i + 1}`}
             onClick={() => onChange(rows.filter((_, idx) => idx !== i))} data-testid={`conversion-remove-${i}`}><Trash2 /></Button>

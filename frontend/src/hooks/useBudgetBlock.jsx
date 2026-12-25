@@ -8,7 +8,7 @@ import BudgetBlockDialog from "@/components/shared/BudgetBlockDialog";
 export default function useBudgetBlock() {
   const [block, setBlock] = useState(null); // { verdict, outletId, prId }
 
-  /** true bila galatnya memang tahanan anggaran (dialog ditampilkan). `order` = { outlet_id, source, lines, request_date, id? }. */
+  /** true bila galatnya memang tahanan anggaran dan dialognya tampil; false = pemanggil menampilkan pesan galatnya. `order` = { outlet_id, source, lines, request_date, id? }. */
   const handle = async (e, order) => {
     const err = e.response?.data?.errors?.[0];
     if (err?.code !== "OUTLET_BUDGET_BLOCK") return false;
@@ -18,8 +18,9 @@ export default function useBudgetBlock() {
         outlet_id: order.outlet_id, source: order.source, lines: order.lines, request_date: order.request_date,
       }));
     } catch (_) {
-      verdict = { bucket: order.source, pr_total: 0, reason: err.field || "OVER_BUDGET", message: err.message };
+      return false;                           // rincian sisa tidak terbaca → pemanggil menampilkan pesan server
     }
+    if (!verdict?.block) return false;        // anggarannya baru saja berubah
     setBlock({ verdict, outletId: order.outlet_id, prId: order.id });
     return true;
   };

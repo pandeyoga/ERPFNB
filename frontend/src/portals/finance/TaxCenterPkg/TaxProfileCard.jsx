@@ -12,6 +12,7 @@ import { fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -130,8 +131,8 @@ function ProfileDialog({ open, onOpenChange, initial, meta, onSaved }) {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="tp-rate">Tarif PPN (opsional)</Label>
-                <Input id="tp-rate" type="number" step="0.01" min="0" max="1" value={form.ppn_rate}
-                  onChange={(e) => set("ppn_rate")(e.target.value)} placeholder="Kosong = tabel per tanggal"
+                <QtyInput decimals={4} id="tp-rate" value={form.ppn_rate}
+                  onValueChange={set("ppn_rate")} placeholder="Kosong = tabel per tanggal"
                   data-testid="tax-profile-rate" />
               </div>
               <div className="space-y-1.5">

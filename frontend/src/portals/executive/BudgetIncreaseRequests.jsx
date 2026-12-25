@@ -14,7 +14,7 @@ import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -225,11 +225,10 @@ export default function BudgetIncreaseRequests() {
               {decision.kind === "approve" && (
                 <div>
                   <Label htmlFor="approved-amount" className="text-xs md:text-sm font-medium">Jumlah disetujui (Rp) <span className="text-rose-700 dark:text-rose-400">*</span></Label>
-                  <Input
+                  <MoneyInput
                     id="approved-amount"
-                    type="number" min="0" step="100000"
                     value={approvedAmount}
-                    onChange={(e) => setApprovedAmount(e.target.value)}
+                    onValueChange={setApprovedAmount}
                     className="mt-1"
                     data-testid="input-approved-amount"
                   />

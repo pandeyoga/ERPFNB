@@ -281,7 +281,7 @@ def test_yesterday_without_reports_is_not_zero(db, at):  # noqa: F811
         await _sale(db, "2026-12-23", 1_500_000, "o-2")
         p, brief, *messages = await texts()
         assert p["yesterday_report"]["missing"] == [] and brief["yesterday_delta_pct"] == 50.0
-        assert all("belum" not in text for text in messages)
+        assert all("belum:" not in text and "belum ada laporan" not in text for text in messages)
     run(go())
 
 

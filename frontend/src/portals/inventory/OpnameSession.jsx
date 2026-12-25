@@ -124,7 +124,7 @@ export default function OpnameSession() {
     setSubmitting(true);
     try {
       const done = unwrap(await api.post(`/inventory/opname/${id}/submit`, { confirmed_item_ids: confirmedItemIds }));
-      toast.success(done?.status === "awaiting_approval" ? "Opname diajukan. Stok berubah setelah disahkan manajer gudang."
+      toast.success(done?.status === "awaiting_approval" ? "Opname diajukan. Stok berubah setelah disahkan manajer gudang atau keuangan."
         : "Opname dibukukan. Stok sudah disesuaikan.");
       setPreview(null);
       load();
@@ -212,6 +212,7 @@ export default function OpnameSession() {
   const outletName = allOutlets.find(o => o.id === sess.outlet_id)?.name || sess.outlet_id;
   const counting = sess.status === "in_progress";
   const editable = counting && canCount(can);
+  const anyCounted = (sess.lines || []).some((ln) => lineVariance(ln, counts[ln.item_id]) !== null);
   // sesudah diajukan: selisih yang tercatat di server (terhadap stok saat diajukan), bukan hitungan ulang di layar
   const varianceOf = (ln) => (counting ? lineVariance(ln, counts[ln.item_id]) : ln.counted_qty == null ? null : Number(ln.variance || 0));
 
@@ -359,11 +360,12 @@ export default function OpnameSession() {
 
       {/* Simpan/Ajukan selalu terlihat di bawah tabel hitung (DESIGN_SYSTEM §10.4). */}
       {editable && (
-        <FormActionBar dirty={dirty} hint={`${sess.counted_items || 0}/${sess.total_items || 0} item sudah dihitung`}>
+        <FormActionBar dirty={dirty} hint={anyCounted ? `${sess.counted_items || 0}/${sess.total_items || 0} item sudah dihitung`
+          : "Belum ada yang dihitung. Isi kolom Fisik minimal satu barang untuk bisa mengajukan."}>
           <Button onClick={() => saveProgress()} disabled={saving} variant="outline" data-testid="opn-save">
             <Save /> {saving ? "Menyimpan…" : "Simpan progres"}
           </Button>
-          <Button onClick={reviewSubmit} disabled={submitting || saving} data-testid="opn-submit">
+          <Button onClick={reviewSubmit} disabled={submitting || saving || !anyCounted} data-testid="opn-submit">
             <Send /> {submitting ? "Menyiapkan…" : "Ajukan opname"}
           </Button>
         </FormActionBar>

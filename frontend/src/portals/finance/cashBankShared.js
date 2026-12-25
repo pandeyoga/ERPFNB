@@ -17,20 +17,21 @@ export const KIND_LABEL = {
 
 export { errMsg };
 
-/** Rekening aktif (+ saldo buku). Rekening milik Group → tanpa konteks toko. */
-export function useCashAccounts({ includeInactive = false } = {}) {
+/** Rekening aktif (+ saldo buku). Rekening milik Group → tanpa konteks toko. `compareBank` = layar Rekening: + saldo menurut
+ *  bank dan akun kas/bank di pembukuan yang belum didaftarkan sebagai rekening (`unregistered`), supaya totalnya lengkap. */
+export function useCashAccounts({ includeInactive = false, compareBank = false } = {}) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const reload = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/finance/cash-bank/accounts", {
-        params: includeInactive ? { include_inactive: true } : {}, scope: false,
+        params: { ...(includeInactive ? { include_inactive: true } : {}), ...(compareBank ? { compare_bank: true } : {}) }, scope: false,
       });
       setAccounts(unwrap(r) || []);
     } catch (e) { setAccounts([]); }
     finally { setLoading(false); }
-  }, [includeInactive]);
+  }, [includeInactive, compareBank]);
   useEffect(() => { reload(); }, [reload]);
   return { accounts, loading, reload };
 }

@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import DataTable from "@/components/shared/DataTable";
@@ -207,7 +208,7 @@ export function RFQForm() {
                 )}
               </div>
               <div className="w-20">
-                <Input type="number" min="1" placeholder="Qty" aria-label={`Qty baris ${i + 1}`} value={line.qty} onChange={e => updateLine(i, "qty", Number(e.target.value))} data-testid={`rfq-form-line-${i}-qty`} />
+                <QtyInput placeholder="Qty" aria-label={`Qty baris ${i + 1}`} value={line.qty} onValueChange={(v) => updateLine(i, "qty", Number(v))} data-testid={`rfq-form-line-${i}-qty`} />
               </div>
               <div className="min-w-20">
                 <ItemUnitField units={itemUnits[line.item_id]} value={line.uom} ariaLabel={`Unit baris ${i + 1}`}
@@ -215,7 +216,7 @@ export function RFQForm() {
                   testId={`rfq-form-line-${i}-uom`} />
               </div>
               <div className="w-28">
-                <Input type="number" placeholder="Est. harga" aria-label={`Estimasi harga baris ${i + 1}`} value={line.est_unit_price || ""} onChange={e => updateLine(i, "est_unit_price", Number(e.target.value))} data-testid={`rfq-form-line-${i}-price`} />
+                <MoneyInput placeholder="Est. harga" aria-label={`Estimasi harga baris ${i + 1}`} value={line.est_unit_price || ""} onValueChange={(v) => updateLine(i, "est_unit_price", Number(v))} data-testid={`rfq-form-line-${i}-price`} />
               </div>
               <Button size="icon" variant="ghost" aria-label={`Hapus baris ${i + 1}`} onClick={() => removeLine(i)} data-testid={`rfq-form-line-${i}-remove`}><X /></Button>
             </div>
@@ -329,7 +330,7 @@ export default function RFQDetail() {
     try {
       await api.post(`/rfq/${id}/quotes/${quoteVendorId}`, {
         notes: quoteForm.notes,
-        lines: quoteForm.lines.map(({ label, unit_price, ...l }) => ({ ...l, unit_price: Number(unit_price) > 0 ? Number(unit_price) : null })),
+        lines: quoteForm.lines.map(({ label, unit_price, ...l }) => ({ ...l, moq: Number(l.moq) || 1, unit_price: Number(unit_price) > 0 ? Number(unit_price) : null })),
       });
       toast.success("Penawaran disimpan");
       setQuoteDialog(false);
@@ -643,16 +644,16 @@ export default function RFQDetail() {
                 <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <Label htmlFor={`quote-line-${i}-price`} className="text-xs">Harga satuan (Rp)</Label>
-                    <Input id={`quote-line-${i}-price`} type="number" min="0" value={line.unit_price}
-                      onChange={e => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, unit_price: e.target.value } : l) }))}
+                    <MoneyInput id={`quote-line-${i}-price`} value={line.unit_price}
+                      onValueChange={(v) => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, unit_price: v } : l) }))}
                       placeholder="Tidak menawar"
                       data-testid={`quote-line-${i}-price`}
                     />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor={`quote-line-${i}-moq`} className="text-xs">Min. order</Label>
-                    <Input id={`quote-line-${i}-moq`} type="number" min="1" value={line.moq || 1}
-                      onChange={e => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, moq: Number(e.target.value) } : l) }))}
+                    <QtyInput id={`quote-line-${i}-moq`} value={line.moq}
+                      onValueChange={(v) => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, moq: v } : l) }))}
                       data-testid={`quote-line-${i}-moq`}
                     />
                   </div>

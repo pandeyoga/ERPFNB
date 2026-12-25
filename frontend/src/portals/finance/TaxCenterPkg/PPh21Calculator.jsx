@@ -6,7 +6,7 @@ import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 
 const PTKP_OPTIONS = [
@@ -47,10 +47,10 @@ function PPh21Calculator() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
           <Label htmlFor="pph21-calc-monthly" className="text-xs md:text-sm font-medium">Gaji Bulanan (Rp)</Label>
-          <Input
+          <MoneyInput
             id="pph21-calc-monthly"
-            type="number" min="0" placeholder="5000000"
-            value={monthly} onChange={e => setMonthly(e.target.value)}
+            placeholder="5000000"
+            value={monthly} onValueChange={setMonthly}
           />
         </div>
         <div className="space-y-1">

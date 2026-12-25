@@ -233,7 +233,7 @@ const hrIncentiveTour = {
     {
       target: "[data-testid='hr-inc-calc-btn']",
       title: "Workflow Insentif",
-      content: "HR menghitung per bulan → manajer keuangan menyetujui dan memposting di **Keuangan › Uang Karyawan** → ikut payroll bulan itu.",
+      content: "HR menghitung per bulan → manajer keuangan menyetujui dan memposting di **Keuangan › Uang Karyawan** → ikut payroll bulan itu. Rumusnya diatur di tab **Schemes** di halaman ini.",
       placement: "bottom",
       variant: "tip",
     },

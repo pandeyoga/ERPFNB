@@ -5,6 +5,7 @@ import { Plus, Ticket, Search, BadgeCheck } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -194,8 +195,8 @@ function IssueVoucherDialog({ open, onOpenChange, outlets, onIssued }) {
             </div>
             <div className="space-y-1">
               <Label htmlFor="hr-voucher-value">Nilai (Rp) *</Label>
-              <Input id="hr-voucher-value" type="number" min="0" step="1000" value={form.value}
-                      onChange={(e) => setForm(f => ({ ...f, value: e.target.value }))}
+              <MoneyInput id="hr-voucher-value" value={form.value}
+                      onValueChange={(v) => setForm(f => ({ ...f, value: v }))}
                       data-testid="hr-voucher-value" />
             </div>
           </div>
@@ -306,9 +307,9 @@ function RedeemDialog({ voucher, open, onOpenChange, outlets, onRedeemed }) {
         <div className="space-y-3">
           <div className="space-y-1">
             <Label htmlFor="hr-voucher-redeem-amount">Nominal (Rp) *</Label>
-            <Input id="hr-voucher-redeem-amount" type="number" min="0" max={voucher.value} step="1000"
+            <MoneyInput id="hr-voucher-redeem-amount"
                     value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
+                    onValueChange={setAmount}
                     data-testid="hr-voucher-redeem-amount" />
           </div>
           <div className="space-y-1">

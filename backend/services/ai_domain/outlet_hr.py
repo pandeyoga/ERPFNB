@@ -51,8 +51,8 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
     same = [(day - timedelta(days=7 * k)).isoformat() for k in range(1, 5)]
     sales: dict[tuple, dict] = {}
     for ds in await outlet_reads.find_sales(outlet=ids, dates=[day.isoformat(), *same],
-                                            projection={"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1, "grand_total": 1,
-                                                        "grand_total_sen": 1, "transaction_count": 1}):
+                                            projection={"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1,
+                                                        "transaction_count": 1, **outlet_reads.NET_SALES_FIELDS}):
         sales[(ds["outlet_id"], ds["sales_date"])] = ds
     today = _today().isoformat()
     # Status menunggu milik modul outlet (dulu "pending/submitted" — kas kecil tidak pernah menulisnya → selalu 0)
@@ -78,9 +78,9 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
     rows = []
     for oid, name in outlets.items():
         cur = sales.get((oid, day.isoformat()))
-        base = [cents_to_float(read_cents(sales[(oid, d)], "grand_total") or 0) for d in same if (oid, d) in sales and sales[(oid, d)].get("status") != "draft"]
+        base = [cents_to_float(outlet_reads.net_sales_sen(sales[(oid, d)])) for d in same if (oid, d) in sales and sales[(oid, d)].get("status") != "draft"]
         avg = mean(base) if base else None
-        rev = cents_to_float(read_cents(cur or {}, "grand_total") or 0)
+        rev = cents_to_float(outlet_reads.net_sales_sen(cur or {}))      # M-042: tanpa service charge & pajak
         chg = round((rev - avg) / avg * 100, 1) if avg and cur else None
         notes, score = [], 0
         if not cur:
@@ -127,8 +127,8 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
             heads[pc.get("outlet_id")] += len(emps)
     rev: dict[str, int] = defaultdict(int)  # sen
     for ds in await outlet_reads.find_sales(prefix=period, status=outlet_reads.SALES_VALIDATED,
-                                            projection={"_id": 0, "outlet_id": 1, "grand_total": 1, "grand_total_sen": 1}):
-        rev[ds["outlet_id"]] += read_cents(ds, "grand_total") or 0
+                                            projection={"_id": 0, "outlet_id": 1, **outlet_reads.NET_SALES_FIELDS}):
+        rev[ds["outlet_id"]] += outlet_reads.net_sales_sen(ds)
     rows = []
     for oid in set(pay) | set(rev):
         if oid is not None and oid not in outlets:

@@ -9,7 +9,7 @@ Algorithm:
 1. Determine target period (default = current calendar month YYYY-MM)
 2. Compute MTD (month-to-date) actual spent on expense COA accounts for outlet/brand
    - For "expense" kind: sum JE postings on expense+cogs COA (Dr - Cr)
-   - For "revenue" kind: sum daily_sales grand_total (validated) within the month
+   - For "revenue" kind: penjualan harian tervalidasi within the month
 3. Get forecast value for that month from forecasting_service
 4. Compute projected_total = MTD + new_amount
 5. Compare projected_total vs (forecast_value + ci_band)
@@ -89,16 +89,13 @@ async def _mtd_expense(
 async def _mtd_revenue(
     outlet_id: Optional[str], brand_id: Optional[str], period: str,
 ) -> float:
-    """Sum validated daily_sales grand_total for the period [start, today]."""
+    """Penjualan tervalidasi (tanpa service charge & pajak, M-042) for the period [start, today]."""
     from services import outlet_reads
     start, period_end = _period_bounds(period)
     today_iso = _biz_today()
     cap = min(today_iso, period_end)
-    total = 0   # ADR-0012: Σ grand_total dalam integer sen
-    for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=start, date_to=cap,
-                                           outlet=outlet_id or None, brand=brand_id or None):
-        total += read_cents(d, "grand_total")
-    return cents_to_float(total)
+    return cents_to_float(await outlet_reads.total_sales_sen(status=outlet_reads.SALES_VALIDATED, date_from=start, date_to=cap,
+                                                             outlet=outlet_id or None, brand=brand_id or None))
 
 
 async def _forecast_for_period(

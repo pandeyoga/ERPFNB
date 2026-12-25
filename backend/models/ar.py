@@ -73,6 +73,7 @@ def make_ar_invoice(
         "outlet_id": outlet_id,
         "period": period,
         "status": "draft",
+        "draft_version": 1,         # naik tiap draf diubah; yang mengirim menyebut versi yang dilihatnya (M-473)
         "pdf_url": None,
         "pdf_generated_at": None,
         "sent_at": None,

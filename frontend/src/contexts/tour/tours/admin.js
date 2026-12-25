@@ -497,12 +497,12 @@ const adminLoyaltyRewardsTour = {
 // ─── Business Rules Configuration ────────────────────────────────
 const adminConfigurationTour = {
   name: "Business Rules Configuration",
-  description: "Atur parameter bisnis: sales schema, petty cash policy, dan lainnya.",
+  description: "Atur parameter bisnis: batas kontrol, kas kecil, service charge, dan anomali.",
   steps: [
     {
       target: "body",
       title: "Business Rules Configuration",
-      content: "Konfigurasi **parameter bisnis** yang bisa disesuaikan per outlet: sales input schema, petty cash policy, service charge, dan incentive scheme.",
+      content: "Konfigurasi **parameter bisnis** yang bisa disesuaikan per outlet: batas kontrol, kas kecil, service charge, dan deteksi anomali. Semuanya langsung dipakai aplikasi.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -510,7 +510,7 @@ const adminConfigurationTour = {
     {
       target: "body",
       title: "Modul Konfigurasi",
-      content: "• **Sales Schemas** — field custom di daily sales per brand\n• **Petty Cash Policies** — limit, kategori, approval threshold\n• **Service Charge Policies** — rate SC per outlet\n• **Incentive Schemes** — formula bonus per jabatan\n• **Anomaly Thresholds** — batas deteksi anomali",
+      content: "• **Control limits** — batas yang butuh persetujuan orang kedua\n• **Petty cash** — batas belanja tanpa persetujuan, maksimum per transaksi & per bulan, foto struk\n• **Service charge** — persentase dan potongannya\n• **Anomaly thresholds** — batas deteksi anomali",
       placement: "center",
     },
     {

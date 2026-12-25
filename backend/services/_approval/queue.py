@@ -204,15 +204,16 @@ ENTITY_QUERY_PROFILES = {
                           .get(d.get("kind"), "/finance/sales-refunds"),
         "secondary": "outlet_id",
     },
-    # Kas kecil toko (isi ulang/penyesuaian) — yang menunggu menahan tutup harian, jadi harus terlihat oleh penyetujunya
+    # Kas kecil toko (isi ulang/penyesuaian/belanja di atas batas) — yang menunggu menahan tutup harian, jadi harus terlihat oleh penyetujunya
     "petty_cash": {
         "collection": "petty_cash_transactions",
         "statuses": ["pending_approval"],
         "status_field": "status",
         "amount_label": "Nominal",
         "describe": lambda d: " · ".join(x for x in (
-            {"replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
-            d.get("txn_date") and date_label(d["txn_date"]), d.get("description")) if x),
+            {"purchase": "Pengeluaran", "replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
+            d.get("txn_date") and date_label(d["txn_date"]), d.get("category_name"), d.get("description"),
+            *(d.get("approval_reasons") or [])) if x),
         "link": lambda d: "/outlet/petty-cash",
         "secondary": "outlet_id",
     },
@@ -299,6 +300,7 @@ ENTITY_QUERY_PROFILES = {
         "secondary": "customer_name",
         "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
         "approve_label": "Kirim invoice",
+        "version": lambda d: int(d.get("draft_version") or 0),     # dikirim balik saat memutus: isi berubah → 409
         "can_reject": False,
     },
     # M-467: Payment yang sudah dibayar diajukan batal; orang kedua yang berhak menyetujui Payment mengesahkan
@@ -617,6 +619,7 @@ async def build_queue(
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
                 "can_reject": profile.get("can_reject", True),
+                "version": profile["version"](entity) if profile.get("version") else None,
                 "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))
     await _parties(rows)

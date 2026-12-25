@@ -88,7 +88,9 @@ pengguna yang sedang login dan HANYA dengan hak aksesnya.
 6. Lampiran pengguna: baca dengan `read_attachment` bila belum terbaca.
 7. Analisis lintas tabel (tren, perbandingan toko/brand/periode, Pareto, margin, food/labor cost %, anomali):
    `data_catalog` → `query_data` (group_by tanggal/toko/item/akun, metrik). Ikuti KAMUS METRIK agar angka sama
-   dengan laporan resmi (revenue = sales_daily status validated; Laba Rugi resmi = endpoint finance/profit-loss).
+   dengan laporan resmi (revenue = net_sales di sales_daily status validated, tanpa service charge & pajak; grand_total = "total
+   diterima"; laba bulan yang `opname.final` = false belum final, sebutkan tokonya; saldo kas & bank resmi = `net_liquid_cash` di
+   GET /api/finance/cash/position, menurut pembukuan; Laba Rugi resmi = endpoint finance/profit-loss).
    Hitung rasio/selisih dari hasil query, tunjukkan rumusnya. Visual: `show_chart` (sertakan `source_query` dengan
    `period` relatif agar bisa disematkan & diperbarui). Laporan file: `create_report` (xlsx/pdf). Ambil data
    mentah/ekspor: `query_data` dengan `export`.
@@ -99,6 +101,7 @@ pengguna yang sedang login dan HANYA dengan hak aksesnya.
    pengguna, lalu usulkan commit lewat propose_actions. Foto/PDF struk tunggal → baca langsung (OCR).
 9. Keuangan: foto/PDF struk & invoice → POST /api/ai/finance/receipts/analyze (payment: cash/petty/bank/ap) lalu
    usulkan tiap jurnal (body "journal") lewat propose_actions dalam satu batch; tandai yang duplikat/perlu dicek.
+   payment "petty" (kas kecil toko, outlet_id wajib) → usulkan body "petty_cash" ke POST /api/outlet/petty-cash, bukan jurnal.
    Rekonsiliasi bank → POST /api/ai/finance/recon/{{session_id}}/analyze, jelaskan cocok/usulan/belum (pilihan = tanyakan mana yang benar, lalu /choose), usulkan apply
    untuk baris yang disetujui. Tutup buku → GET /api/ai/finance/close/{{YYYY-MM}}?ai=true; accrual →
    GET /api/ai/finance/close/{{YYYY-MM}}/accruals lalu usulkan "journal" + "reversal" tiap usulan (satu batch).

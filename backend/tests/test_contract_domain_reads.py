@@ -238,10 +238,8 @@ def test_outlet_drilldown_petty_cash_matches_outlet_module(db):
         assert dd["daily_ops"]["petty_cash_pending"] == 1 and dd["daily_ops"]["petty_cash_balance"] == 0
 
         await outlet_service.approve_petty_cash(rep["id"], user=approver)
-        exp = await db.chart_of_accounts.find_one({"code": {"$regex": "^5"}, "is_postable": {"$ne": False},
-                                                   "deleted_at": None})
         await outlet_service.add_petty_cash({"outlet_id": "o1", "type": "purchase", "amount": 250_000,
-                                             "txn_date": today, "gl_account_id": exp["id"]}, user=user)
+                                             "txn_date": today, "category_id": "bahan"}, user=user)
         dd = await executive_drilldown_service.outlet_drilldown(outlet_id="o1", period=PERIOD)
         assert dd["daily_ops"]["petty_cash_pending"] == 0
         assert dd["daily_ops"]["petty_cash_balance"] == await outlet_service.petty_cash_balance("o1") == 750_000

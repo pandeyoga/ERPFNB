@@ -107,7 +107,7 @@ test("form Payment dari tombol Bayar: tagihannya langsung terpilih dengan sisa t
     "/master/vendors": [{ id: "v1", name: "PT Sayur" }] };
   render(<PaymentForm />);
   await waitFor(() => expect(screen.getByTestId("pay-gr-select")).toHaveValue("gr1"));
-  expect(screen.getByTestId("pay-amount")).toHaveValue(500);
+  expect(screen.getByTestId("pay-amount")).toHaveValue("500");
 });
 
 // ── Pembayaran AR ──

@@ -41,7 +41,8 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
 
     Penjualan & jurnal mengikuti konteks brand/toko; AP, AR dan status periode tetap tingkat Group.
     """
-    from core.clock import period_now
+    from core.clock import month_bounds, period_now
+    from services._finance import store_results
     from services._finance.scope import coerce_scope
     db = get_db()
     period = period_now()  # SSOT-11: WIB business period, not the server's UTC date
@@ -51,9 +52,8 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
     rejected_sales = await outlet_reads.count_sales(outlet=outlet_ids, status="rejected")
     je_this_period = await db.journal_entries.count_documents({**je, "period": period})
     je_total = await db.journal_entries.count_documents(je)
-    period_from_service_start = f"{period}-01"
-    revenue_mtd = cents_to_float(await outlet_reads.total_sales_sen(
-        outlet=outlet_ids, status=outlet_reads.SALES_VALIDATED, date_from=period_from_service_start))   # Σ sen
+    # M-042: satu angka dengan Laba Rugi (cakupan yang sama)
+    revenue_mtd = cents_to_float(await store_results.revenue_sen(*month_bounds(period), scope=scope))
 
     from services._finance.ap import ap_aging
     ap_data = await ap_aging()

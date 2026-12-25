@@ -9,6 +9,7 @@ import mongomock_motor
 import pytest
 
 from core import db as core_db
+from tests.ar_draft import seen
 from tests.race import race, yield_db_ops
 from tests.test_p3_journal_asset_controls import _code, call
 
@@ -128,7 +129,8 @@ def test_m473_staff_drafts_and_manager_sends(app, db):
         inv = await _draft(app, u["staff"])
         r = await call(app, "PUT", f"/api/ar/invoices/{inv['id']}", {"notes": "Revisi"}, user=u["staff"])
         assert r.status_code == 200, r.text
-        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["staff"])).status_code == 403
+        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", await seen(db, inv["id"]),
+                           user=u["staff"])).status_code == 403
         assert await _queue(app, u["staff"], "ar_invoice_send") == []
         assert await notes_for(db, u["fm"], inv["invoice_no"]), "manajer diberi tahu ada draf menunggu dikirim"
         assert not await notes_for(db, u["staff"], inv["invoice_no"])
@@ -137,7 +139,8 @@ def test_m473_staff_drafts_and_manager_sends(app, db):
         assert (row["entity_id"], row["amount"], row["can_reject"]) == (inv["id"], 2_500_000, False)
         assert row["approve_label"] == "Kirim invoice" and row["requested_by_name"] == "Orang staff"
         r = await call(app, "POST", "/api/approvals/quick-action",
-                       {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve"}, user=u["fm"])
+                       {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve",
+                        "version": row["version"], "total_amount": row["amount"]}, user=u["fm"])
         assert r.status_code == 200, r.text
         saved = await db.ar_invoices.find_one({"id": inv["id"]})
         assert saved["status"] == "sent" and saved["je_id"]
@@ -152,15 +155,16 @@ def test_m473_manager_cannot_send_own_draft(app, db):
         inv = await _draft(app, u["fm"])
         assert await _queue(app, u["fm"], "ar_invoice_send") == []
         assert not await notes_for(db, u["fm"], inv["invoice_no"])
-        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve"}
-        for r in (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["fm"]),
+        shown = await seen(db, inv["id"])
+        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve", **shown}
+        for r in (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", shown, user=u["fm"]),
                   await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
             assert r.status_code == 403 and _code(r) == SOD, r.text
         assert [x["entity_id"] for x in await _queue(app, u["fm2"], "ar_invoice_send")] == [inv["id"]]
         r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "action": "reject", "reason": "x"}, user=u["fm2"])
         assert r.status_code == 400 and "memperbaiki" in msg(r)
         assert (await db.ar_invoices.find_one({"id": inv["id"]}))["status"] == "draft"
-        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["fm2"])).status_code == 200
+        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", shown, user=u["fm2"])).status_code == 200
     run(go())
 
 
@@ -169,11 +173,85 @@ def test_m473_two_managers_send_at_once(app, db, monkeypatch):
         from services import _ar
         u = await setup(db)
         inv = await _draft(app, u["staff"])
+        shown = await seen(db, inv["id"])
         yield_db_ops(monkeypatch)
-        ok, bad = await race(_ar.send_invoice(inv["id"], user_id=u["fm"]["id"], user=u["fm"]),
-                             _ar.send_invoice(inv["id"], user_id=u["fm2"]["id"], user=u["fm2"]))
+        ok, bad = await race(_ar.send_invoice(inv["id"], user_id=u["fm"]["id"], user=u["fm"], **shown),
+                             _ar.send_invoice(inv["id"], user_id=u["fm2"]["id"], user=u["fm2"], **shown))
         assert (len(ok), len(bad)) == (1, 1), bad
         assert await db.journal_entries.count_documents({"source_type": "ar_invoice", "source_id": inv["id"]}) == 1
+    run(go())
+
+
+def _lines(price: int, text: str = "Katering") -> dict:
+    return {"lines": [{"description": text, "qty": 1, "unit_price": price}]}
+
+
+def test_m473_sends_only_what_the_manager_saw(app, db, monkeypatch):
+    """S1: staf mengubah draf sesudah manajer membuka dialog → 409 dan tidak ada jurnal, di layar Piutang, Pusat
+    Persetujuan, dan usulan agen AI/WhatsApp. Total sama tetapi isi lain juga ditolak; tanpa menyebut versi ditolak."""
+    async def go():
+        from services.ai.agent import actions, catalog, executor
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        [row] = await _queue(app, u["fm"], "ar_invoice_send")
+        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve"}
+        old = {"version": row["version"], "total_amount": row["amount"]}
+        assert old == await seen(db, inv["id"])
+        executor.set_app(app)
+        catalog.reset()
+        catalog.catalog(app)
+        ops = [o for o in catalog.catalog() if o.path in ("/api/ar/invoices/{invoice_id}/send", "/api/approvals/quick-action")]
+        batch = await actions.propose(user=u["fm"], session_id="s-1", run_id=None, summary="Kirim", items=[
+            {"op_id": o.id, "path_params": {"invoice_id": inv["id"]} if "{" in o.path else {},
+             "body": old if "{" in o.path else {**quick, **old}, "title": "Kirim invoice"} for o in ops])
+        assert len(batch["actions"]) == 2, batch
+
+        for change in (_lines(2_500_000, "Katering rapat"), _lines(5_550_000)):       # total tetap, lalu total lain
+            assert (await call(app, "PUT", f"/api/ar/invoices/{inv['id']}", change, user=u["staff"])).status_code == 200
+            for r in (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", old, user=u["fm"]),
+                      await call(app, "POST", "/api/approvals/quick-action", {**quick, **old}, user=u["fm"])):
+                assert r.status_code == 409 and _code(r) == "INVOICE_DRAFT_CHANGED" and "Muat ulang" in msg(r), r.text
+        assert "5.550.000" in msg(r)
+        for a in batch["actions"]:
+            done = await actions.approve(a["id"], u["fm"])
+            assert done["status"] == "failed" and "berubah sejak" in done["error"], done
+        for r in (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["fm"]),
+                  await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
+            assert r.status_code == 400 and "Muat ulang" in msg(r), r.text
+        assert await db.journal_entries.count_documents({"source_type": "ar_invoice"}) == 0
+
+        now = await seen(db, inv["id"])
+        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", now, user=u["fm"])).status_code == 200
+        je = await db.journal_entries.find_one({"source_type": "ar_invoice", "source_id": inv["id"]})
+        assert je["total_dr"] == 5_550_000
+
+        other = await _draft(app, u["staff"])                           # ubah dan kirim tepat bersamaan
+        shown = await seen(db, other["id"])
+        yield_db_ops(monkeypatch)
+        await race(call(app, "PUT", f"/api/ar/invoices/{other['id']}", _lines(9_000_000), user=u["staff"]),
+                   call(app, "POST", f"/api/ar/invoices/{other['id']}/send", shown, user=u["fm"]))
+        saved = await db.ar_invoices.find_one({"id": other["id"]})
+        je = await db.journal_entries.find_one({"source_type": "ar_invoice", "source_id": other["id"]})
+        assert (saved["status"], saved["total_amount"], (je or {}).get("total_dr")) in (
+            ("sent", 2_500_000, 2_500_000), ("draft", 9_000_000, None))
+    run(go())
+
+
+def test_m473_ppn_recount_is_shown_before_sending(app, db):
+    """Draf dibuat sebelum Profil Pajak diisi: total berubah saat dihitung ulang → manajer melihat angka baru dulu."""
+    async def go():
+        u = await setup(db)
+        r = await call(app, "POST", "/api/ar/invoices", {**INVOICE, "lines": [{**INVOICE["lines"][0], "include_ppn": True}]},
+                       user=u["staff"])
+        inv = r.json()["data"]
+        await db.ar_invoices.update_one({"id": inv["id"]}, {"$set": {"tax_amount_sen": 1_00, "tax_amount": 1.0,
+                                                                     "total_amount_sen": 2_500_001_00, "total_amount": 2_500_001.0}})
+        url, old = f"/api/ar/invoices/{inv['id']}/send", await seen(db, inv["id"])
+        r = await call(app, "POST", url, old, user=u["fm"])
+        assert r.status_code == 409 and _code(r) == "INVOICE_DRAFT_CHANGED", r.text
+        saved = await db.ar_invoices.find_one({"id": inv["id"]})
+        assert saved["status"] == "draft" and saved["total_amount"] == inv["total_amount"]
+        assert (await call(app, "POST", url, await seen(db, inv["id"]), user=u["fm"])).status_code == 200
     run(go())
 
 

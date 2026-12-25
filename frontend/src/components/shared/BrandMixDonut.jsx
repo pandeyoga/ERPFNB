@@ -52,7 +52,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
               dataKey="value"
               onMouseEnter={(_, index) => setHovered(index)}
               onMouseLeave={() => setHovered(null)}
-              onClick={(data) => onSliceClick && onSliceClick(data.brand_id)}
+              onClick={(data) => data.brand_id && onSliceClick && onSliceClick(data.brand_id)}
             >
               {chartData.map((entry, index) => (
                 <Cell

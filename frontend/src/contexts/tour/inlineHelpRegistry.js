@@ -127,7 +127,7 @@ export const inlineHelpRegistry = {
   },
   "opname-status": {
     title: "Status Opname",
-    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
+    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang atau keuangan harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
   },
   "movement-types": {
     title: "Movement Types",
@@ -169,11 +169,11 @@ export const inlineHelpRegistry = {
   },
   "outlet-eod-submit": {
     title: "Tutup Hari",
-    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
+    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• **Uang tunai di laci** sudah dihitung. Angka pembandingnya tampil sesudah hitungan disimpan, dan selisih wajib diberi alasan\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
   },
   "petty-cash-purpose": {
     title: "Kategori Petty Cash",
-    content: "• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak tanpa PO\n• **Transport** — ongkos kirim\n• **Lain-lain** — wajib ada keterangan\n\nSelalu lampirkan foto nota/struk sebagai bukti.",
+    content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis sesuai daftar dari keuangan.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Lampirkan foto struk sebagai bukti.",
   },
   "reservation-status": {
     title: "Status Reservasi",
@@ -181,7 +181,7 @@ export const inlineHelpRegistry = {
   },
   "end-of-day-flow": {
     title: "Alur End-of-Day",
-    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — submit laporan penutupan\n\nSemua langkah harus diisi sebelum submit.",
+    content: "Urutan penutupan harian:\n\n1. **Tutup Sales** — input/finalize daily sales\n2. **Petty Cash** — rekonsiliasi kas kecil\n3. **Orders** — tutup KDO/BDO/FDO\n4. **Daily Close** — hitung uang laci, unggah slip setoran, lalu tutup hari\n\nSemua langkah harus diisi sebelum submit.",
   },
 
   // ===================== HR =====================
@@ -201,7 +201,7 @@ export const inlineHelpRegistry = {
   // ===================== OWNER/EXECUTIVE =====================
   "cash-position-note": {
     title: "Komposisi Cash Position",
-    content: "Total kas group = Bank + Petty Cash + E-Wallet\n\n• **Bank**: saldo rekening perusahaan\n• **Petty Cash**: kas kecil di tiap outlet\n• **E-Wallet**: GoPay/OVO/QRIS business\n\nUpdate otomatis dari payment + daily close.",
+    content: "Total kas group = Bank + Kas di tangan + Petty Cash + E-Wallet, **menurut pembukuan** (jurnal yang sudah diposting).\n\n• **Kas di tangan**: uang tunai toko yang belum disetor\n• **Petty Cash**: kas kecil di tiap toko\n• **Menurut bank**: saldo akhir mutasi bank terakhir yang diunggah, beserta selisihnya\n\nUang tunai atau kartu/QRIS yang terlalu lama belum masuk bank diberi peringatan.",
   },
   "approval-urgency": {
     title: "Prioritas Approval",
@@ -289,7 +289,7 @@ export const inlineHelpRegistry = {
   // ===================== EXECUTIVE =====================
   "exec-kpi-overview": {
     title: "KPI Sales Analytics",
-    content: "KPI realtime untuk seluruh grup FnB Group (ikut filter brand/outlet):\n\n• **Sales Hari Ini / WTD / MTD** — daily sales tervalidasi\n• **Inventory Value** — nilai stok terkini\n• **AP Exposure** — hutang dagang outstanding\n• **Pending Validation** & **Opname Aktif** — pekerjaan yang belum selesai\n\nKlik kartu untuk drill-down ke sumber data.",
+    content: "KPI untuk seluruh grup FnB Group (ikut filter brand/outlet):\n\n• **Revenue Hari Ini / Minggu Ini / Bulan Ini** — tanpa service charge & pajak; angka bulanan sama dengan Laba Rugi\n• **Inventory Value** — nilai stok terkini\n• **AP Exposure** — hutang dagang outstanding\n• **Pending Validation** & **Opname Aktif** — pekerjaan yang belum selesai\n\nKlik kartu untuk drill-down ke sumber data.",
   },
   "exec-overview": {
     title: "Executive Overview",
@@ -307,7 +307,7 @@ export const inlineHelpRegistry = {
   // ===================== OWNER =====================
   "owner-cockpit-kpi": {
     title: "KPI Kritis Owner",
-    content: "4 angka paling penting untuk owner:\n\n• **Cash Today** — total kas group saat ini\n• **MTD Revenue** — pendapatan bulan ini\n• **AP 7 Days** — hutang jatuh tempo 7 hari ke depan\n• **Anomalies** — alert AI yang perlu perhatian\n\nKlik kartu untuk masuk ke detail.",
+    content: "4 angka paling penting untuk owner:\n\n• **Saldo kas & bank** — menurut pembukuan\n• **Revenue MTD** — pendapatan bulan ini, sama dengan Laba Rugi\n• **AP 7 Days** — hutang jatuh tempo 7 hari ke depan\n• **Anomalies** — alert AI yang perlu perhatian\n\nKlik kartu untuk masuk ke detail.",
   },
   "owner-daily-briefing": {
     title: "AI Daily Briefing",

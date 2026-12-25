@@ -83,7 +83,6 @@ const pathToTours = {
   "/admin/operations/:section": ["admin-operations"],
   "/admin/petty-cash-policies": ["admin-configuration"],
   "/admin/service-charge-policies": ["admin-configuration"],
-  "/admin/incentive-schemes": ["admin-configuration"],
   "/admin/anomaly-thresholds": ["admin-configuration"],
 
   // ==== Procurement portal ====
@@ -350,7 +349,7 @@ const tourMetadata = {
   "finance-tax-hub": { title: "Tax Center Hub", description: "Tax Center, e-Faktur, dan e-Bupot dalam satu tempat" },
   "finance-budget-hub": { title: "Budget per COA", description: "Budget vs Actual, Management, dan Forecasting" },
   "finance-assets": { title: "Fixed Assets — Aset Tetap", description: "Kelola aset tetap, nilai buku, dan penyusutan" },
-  "finance-cash-position": { title: "Cash Position", description: "Posisi kas real-time, runway, dan rencana kas" },
+  "finance-cash-position": { title: "Cash Position", description: "Saldo kas & bank menurut pembukuan, pembanding saldo bank, runway, dan ramalan kas" },
   "finance-vendor-scorecard": { title: "Vendor Scorecard", description: "Peringkat performa vendor dari sisi finance" },
   "finance-reservation-deposits": { title: "Deposit Reservasi", description: "Rekap deposit reservasi outlet sebagai kewajiban" },
   "finance-payment-runs": { title: "Payment Runs", description: "Proses pembayaran batch ke banyak vendor" },
@@ -392,7 +391,7 @@ const tourMetadata = {
 
   // ==== Owner ====
   "owner-home": { title: "Owner Cockpit", description: "Cash + profit walk + approvals" },
-  "owner-cash": { title: "Cash Position", description: "Lihat posisi kas total group dan proyeksi ke depan" },
+  "owner-cash": { title: "Cash Position", description: "Lihat saldo kas group menurut pembukuan dan ramalan ke depan" },
   "owner-approvals": { title: "My Approvals", description: "Setujui permintaan dari mobile" },
   "owner-digest-settings": { title: "Pengaturan Daily Briefing", description: "Atur pengiriman ringkasan harian via Telegram & langganan" },
 

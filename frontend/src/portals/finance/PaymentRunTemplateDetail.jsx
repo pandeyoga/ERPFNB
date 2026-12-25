@@ -12,6 +12,7 @@ import api, { unwrap } from "@/lib/api";
 import { fmtRp, fmtRelative, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -355,8 +356,8 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="item-form-amount">Amount (Rp) <span className="text-red-700 dark:text-red-400">*</span></Label>
-              <Input id="item-form-amount" type="number" value={form.amount}
-                onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
+              <MoneyInput id="item-form-amount" value={form.amount}
+                onValueChange={(v) => setForm(f => ({ ...f, amount: v }))}
                 placeholder="0" className="glass-input"
                 data-testid="item-form-amount" />
             </div>
@@ -407,8 +408,8 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
               </div>
               <div className="space-y-1">
                 <Label htmlFor="item-form-wh-rate">Tarif (%)</Label>
-                <Input id="item-form-wh-rate" type="number" step={0.05} value={form.wh_rate}
-                  onChange={e => setForm(f => ({ ...f, wh_rate: parseFloat(e.target.value) || 0 }))}
+                <QtyInput placeholder="0" id="item-form-wh-rate" value={form.wh_rate}
+                  onValueChange={(v) => setForm(f => ({ ...f, wh_rate: parseFloat(v) || 0 }))}
                   disabled={!form.wh_type}
                   className="glass-input"
                   data-testid="item-form-wh-rate" />

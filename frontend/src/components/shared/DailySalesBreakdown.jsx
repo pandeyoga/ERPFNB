@@ -7,6 +7,7 @@
  * jurnal (M-461).
  */
 import { AlertTriangle, Store } from "lucide-react";
+import CashCountSummary, { cashDiffNote } from "@/components/shared/CashCountSummary";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
@@ -17,7 +18,7 @@ export const validateConfirm = (ds, outletName) => ({
   title: ds.no_sales ? "Validasi laporan tanpa penjualan?" : `Validasi penjualan ${fmtRp(ds.grand_total || 0)}?`,
   description: `${outletName || "Toko"} · ${fmtDate(ds.sales_date)}\n${ds.no_sales
     ? `Toko menyatakan tidak ada penjualan: ${ds.no_sales_reason || "tanpa alasan"}. Tidak ada jurnal yang dibuat.`
-    : "Jurnal akan dibuat dari nominal ini, dan toko tidak bisa mengubahnya lagi kecuali manajer keuangan membukanya kembali."}`,
+    : "Jurnal akan dibuat dari nominal ini, dan toko tidak bisa mengubahnya lagi kecuali manajer keuangan membukanya kembali."}${cashDiffNote(ds) ? `\n${cashDiffNote(ds)}.` : ""}`,
   confirmText: "Validasi", destructive: false, testId: "ds-validate-dialog",
 });
 
@@ -25,6 +26,7 @@ export const validatedMessage = (saved) => (saved?.journal_entry_id
   ? `Penjualan ${fmtRp(saved.grand_total || 0)} tervalidasi. Jurnal dibuat.`
   : "Laporan tervalidasi tanpa jurnal karena penjualannya Rp 0.");
 
+const SENT = ["submitted", "validating", "validated"];
 const Line = ({ label, value, strong }) => (
   <div className={strong ? "flex justify-between pt-2 border-t border-border/50 text-base font-semibold" : "flex justify-between gap-3"}>
     <span className={strong ? "" : "text-muted-foreground"}>{label}</span>
@@ -102,7 +104,7 @@ export default function DailySalesBreakdown({ ds, paymentName, loading = false }
             <Line label="Service Charge" value={ds.service_charge} />
             <Line label="Pajak" value={ds.tax_amount} />
             {ds.voucher_code && <Line label={`Diskon voucher ${ds.voucher_code}`} value={-Number(ds.voucher_discount_amount || 0)} />}
-            <Line label="Grand Total" value={ds.grand_total} strong />
+            <Line label="Total diterima" value={ds.grand_total} strong />
           </div>
         </div>
         <div className="glass-card p-4">
@@ -114,6 +116,17 @@ export default function DailySalesBreakdown({ ds, paymentName, loading = false }
           </div>
         </div>
       </div>
+
+      {(ds.cash_count || (!ds.no_sales && SENT.includes(ds.status))) && (
+        <div className="glass-card p-4" data-testid="ds-cash-count">
+          <h3 className="text-sm md:text-base font-semibold mb-3">Uang tunai di laci</h3>
+          {ds.cash_count ? <CashCountSummary count={ds.cash_count} /> : (
+            <p className="text-sm text-muted-foreground">
+              {ds.daily_close ? "Hari ini ditutup tanpa hitungan uang laci." : "Belum dihitung toko. Hitungannya masuk saat toko menutup hari."}
+            </p>
+          )}
+        </div>
+      )}
 
       {ds.notes && (
         <div className="glass-card p-4">

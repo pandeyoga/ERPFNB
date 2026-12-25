@@ -11,8 +11,10 @@ import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import useOutletScope from "@/hooks/useOutletScope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import PageHeader from "@/components/shared/PageHeader";
@@ -41,6 +43,7 @@ const STATUS_TABS = [
 
 function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
   const { user } = useAuth();
+  const { scopedOutlets, outletId: contextOutlet } = useOutletScope("", { form: true });
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [lastOpen, setLastOpen] = useState(false);
@@ -51,13 +54,15 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
       const cash = accounts.find((a) => a.id !== bank?.id && (a.type === "petty_cash" || a.type === "cash"))
         || accounts.find((a) => a.id !== bank?.id);
       setForm({ from_account_id: bank?.id || "", to_account_id: cash?.id || "", amount: "", fee: "",
-        date: todayJakartaISO(), description: "", reference: "" });
+        date: todayJakartaISO(), description: "", reference: "", outlet_id: contextOutlet || "" });
     }
   }
   if (!form) return null;
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const from = accounts.find((a) => a.id === form.from_account_id);
   const amount = Number(form.amount) || 0;
+  // Setoran kas toko: tokonya dicatat supaya umur uang tunai per toko terhitung benar (M-006)
+  const isDeposit = from?.type === "cash" && scopedOutlets.length > 1;
   const lowFunds = amount > 0 ? fundsShort(from, amount + (Number(form.fee) || 0)) : null;
   const canPost = canApproveAmount(user, amount, threshold) && hasSodOverride(user);   // posting sendiri = SoD
 
@@ -70,6 +75,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
       const saved = await postMoneyOut("/finance/cash-bank/transfers", {
         from_account_id: form.from_account_id, to_account_id: form.to_account_id, amount, fee: Number(form.fee) || 0,
         date: form.date, description: form.description, reference: form.reference, post_now: postNow,
+        ...(isDeposit && form.outlet_id ? { outlet_id: form.outlet_id } : {}),
       });
       if (!saved) return;
       const res = unwrap(saved);
@@ -102,16 +108,24 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
                 testId="cb-transfer-to" />
             </div>
           </div>
+          {isDeposit && (
+            <div className="space-y-1.5">
+              <Label htmlFor="cb-t-outlet">Toko yang menyetor</Label>
+              <SimpleSelect id="cb-t-outlet" value={form.outlet_id} onValueChange={set("outlet_id")} testId="cb-transfer-outlet"
+                options={[{ value: "", label: "Beberapa toko / tidak ditentukan" }, ...scopedOutlets.map((o) => ({ value: o.id, label: o.name }))]} />
+              <p className="text-xs text-muted-foreground">Tanpa toko, setoran dianggap melunasi uang tunai yang paling lama dari semua toko.</p>
+            </div>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="cb-t-amount">Nominal (Rp)</Label>
-              <Input id="cb-t-amount" type="number" min="0" inputMode="numeric" value={form.amount}
-                onChange={(e) => set("amount")(e.target.value)} data-testid="cb-transfer-amount" />
+              <MoneyInput id="cb-t-amount" value={form.amount}
+                onValueChange={set("amount")} data-testid="cb-transfer-amount" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="cb-t-fee">Biaya Transfer</Label>
-              <Input id="cb-t-fee" type="number" min="0" inputMode="numeric" value={form.fee}
-                onChange={(e) => set("fee")(e.target.value)} data-testid="cb-transfer-fee" />
+              <MoneyInput id="cb-t-fee" value={form.fee}
+                onValueChange={set("fee")} data-testid="cb-transfer-fee" />
             </div>
             <div className="space-y-1.5 col-span-2 sm:col-span-1">
               <Label htmlFor="cb-t-date">Tanggal</Label>

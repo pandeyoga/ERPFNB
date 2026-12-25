@@ -125,7 +125,7 @@ async def _build(db) -> dict:
                                     "txn_date": _d(2), "description": "Isi ulang"}, user=A)
     await os_.approve_petty_cash(top["id"], user=B)
     await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 125_000.55, "txn_date": _d(2),
-                              "description": "Gas", "gl_account_id": exp}, user=A)
+                              "description": "Gas", "category_id": "bahan"}, user=A)
     adj = await os_.add_petty_cash({"outlet_id": "o-1", "type": "adjustment", "direction": "out", "amount": 10_000.02,
                                     "txn_date": _d(2), "description": "Selisih"}, user=A)
     await os_.approve_petty_cash(adj["id"], user=B)
@@ -154,6 +154,8 @@ async def _build(db) -> dict:
     # tutup harian kemarin (slip setoran = lampiran yang diunggah hari ini)
     await db.attachments.insert_one({"id": "att-1", "filename": "slip.jpg", "created_at": FROZEN.isoformat(),
                                      "deleted_at": None})
+    from services import cash_count_service                                        # M-228: laci dihitung sebelum hari ditutup
+    await cash_count_service.save("o-1", _d(1), [{"counted_cash": 950_000.5, "opening_float": 0.25}], reason="Kembalian", user=A)
     close = await dcs.submit(outlet_id="o-1", date_str=_d(1), deposit_slip_attachment_id="att-1", notes=None, user=A)
     # insentif & service charge (pembaca $sum)
     await _recipient(db)
@@ -208,6 +210,11 @@ def tanpa_status_lapor(d: dict) -> dict:
     return {k: v for k, v in d.items() if k != "yesterday_report"}
 
 
+def tanpa_laci(d: dict) -> dict:
+    """Hitungan uang laci (M-228) menambah field `cash_*`; angka lain di dokumen yang sama tidak berubah."""
+    return {k: v for k, v in d.items() if not k.startswith("cash_")}
+
+
 def trend_lama(t: dict, days: int) -> dict:
     from core.money import cents_to_float, prorate, to_cents
     series = [{"date": s["date"], "total": s["total"] or 0.0, "trx": s["trx"]} for s in t["series"][-days:]]
@@ -259,11 +266,11 @@ async def _readers(db, ctx) -> dict:
         "incentive": await incentive.get_run(ctx["ins"]["id"]),
         "service_charge": await service_charge.get_service_charge(ctx["svc"]["id"]),
         "pc_balance": [await os_.petty_cash_balance("o-1"), await os_.petty_cash_balance_by_outlet({})],
-        "pc_list": pc, "urgent": ups, "sales": sales,
+        "pc_list": pc, "urgent": ups, "sales": [tanpa_laci(s) for s in sales],
         "cash_pos": await cps.compute_position(),
         "cash_acc": await cps.get_account(ctx["acc"]["id"]),
         "drill": _drill_lama(await outlet_drilldown(outlet_id="o-1", period=period)),
-        "close": await dcs.get_record(ctx["close"]["id"]),
+        "close": tanpa_laci(await dcs.get_record(ctx["close"]["id"])),
         "recon": await db.bank_recon_sessions.find_one({"id": ctx["session"]["id"]}, {"_id": 0, "rows": 0}),
         "vouchers": [await db.cash_vouchers.find_one({}, {"_id": 0}), await db.fund_transfers.find_one({}, {"_id": 0})],
     }
@@ -292,6 +299,21 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan
  "urgent": "4:105004.05:9601a17811f74dbf",
  "vouchers": "5:5306502.0:8f63e6702075fcf0"
 }
+# Keputusan pemilik 2026-12-25 (paket F): revenue tanpa service charge & pajak = Laba Rugi (M-042), saldo kas = pembukuan (M-005),
+# margin toko yang belum opname kosong (M-030). Nilainya dihitung tangan di tests/test_keputusan_f.py.
+GOLDEN.update({
+    "briefing": "27:27004984.12:e6871ec8b5f052fe",
+    "cash_pos": "39:49584393.99:fbaf95adbcfd469d",
+    "digest": "12:14344251.69:901b2d0672f24f8f",
+    "drill": "55:21190964.43:b7c65211fba08372",
+    "excel": "12:17606684.86:2af6f398c3049ec9",
+    "heatmap": "95:14140768.16:cf2cfbdbb4be8b62",
+    "home": "9:5370269.81:b44046aa915378d9",
+    "kpis": "14:13320772.12:2b45113b92b81ff9",
+    "sched_daily": "5:2580248.5:012487ff447a127c",
+    "sched_weekly": "3:5380238.98:eb37631cfebadf5f",
+    "trend": "93:13913468.14:c28ec5340dfe66c1",
+})
 
 
 def test_f3_golden_readers_identical_after_conversion(db, frozen):
@@ -419,8 +441,8 @@ def test_f3_migration_backfills_legacy_docs_exactly_and_idempotently(db, frozen)
 
 
 def test_f3_b11_legacy_text_bucket_counted_and_unreadable_text_reported(db, frozen):
-    """B-11: angka-teks lama di `revenue_buckets[].amount` ("250000") terbaca migrasi → ikut basis insentif (dulu `$sum`
-    melewatkan teks = insentif kurang). Teks bukan angka ("Rp 250.000") tidak dijadikan 0 / dibuang: uji kering &
+    """B-11: angka-teks lama di `revenue_buckets[].amount` ("250000") terbaca migrasi → terbaca `amount_sen` (dulu `$sum`
+    melewatkan teks). Teks bukan angka ("Rp 250.000") tidak dijadikan 0 / dibuang: uji kering &
     migrasi melaporkan id-nya saja, startup berhenti sampai data diperbaiki."""
     from services._hr import incentive
     from services._money.migrate import MARK, MoneyMigrationError, migrate_all, preview
@@ -455,7 +477,7 @@ def test_f3_b11_legacy_text_bucket_counted_and_unreadable_text_reported(db, froz
         run_ = await incentive.calculate_incentive({"scheme_id": sch["id"], "period": FROZEN.strftime("%Y-%m")}, user=B)
         return run_["base_sales"]
 
-    assert run(go()) == 400_000.0
+    assert run(go()) == 150_000.0      # M-042: basis insentif = penjualan toko (100.000 + 50.000), bukan rincian per kategori
 
 
 def test_f3_petty_cash_balance_exact_sen(db, frozen):
@@ -465,24 +487,23 @@ def test_f3_petty_cash_balance_exact_sen(db, frozen):
     from services import outlet_service as os_
 
     async def go():
-        ctx = await _base(db)
-        exp = ctx["coa"]["5101"]
+        await _base(db)
         for amt in (0.1, 0.2):
             r = await os_.add_petty_cash({"outlet_id": "o-1", "type": "replenish", "amount": amt, "txn_date": _d(1),
                                           "description": "Isi"}, user=A)
             await os_.approve_petty_cash(r["id"], user=B)
         p = await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 0.3, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         bal = await db.petty_cash_balances.find_one({"outlet_id": "o-1"})
         assert (bal["balance"], bal["balance_sen"], p["balance_after"]) == (0.0, 0, 0.0)
         with pytest.raises(ValidationError, match="tidak cukup"):
             await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 0.01, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         await db.petty_cash_balances.update_one({"outlet_id": "o-1"}, {"$unset": {"balance_sen": ""},
                                                                        "$set": {"balance": 5.0}})
         with pytest.raises(ConflictError, match="belum dimigrasi"):
             await os_.add_petty_cash({"outlet_id": "o-1", "type": "purchase", "amount": 1, "txn_date": _d(1),
-                                      "description": "Beli", "gl_account_id": exp}, user=A)
+                                      "description": "Beli", "category_id": "bahan"}, user=A)
         assert (await db.petty_cash_balances.find_one({"outlet_id": "o-1"}))["balance"] == 5.0
 
     run(go())

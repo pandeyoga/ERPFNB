@@ -373,8 +373,20 @@ async def get_invoice(invoice_id: str) -> Optional[dict]:
     return _with_overdue(serialize(doc), _biz_today())
 
 
-async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> dict:
-    """Terbitkan invoice draft: jurnal AR + Faktur Pajak + status `sent`.
+def _assert_seen(doc: dict, seen: Optional[tuple[int, int]]) -> None:
+    """M-473: yang dikirim = yang dilihat pengirim. `seen` = (versi draf, total sen) di layarnya; None = pemanggil internal
+    yang membuat & menerbitkan sekaligus (`auto_post`)."""
+    if seen is not None and seen != (int(doc.get("draft_version") or 0), read_cents(doc, "total_amount")):
+        from core.exceptions import ConflictError
+        from utils.rupiah import rp
+        raise ConflictError(f"Draf {doc['invoice_no']} berubah sejak Anda membukanya. Totalnya sekarang "
+                            f"{rp(cents_to_float(read_cents(doc, 'total_amount')))}. Muat ulang, periksa isinya, lalu kirim lagi",
+                            code="INVOICE_DRAFT_CHANGED")
+
+
+async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None,
+                    seen: Optional[tuple[int, int]] = None) -> dict:
+    """Terbitkan invoice draft: jurnal AR + Faktur Pajak + status `sent`. Isi yang dilihat pengirim diikat lewat `seen`.
 
     P3/F2 temuan (b): dulu `find_one` → cek draft → jurnal → `update_one` — kirim ganda / kirim ∥ ubah sama-sama lolos
     cek draft → jurnal AR dua kali (piutang & pendapatan ganda) atau invoice diubah setelah jurnalnya dibuat. Kini klaim
@@ -387,15 +399,17 @@ async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = Non
         from core.exceptions import NotFoundError
         raise NotFoundError("Invoice")
     if doc.get("status") != ArStatus.DRAFT:
-        raise ValueError(f"Hanya invoice draft yang bisa dikirim (status: {doc.get('status')})")
+        raise ValueError(f"Invoice {doc.get('invoice_no')} bukan draf lagi, jadi tidak bisa dikirim. Muat ulang halaman")
+    _assert_seen(doc, seen)
     sod_actor = await _sod_issue(doc, user_id=user_id, user=user)
     now = datetime.now(timezone.utc).isoformat()
     async with claimed("ar_invoices", invoice_id, ArStatus.DRAFT, ArStatus.SENDING, ArStatus.SENT,
-                       done_fields={"sent_at": now},
-                       message="Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman") as doc:
+                       done_fields={"sent_at": now}, extra_filter={"draft_version": doc.get("draft_version")},
+                       message="Draf ini baru saja diubah atau dikirim orang lain. Muat ulang halaman") as doc:
         faktur = None
         if read_cents(doc, "tax_amount") > 0:
             doc = await _reprice_legacy_draft(doc)
+            _assert_seen(doc, seen)      # PPN dihitung ulang dengan ketentuan hari ini → total berbeda dari yang dilihat
             # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; Faktur Pajak dibuat sekali per invoice
             from services import efaktur_service
             faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
@@ -466,13 +480,20 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
     # sudah/sedang dibuat (dulu `{"id"}` saja: total invoice ≠ jurnal AR)
     # money-ok: nominal di `upd` dari _totals/_price_lines (dual)
     res = await db.ar_invoices.update_one({"id": invoice_id, "status": ArStatus.DRAFT, "je_id": None,
-                                           "deleted_at": None}, {"$set": upd})
+                                           "deleted_at": None},
+                                          {"$set": upd, "$inc": {"draft_version": 1}})
     if not res.matched_count:
         from core.exceptions import ConflictError
-        raise ConflictError("Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman")
+        raise ConflictError("Draf ini baru saja dikirim orang lain. Muat ulang halaman")
     return await get_invoice(invoice_id)
 
 
-async def send_invoice(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> Optional[dict]:
-    """Mark invoice as sent (alias for mark_sent)."""
-    return await mark_sent(invoice_id, user_id=user_id, user=user)
+async def send_invoice(invoice_id: str, *, user_id: str, user: Optional[dict] = None, version: Optional[int],
+                       total_amount: Optional[float]) -> Optional[dict]:
+    """Kirim draf dari layar Piutang, Pusat Persetujuan, atau agen AI/WhatsApp: `version` (`draft_version`) dan
+    `total_amount` draf yang dilihat pengirimnya wajib disebut, dan ditolak 409 bila isinya sudah lain."""
+    if version is None or total_amount is None:
+        from core.exceptions import ValidationError
+        raise ValidationError("Versi dan total draf yang Anda lihat tidak ikut terkirim. Muat ulang halaman lalu kirim lagi",
+                              field="version")
+    return await mark_sent(invoice_id, user_id=user_id, user=user, seen=(version, to_cents(total_amount, rounding=HALF_UP)))

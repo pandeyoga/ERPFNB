@@ -47,8 +47,10 @@ class TestARWriteOff:
                        "qty": 1, "unit_price": 750_000}],
         })
         assert r.status_code in (200, 201), f"Invoice creation failed: {r.text}"
-        inv_id = r.json()["data"]["id"]
-        send_r = http_client.post(f"/ar/invoices/{inv_id}/send", headers=_auth(admin_token), json={})
+        inv = r.json()["data"]
+        inv_id = inv["id"]
+        send_r = http_client.post(f"/ar/invoices/{inv_id}/send", headers=_auth(admin_token),
+                                  json={"version": inv["draft_version"], "total_amount": inv["total_amount"]})
         assert send_r.status_code in (200, 409), f"Send failed: {send_r.text}"
         return inv_id
 
